@@ -75,6 +75,9 @@ interface Held {
   select?: 'pictures' | 'dusk' | 'title' | 'music';
   workspace?: 'edit' | 'color' | 'audio';
   take: (page: Page) => Locator;
+  /** The tool and the key it is done with. */
+  tool?: 'slip';
+  key?: string;
   /** What brings it into view. */
   first?: (page: Page) => Promise<unknown>;
   /** Where on it, as shares of its size. The middle without. */
@@ -102,6 +105,25 @@ const HELD: Held[] = [
   { what: 'a marker', take: (p) => p.locator('[data-marker]').first(), by: [9, 0] },
   { what: 'a clip', take: (p) => p.locator('.clip[data-type="text"]'), by: [9, 0] },
   { what: 'an edge', take: (p) => p.locator('.clip[data-type="text"] .clip__trim--r'), by: [-9, 0] },
+  {
+    what: 'a cut',
+    key: 'ControlOrMeta',
+    take: (p) => p.locator('.clip[data-type="video"] .clip__trim--l').nth(1),
+    by: [5, 0],
+  },
+  {
+    what: 'what a clip shows of its file',
+    tool: 'slip',
+    take: (p) => p.locator('.clip[data-type="video"]').nth(1),
+    by: [5, 0],
+  },
+  {
+    what: 'a clip between its neighbours',
+    tool: 'slip',
+    key: 'ControlOrMeta',
+    take: (p) => p.locator('.clip[data-type="video"]').nth(1),
+    by: [5, 0],
+  },
   { what: 'a fade', select: 'music', take: (p) => mark(p, 'clip__fade--in'), by: [9, 0] },
   { what: 'a transition', take: (p) => mark(p, 'clip__trans--in'), at: [0.98, 0.5], by: [3, 0] },
   {
@@ -151,7 +173,7 @@ test('one step of a control that is held is one change of the document', async (
   for (const row of HELD) {
     await inPage(
       page,
-      (t, { select, workspace }) => {
+      (t, { select, workspace, tool }) => {
         const clips = Object.values(t.session.store.get().clips) as any[];
         const wanted: Record<string, (c: any) => boolean> = {
           pictures: (c) => c.type === 'video',
@@ -161,11 +183,12 @@ test('one step of a control that is held is one change of the document', async (
         };
         t.ui.getState().set({
           workspace: workspace ?? 'edit',
+          tool: tool ?? 'select',
           selection: select ? clips.filter(wanted[select]).map((c) => c.id) : [],
         });
         t.cmd.seek(40);
       },
-      { select: row.select, workspace: row.workspace },
+      { select: row.select, workspace: row.workspace, tool: row.tool },
     );
     await drawn(page);
     await row.first?.(page);
@@ -176,12 +199,14 @@ test('one step of a control that is held is one change of the document', async (
     const [x, y] = [box.x + box.width * ax, box.y + box.height * ay];
     await page.mouse.move(x, y);
     await inPage(page, () => ((window as any).__changes = 0));
+    if (row.key) await page.keyboard.down(row.key);
     await page.mouse.down();
     for (let i = 1; i <= 6; i++) {
       await page.mouse.move(x + row.by[0] * i, y + row.by[1] * i);
       await drawn(page);
     }
     await page.mouse.up();
+    if (row.key) await page.keyboard.up(row.key);
     await drawn(page);
     said[row.what] = await inPage(page, () => (window as any).__changes);
   }
@@ -323,7 +348,9 @@ test('a lane that was painted in pieces is the picture of one that is painted wh
     t.ui.getState().set({ selection: [] });
   });
   await lanesDrawn(page);
-  const { clips, differing } = (await page.evaluate(`(async () => {
+  /** Change some of the clips one after the other, and count the pixels of each lane that are not as painted anew. */
+  const differing = () =>
+    page.evaluate(`(async () => {
     const { session, ui } = window.tandem;
     const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const pictures = () =>
@@ -342,6 +369,9 @@ test('a lane that was painted in pieces is the picture of one that is painted wh
       ][i % 5];
       session.store.commit([{ op: 'updateClip', id: c.id, patch }]);
       await frame();
+      if (i % 3) continue;
+      ui.getState().select([c.id, clips[(i * 5) % clips.length].id]);
+      await frame();
     }
     const settled = async () => {
       const { film, wave } = session.thumbs;
@@ -357,16 +387,186 @@ test('a lane that was painted in pieces is the picture of one that is painted wh
     await settled();
     // Laid on the ground of the lane, as somebody sees it.
     const seen = (d, k, j) => d[k + j] * (d[k + 3] / 255) + 13 * (1 - d[k + 3] / 255);
-    const differing = pictures().map((whole, lane) => {
+    return pictures().map((whole, lane) => {
       let n = 0;
       for (let k = 0; k < whole.length; k += 4)
         if ([0, 1, 2].some((j) => Math.abs(seen(whole, k, j) - seen(pieces[lane], k, j)) > 8)) n++;
       return n;
     });
-    return { clips: clips.length, differing };
-  })()`)) as { clips: number; differing: number[] };
-  expect(clips).toBeGreaterThan(15);
-  expect(differing).toHaveLength(2);
+  })()`) as Promise<number[]>;
+  expect(await inPage(page, (t) => Object.keys(t.session.store.get().clips).length)).toBeGreaterThan(15);
   // Rounded corners and the ends of a waveform are softened a little otherwise at the end of a stretch.
-  for (const n of differing) expect(n).toBeLessThanOrEqual(40);
+  for (const n of await differing()) expect(n).toBeLessThanOrEqual(40);
+  // And from so far away that the clips are bars, some of which touch.
+  await inPage(page, (t) => t.ui.getState().set({ ppf: 0.12, scrollX: 0, selection: [] }));
+  await expect(page.locator('.clip')).toHaveCount(1);
+  const bars = await differing();
+  // The title has an element, so on its lane there is nothing to paint.
+  expect(bars).toHaveLength(2);
+  for (const n of bars) expect(n).toBeLessThanOrEqual(40);
+});
+
+/** Three hundred shots of the sample's files side by side on V1, looked at as a whole. */
+async function manyBars(page: Page): Promise<void> {
+  await sample(page);
+  await inPage(page, (t) => {
+    const { store } = t.session;
+    const clips = Object.values(store.get().clips) as any[];
+    const shots = clips.filter((c) => c.type === 'video');
+    const plain = { transIn: null, transOut: null, linkId: null, name: 'shot' };
+    store.commit([
+      ...clips.map((c) => ({ op: 'removeClip', id: c.id })),
+      ...Array.from({ length: 300 }, (_, i) => {
+        const clip = {
+          ...shots[i % 3],
+          ...plain,
+          id: `bar${String(i).padStart(3, '0')}`,
+          start: i * 40,
+          duration: 30,
+        };
+        return { op: 'addClip', clip };
+      }),
+    ]);
+    t.cmd.zoomFit();
+  });
+  await expect(page.locator('.clip')).toHaveCount(1);
+  await lanesDrawn(page);
+}
+
+/** Where the middle of the `i`th of them is on the page. */
+const barAt = (page: Page, i: number): Promise<{ x: number; y: number }> =>
+  inPage(
+    page,
+    (t, start) => {
+      const { ppf, scrollX } = t.ui.getState();
+      const { trackId } = t.session.store.get().clips.bar000;
+      const lane = document.querySelector(`.lane[data-track="${trackId}"]`)!.getBoundingClientRect();
+      return { x: lane.left + (start + 15) * ppf - scrollX, y: lane.top + lane.height / 2 };
+    },
+    i * 40,
+  );
+
+/** The clip that has the keyboard. */
+const onClip = (page: Page): Promise<string | undefined> =>
+  page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.clip);
+
+test('three hundred clips seen as a whole are one element, and are pressed, dragged and stepped through as ever', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await manyBars(page);
+  const clipOf = (id: string) => inPage(page, (t, clip) => t.session.store.get().clips[clip], id);
+  const selection = () => inPage(page, (t) => t.ui.getState().selection as string[]);
+
+  // Taken hold of in its middle it is moved, and it is as long as it was.
+  const from = await barAt(page, 120);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  expect(await selection()).toEqual(['bar120']);
+  expect(await onClip(page)).toBe('bar120');
+  await inPage(page, (t) => t.ui.getState().set({ snapping: false }));
+  // Onto the clip three further on: it goes there, and what it is laid over makes way.
+  for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + i * 12, from.y);
+  await page.mouse.up();
+  const moved = await clipOf('bar120');
+  expect(moved.start).toBeGreaterThan(120 * 40 + 100);
+  expect(moved.duration).toBe(30);
+  await page.keyboard.press('ControlOrMeta+z');
+  expect((await clipOf('bar120')).start).toBe(120 * 40);
+
+  // The keyboard goes from one to the next, and there is one element wherever it is.
+  const at = await barAt(page, 200);
+  await page.mouse.click(at.x, at.y);
+  expect(await onClip(page)).toBe('bar200');
+  await page.locator('.clip').blur();
+  await page.locator('.clip').focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  expect(await onClip(page)).toBe('bar200');
+  for (const next of ['bar201', 'bar202']) {
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => onClip(page)).toBe(next);
+    expect(await selection()).toEqual([next]);
+  }
+  const clip = page.locator('.clip');
+  await expect(clip).toHaveCount(1);
+  await expect(clip).toHaveAttribute('aria-posinset', '203');
+  await expect(clip).toHaveAttribute('aria-setsize', '300');
+
+  // The menu of a bar, by its key and by the right button, gives the keyboard back.
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect.poll(() => onClip(page)).toBe('bar202');
+  const other = await barAt(page, 40);
+  await page.mouse.click(other.x, other.y, { button: 'right' });
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect(await selection()).toEqual(['bar040']);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => onClip(page)).toBe('bar040');
+
+  // Selecting all of them makes no elements: the rings are painted.
+  const white = () =>
+    page.evaluate(
+      ({ x, y }) => {
+        const canvas = document
+          .elementsFromPoint(x, y)
+          .find((el) => el.classList.contains('lane'))!.firstElementChild;
+        const c = canvas as HTMLCanvasElement;
+        const r = c.getBoundingClientRect();
+        const k = c.width / r.width;
+        const { data } = c.getContext('2d')!.getImageData((x - r.left) * k, 0, 1, 1);
+        return data.slice(0, 3).every((v) => v > 200);
+      },
+      { x: at.x, y: at.y },
+    );
+  expect(await white()).toBe(false);
+  await page.keyboard.press('ControlOrMeta+a');
+  await expect.poll(white).toBe(true);
+  expect(await selection()).toHaveLength(300);
+  await expect(clip).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('a step of a drag paints a small part of a lane of bars', async ({ page }) => {
+  await manyBars(page);
+  await watchPainting(page);
+  const from = await barAt(page, 150);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 6, from.y);
+  await drawn(page);
+  const shares: number[] = [];
+  for (let i = 1; i <= 6; i++) {
+    await page.evaluate(() => ((window as any).__painted.length = 0));
+    await page.mouse.move(from.x + 6 + i * 3, from.y);
+    await drawn(page);
+    shares.push(
+      await page.evaluate(() => (window as any).__painted.reduce((a: number, b: number) => a + b, 0)),
+    );
+  }
+  await page.mouse.up();
+  expect(Math.max(...shares)).toBeGreaterThan(0);
+  expect(Math.max(...shares)).toBeLessThan(0.1);
+});
+
+test('a bar that lies on a wide clip can be seen and pressed', async ({ page }) => {
+  await manyBars(page);
+  // As it comes about when two people put clips on the same frames at the same moment.
+  await inPage(page, (t) => {
+    const { store } = t.session;
+    const { bar000, bar299 } = store.get().clips;
+    store.commit([
+      { op: 'addClip', clip: { ...bar000, id: 'wide', start: bar299.start + 400, duration: 4000 } },
+      { op: 'addClip', clip: { ...bar000, id: 'onTop', start: bar299.start + 2000, duration: 30 } },
+    ]);
+    t.cmd.zoomFit();
+  });
+  const clip = (id: string) => page.locator(`.clip[data-clip="${id}"]`);
+  await expect(clip('wide')).toHaveCount(1);
+  await expect(clip('onTop')).toHaveCount(1);
+  const { x, y, width, height } = (await clip('onTop').boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual(['onTop']);
 });

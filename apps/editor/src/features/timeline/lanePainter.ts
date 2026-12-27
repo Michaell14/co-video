@@ -6,8 +6,9 @@
 import type { Clip, Ducking, ID, Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
 import { filesOf, sameInside } from './compoundLook';
+import { isMedia, sameMarks, type BarMarks } from './laneBars';
 import { drawLane } from './laneCanvas';
-import { clipWidth, sameTimeline } from './layout';
+import { clipWidth, isBar, sameTimeline } from './layout';
 import type { TimelineMedia } from './mediaCache';
 
 /** Everything the painting of a lane reads, but for what the two caches tell of. */
@@ -23,6 +24,8 @@ export interface LanePicture {
   ducking: Ducking | null;
   /** The clips show their own level lines. They do not while the line of their track is shown. */
   levels: boolean;
+  /** What is marked on the clips too narrow for an element, and which of them have one all the same. */
+  marks: BarMarks;
 }
 
 /** A stretch of a lane, from its left end to its right, in CSS pixels of the canvas. */
@@ -31,6 +34,8 @@ export type Span = readonly [from: number, to: number];
 /** How far in front of a clip and behind it its stretch goes, for its rounded corners and its edge. */
 const BEFORE = 3;
 const BEHIND = 4;
+/** Bars that touch are drawn as one, so the one beside a bar that changes may get an edge or lose one. */
+const BESIDE = 8;
 /** Stretches nearer to each other than this, in pixels, are painted as one. */
 const NEAR = 16;
 /** With more stretches than this one around all of them is painted: each costs a pass over the clips. */
@@ -49,8 +54,8 @@ function sameView(a: LanePicture, b: LanePicture): boolean {
   );
 }
 
-/** Whether a lane's canvas shows anything of the clip. Titles, shapes and the like are elements alone. */
-const onCanvas = (c: Clip): boolean => c.type === 'video' || c.type === 'image' || c.type === 'audio';
+/** Whether the canvas shows anything of the clip. Titles, shapes and the like are elements alone, but for bars. */
+const onCanvas = (c: Clip, { ppf }: LanePicture): boolean => isMedia(c) || isBar(c, ppf);
 
 /** Whether the files of a clip that is in both pictures are as they were. */
 function sameFiles(a: LanePicture, b: LanePicture, c: Clip): boolean {
@@ -72,7 +77,8 @@ function sameFades(a: LanePicture, at: number, b: LanePicture, index: number): b
 
 const spanOf = (c: Clip, { ppf, scrollX }: LanePicture): Span => {
   const x = c.start * ppf - scrollX;
-  return [x - BEFORE, x + clipWidth(c.duration, ppf) + BEHIND];
+  const [before, behind] = isBar(c, ppf) ? [BESIDE, BESIDE] : [BEFORE, BEHIND];
+  return [x - before, x + clipWidth(c.duration, ppf) + behind];
 };
 
 /** The stretches in which two pictures of a lane differ, in the order of their clips; null for all of it. */
@@ -86,13 +92,18 @@ export function damage(a: LanePicture, b: LanePicture): Span[] | null {
     was.delete(c.id);
     const old = a.clips[at] as Clip | undefined;
     if (old === c) {
-      if (onCanvas(c) && !(sameFiles(a, b, c) && sameFades(a, at, b, i))) spans.push(spanOf(c, b));
+      if (!onCanvas(c, b)) return;
+      const same =
+        sameFiles(a, b, c) &&
+        sameFades(a, at, b, i) &&
+        (!isBar(c, b.ppf) || sameMarks(a.marks, b.marks, c.id));
+      if (!same) spans.push(spanOf(c, b));
       return;
     }
-    if (old && onCanvas(old)) spans.push(spanOf(old, b));
-    if (onCanvas(c)) spans.push(spanOf(c, b));
+    if (old && onCanvas(old, b)) spans.push(spanOf(old, b));
+    if (onCanvas(c, b)) spans.push(spanOf(c, b));
   });
-  for (const at of was.values()) if (onCanvas(a.clips[at])) spans.push(spanOf(a.clips[at], b));
+  for (const at of was.values()) if (onCanvas(a.clips[at], b)) spans.push(spanOf(a.clips[at], b));
   return spans;
 }
 

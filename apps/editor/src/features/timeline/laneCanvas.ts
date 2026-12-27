@@ -2,9 +2,10 @@
 import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
-import { emptyStretches, lacksFile, soundColumns, tilePicture, type Stretch } from './compoundLook';
+import { emptyStretches, soundColumns, tilePicture, type Stretch } from './compoundLook';
+import { drawBars, lacksMedia, type BarMarks } from './laneBars';
 import { columnPeak, loadedEdge, tileStep, tileTime } from './laneTimes';
-import { clipWidth, LABEL_H, LABEL_MIN_W, LABEL_TINT, NARROW_W } from './layout';
+import { clipWidth, isBar, LABEL_H, LABEL_MIN_W, LABEL_TINT, NARROW_W } from './layout';
 import { clipBody, LEVEL_MIN_H, levelCurve } from './levelLine';
 import type { TimelineMedia } from './mediaCache';
 
@@ -23,7 +24,11 @@ export interface LaneView {
   ducking?: Ducking | null;
   /** False where the clips do not show their level lines, because that of their track lies over them. */
   levels?: boolean;
+  /** What is marked on the clips too narrow for an element: nothing without, and none has an element. */
+  marks?: BarMarks;
 }
+
+const UNMARKED: BarMarks = { selected: new Set(), peers: new Map(), faults: new Map(), built: new Set() };
 
 /** `hex` at `alpha`, darkened towards black by `keep` (1 leaves it as it is). */
 function tint(hex: string, alpha: number, keep = 1): string {
@@ -38,7 +43,8 @@ export function drawLane(
   view: LaneView,
   media: TimelineMedia,
 ): void {
-  const { scrollX, ppf, height, dpr, offline, ducking, levels = true, left = 0, right = view.width } = view;
+  const { scrollX, ppf, height, dpr, offline, ducking, levels = true, marks = UNMARKED } = view;
+  const { left = 0, right = view.width } = view;
   const theme = canvasTheme(ctx.canvas);
   media.film.viewing(scrollX, ppf);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -51,7 +57,9 @@ export function drawLane(
   const { top, height: bodyH } = clipBody(height);
   const compact = top === 0;
 
+  drawBars(ctx, project, clips, { scrollX, ppf, left, right, height, dpr, top, bodyH }, marks, media, theme);
   for (const [i, clip] of clips.entries()) {
+    if (isBar(clip, ppf) && !marks.built.has(clip.id)) continue;
     if (clip.type !== 'video' && clip.type !== 'image' && clip.type !== 'audio') continue;
     const x0 = clip.start * ppf - scrollX;
     const w = clip.duration * ppf;
@@ -76,11 +84,7 @@ export function drawLane(
     // short clips keeps its band of colour instead of breaking into darker gaps. It is the strip
     // of a clip with room for its name in every respect: red when the media is missing.
     if (!compact && boxW <= LABEL_MIN_W) {
-      const missing =
-        clip.seqId != null
-          ? lacksFile(project, clip, offline)
-          : !!clip.assetId && (!asset || offline.has(clip.assetId));
-      ctx.fillStyle = missing ? theme.offlineLabel : tint(color, 1, LABEL_TINT);
+      ctx.fillStyle = lacksMedia(project, clip, offline) ? theme.offlineLabel : tint(color, 1, LABEL_TINT);
       ctx.fillRect(visL, 0, visR - visL, LABEL_H);
     }
 

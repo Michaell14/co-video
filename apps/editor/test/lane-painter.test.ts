@@ -55,6 +55,7 @@ const picture = (p: Project, track = 'v1', init: Partial<LanePicture> = {}): Lan
   offline: new Set(),
   ducking: null,
   levels: true,
+  marks: { selected: new Set(), peers: new Map(), faults: new Map(), built: new Set() },
   ...init,
 });
 const was = picture(project);
@@ -118,6 +119,33 @@ describe('what differs between two pictures of a lane', () => {
     const [from, to] = [picture(plain, 'a1'), picture(both, 'a1')];
     to.clips = to.clips.map((c) => (c.id === 's' ? from.clips[0] : c));
     expect(damage(from, to)).toEqual([around(50), around(50)]);
+  });
+});
+
+describe('what differs where the clips are bars', () => {
+  // Looked at from ten times as far away, fifty frames are five pixels.
+  const bars = picture(project, 'v1', { ppf: 0.1 });
+  const marked = (marks: Partial<LanePicture['marks']>) => ({ ...bars, marks: { ...bars.marks, ...marks } });
+  /** A bar drawn five pixels short of one, and what may change beside it. */
+  const near = (start: number) => [start / 10 - 8, start / 10 + 4 + 8];
+
+  it('is each bar that is marked otherwise', () => {
+    expect(damage(bars, marked({ selected: new Set(['b']) }))).toEqual([near(100)]);
+    expect(damage(bars, marked({ built: new Set(['c']) }))).toEqual([near(200)]);
+    expect(damage(bars, marked({ faults: new Map([['d', 'warn' as const]]) }))).toEqual([near(300)]);
+    const pink = marked({ peers: new Map([['a', { color: '#f0f' }]]) });
+    expect(damage(bars, pink)).toEqual([near(0)]);
+    // The same people with the same selections, told of once more.
+    expect(damage(pink, marked({ peers: new Map([['a', { color: '#f0f' }]]) }))).toEqual([]);
+  });
+
+  it('is a title too, which is on the canvas while it is one', () => {
+    const p = applyEdits(project, [{ op: 'updateClip', id: 't', patch: { start: 420 } }]);
+    expect(damage(bars, picture(p, 'v1', { ppf: 0.1 }))).toEqual([near(400), near(420)]);
+  });
+
+  it('is nothing for marks of clips that have an element, which shows them', () => {
+    expect(damage(was, { ...was, marks: { ...was.marks, selected: new Set(['b']) } })).toEqual([]);
   });
 });
 
