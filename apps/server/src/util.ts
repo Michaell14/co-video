@@ -1,6 +1,15 @@
 /** Small filesystem / concurrency helpers shared by the server modules. */
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fdatasyncSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fdatasyncSync,
+  fsyncSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {
   chmod,
   copyFile,
@@ -204,12 +213,17 @@ export function atomicWriteSync(path: string, data: string, mode = 0o644): void 
   const tmp = `${path}.tmp`;
   const file = openSync(tmp, 'w', mode);
   try {
-    writeFileSync(file, data);
-    fdatasyncSync(file);
-  } finally {
-    closeSync(file);
+    try {
+      writeFileSync(file, data);
+      fdatasyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
   }
-  renameSync(tmp, path);
   try {
     const dir = openSync(dirname(path), 'r');
     try {

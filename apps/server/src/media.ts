@@ -279,7 +279,14 @@ export class MediaStore {
     const since = this.unreferenced(projectId);
     let forgotten = false;
     for (const assetId of assetIds) forgotten = since.delete(assetId) || forgotten;
-    if (forgotten) this.noteUnreferenced(projectId, since);
+    if (!forgotten) return;
+    try {
+      this.noteUnreferenced(projectId, since);
+    } catch {
+      // On a full disk the old notes would stay, and the file go long before its time once it is
+      // taken out again. Without any the time starts anew for all of them, which takes no room.
+      this.noteUnreferenced(projectId, new Map());
+    }
   }
 
   /**
