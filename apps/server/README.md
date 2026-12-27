@@ -23,8 +23,9 @@ pnpm vitest run apps/server           # tests (from the repo root)
 ```
 
 `dist/server.js` is self-contained; copy it anywhere and run it with Node ≥ 20.
-On `SIGINT` / `SIGTERM` the server disconnects clients, writes every open document to disk and exits; a
-second signal exits immediately.
+On `SIGINT`, `SIGTERM` and `SIGHUP` (the terminal was closed) the server disconnects clients, writes every
+open document to disk and exits. Another signal, a second or more after the first, ends it at once. The
+exit code is `0` when everything was written and `1` when something could not be.
 
 It can also be embedded (this is what the tests do):
 
