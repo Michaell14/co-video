@@ -6,10 +6,11 @@ import {
   clipEnd,
   everyClip,
   everySequence,
+  findFreeTrack,
+  freeForFilmSound,
   isRegionFree,
   MAIN,
   memoByRef,
-  tracksOf,
   type AddAssetOptions,
   type Asset,
   type Clip,
@@ -20,6 +21,7 @@ import {
   type TrackKind,
 } from '@tandem/core';
 import { openGapAt, type RippleSpan } from '../../state/edits';
+import { soundTrackFor } from '../../state/soundAlone';
 import type { PoolSort } from '../../state/ui';
 import type { Load } from '../timeline/landing';
 import { namesTold, timelineName } from '../../state/sequences';
@@ -253,21 +255,31 @@ function layRows(on: Project, assets: readonly Asset[], from: Rows, named: RowTr
   // once to measure them, and then on the tracks that have room for what was measured.
   const { pictures, sounds } = inRows(on, assets, from, {});
   const edits: Edit[] = [];
-  const trackFor = (run: Clip[], wish: ID | null | undefined, not?: ID): ID | undefined => {
+  const trackFor = (run: Clip[], wish: ID | null | undefined): ID | undefined => {
     if (!run.length) return undefined;
     const kind: TrackKind = run[0].type === 'audio' ? 'audio' : 'video';
     const start = Math.min(...run.map((c) => c.start));
     const end = Math.max(...run.map(clipEnd));
-    const { video, audio } = tracksOf(on);
-    const tracks = kind === 'video' ? video : audio;
-    const free = [...tracks.filter((t) => t.id === wish), ...tracks].find(
-      (t) => !t.locked && t.id !== not && isRegionFree(on, t.id, start, end),
-    );
+    const wished = wish ? on.tracks[wish] : null;
+    if (wished?.kind === kind && !wished.locked && isRegionFree(on, wished.id, start, end)) return wished.id;
+    const free = kind === 'video' ? findFreeTrack(on, kind, start, end) : freeForFilmSound(on, start, end);
     if (free) return free.id;
     const made = addTrack(on, kind);
     edits.push(...made.edits);
     on = applyEdits(on, made.edits);
     return made.trackId;
+  };
+  /** The sound files stay off the track of the film's own sound, unless it is the one that is named. */
+  const soundRow = (run: Clip[], wish: ID | undefined, not: ID | undefined): ID | undefined => {
+    if (!run.length) return undefined;
+    const [start, end] = [Math.min(...run.map((c) => c.start)), Math.max(...run.map(clipEnd))];
+    const track = wish === undefined ? undefined : on.tracks[wish];
+    if (track?.kind === 'audio' && !track.locked && wish !== not && isRegionFree(on, track.id, start, end))
+      return track.id;
+    const found = soundTrackFor(on, [[start, end]], { after: wish, not: new Set(not ? [not] : []) });
+    edits.push(...found.made);
+    on = applyEdits(on, found.made);
+    return found.trackId;
   };
   const video = trackFor(
     pictures.filter((c) => c.type !== 'audio'),
@@ -277,7 +289,7 @@ function layRows(on: Project, assets: readonly Asset[], from: Rows, named: RowTr
     pictures.filter((c) => c.type === 'audio'),
     named.audio,
   );
-  const sound = trackFor(sounds, named.sound, audio);
+  const sound = soundRow(sounds, named.sound ?? undefined, audio);
   const laid = inRows(on, assets, from, { video, audio, sound });
   return { edits: [...edits, ...laid.edits], created: laid.created };
 }
@@ -306,10 +318,6 @@ export function placeAssets(
   return { edits: [...room.edits, ...laid.edits], created: laid.created, spans: room.spans };
 }
 
-/** The frame at which the last picture of a timeline ends: a video, a still, a title. 0 when there is none. */
-export const pictureEnd = (p: Project): number =>
-  Math.max(0, ...Object.values(p.clips).flatMap((c) => (c.type === 'audio' ? [] : [clipEnd(c)])));
-
 /** How many frames of the timeline what an operation has placed takes. */
 export function lengthOf({ edits }: OpResult): number {
   const clips = edits.flatMap((e) => (e.op === 'addClip' ? [e.clip] : []));
@@ -337,6 +345,11 @@ export function filesLoad(
   const from = (start: number, end: number): Rows =>
     alone ? { picture: start, sound: end } : { picture: end, sound: start };
   const place: Load['place'] = (on, at) => {
+    if (alone && !at.audioTrackId) {
+      const to = soundTrackFor(on, [[at.frame, at.frame + long]]);
+      const { edits, created } = place(applyEdits(on, to.made), { ...at, audioTrackId: to.trackId });
+      return { edits: [...to.made, ...edits], created };
+    }
     const head = addAssetToTimeline(on, first, { ...at, sourceIn, sourceOut });
     if (!files.length) return head;
     const made = applyEdits(on, head.edits);
@@ -350,12 +363,13 @@ export function filesLoad(
     return { edits: [...head.edits, ...tail.edits], created: [...head.created, ...tail.created] };
   };
   const nowhere = { frame: 0, videoTrackId: null, audioTrackId: null };
-  const head = lengthOf(addAssetToTimeline(p, first, { ...nowhere, sourceIn, sourceOut }));
+  const long = lengthOf(addAssetToTimeline(p, first, { ...nowhere, sourceIn, sourceOut }));
   return {
-    first: head,
-    length: Math.max(head, rowsEnd(p, files, from(0, head))),
+    first: long,
+    length: Math.max(long, rowsEnd(p, files, from(0, long))),
     picture: first.kind === 'image' || (first.kind === 'video' && first.hasVideo),
     sound: first.kind === 'audio' || (first.kind === 'video' && first.hasAudio),
+    alone: alone && files.every((a) => soundAlone(a)),
     place,
   };
 }

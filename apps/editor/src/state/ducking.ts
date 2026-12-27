@@ -22,6 +22,7 @@ import {
 } from '@tandem/core';
 import type { SpeechFinder } from '@tandem/engine';
 import { listed } from '../ui/listed';
+import { areSoundAlone, carriesFilm } from './soundAlone';
 
 /** Whether the music of a track goes down while somebody speaks. */
 export const ducks = (t: Track | undefined): boolean => !!t?.duck?.enabled;
@@ -142,6 +143,19 @@ export function duckSwitch(p: Project, ids: readonly ID[]): DuckSwitch {
     down: music,
     voices: speaking,
   };
+}
+
+/**
+ * Why a press on a song has another track go down: the song lies on the track with the sound of the
+ * video, and that was taken for the voice. Null when it is not so, or when somebody has marked that
+ * track as one with a voice. `picked` are the clips the press was made on.
+ */
+export function takenForVoice(p: Project, voices: readonly ID[], picked: readonly ID[]): string | null {
+  const songs = picked.map((id) => p.clips[id]).filter((c) => c?.type === 'audio');
+  const song = songs.find((c) => voices.includes(c.trackId) && !p.tracks[c.trackId].speech);
+  if (!song || !areSoundAlone(p, songs) || !carriesFilm(p, song.trackId)) return null;
+  const on = tracksSaid(p, [song.trackId]);
+  return `${on} also has the sound of the video, which was taken for the voice.`;
 }
 
 function switchedOff(p: Project, ids: readonly ID[]): DuckSwitch {

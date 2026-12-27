@@ -122,10 +122,19 @@ at the same time.
 - A clip or a file that is dropped on a cut goes in between the two clips, and what follows moves
   later to make room. The same happens wherever a shot of the film begins: at the very start, and
   behind a gap. Dropped anywhere else it overwrites what it lands on, picture and sound together,
-  and a notice names a clip that is gone, with **Undo**. `Ctrl` held at the drop asks for
-  the other of the two, and what will happen stands beside the pointer. With ripple editing on, a
+  and a notice names a clip that is gone, with **Undo**. A picture without sound, a cutaway or a title,
+  goes over the picture alone, and the voice is heard on under it. `Ctrl` held at the drop asks for
+  the other of the two, and what will happen stands beside the pointer. The first thing on an empty
+  timeline begins at its start, wherever it is dropped. With ripple editing on, a
   drop makes room wherever something is in its way, and the place a clip came from closes.
   `Ctrl+Shift+V` pastes and makes room
+- Unless ripple editing is on, a sound by itself, a song or a voice without its picture, never moves the
+  film and replaces nothing. Where the track under the pointer is taken, it goes to the next audio
+  track that is free, or to a new one, and shows there while it is held. The same goes for a copy of
+  it, and for one that is pasted. Sounds that are dragged to a cut between others on their own track
+  change places with them, and nothing else moves. `Ctrl` replaces what is under the pointer
+- The keys that move the selection replace nothing: `,` and `.` stop at the next clip, and `Alt+↑` and
+  `Alt+↓` go to the next track that has room
 - What is put in cuts only what is in its way: the clip under it on its own track, and what is linked
   to that. Music, a title or a picture on another track that lies across the place stays whole and
   where it is, and what begins after the place moves later on every unlocked track. Music that was cut
@@ -135,8 +144,11 @@ at the same time.
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
   viewer shows the last frame there. A sound that is added at the end goes under the film from its
   start, and the first picture goes over music that was there before it, both with a notice and
-  **Undo**; of several files the pictures go end to end and the sounds lie under them. A playhead at
-  rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
+  **Undo**; of several files the pictures go end to end and the sounds lie under them. A video that
+  is added while the playhead rests at the very start goes after the last picture too, instead of over
+  the film, and so does any picture that is added at the end of music that is longer than the film. A
+  still, a logo for example, goes over the start. Music gets a track of its own, apart from the one with
+  the sound of the film. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
 - A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered
@@ -571,7 +583,9 @@ overwrites, on the same track; titles, music and what is on locked or hidden tra
 `Shift+.` adds it on a free track and replaces nothing. The monitor stays open after each of them, and `Esc` closes it. Your marks in each
 file are kept on this device.
 
-All three go to the in point of the timeline if you have marked one, or else to the playhead. With in
+All three go to the in point of the timeline if you have marked one, or else to the playhead. The
+first picture goes over music that was there before it, from its start, unless you have marked a place
+or put the playhead into the music. With in
 and out both marked on the timeline, the piece is made exactly as long as that; with an out point
 alone it ends there, and an insert goes to the playhead. The speed of a shot is never changed to make
 it fit: a notice says what was cut off or is left open. `X` marks a shot, so that `F10` replaces it.
@@ -832,9 +846,8 @@ Three ideas carry most of the weight:
   back in step when its picture was cut short as well, and is not offered for a sound left so by
   itself. Two linked sounds from different files are each stretched by themselves and are not held
   to each other.
-- A constant speed set on a split edit (sound that starts before or after its picture) still parts
-  the two, as it always did: only on a ramp, and coming off one, are they kept together. Reversing a
-  split edit parts it too, at one speed and on a ramp. Reverse, and one speed set on a clip that is
+- A split edit (sound that starts before or after its picture) stays in step at any speed that is set on
+  both of its clips. Reversing it parts the two, at one speed and on a ramp. Reverse, and one speed set on a clip that is
   on no ramp, change what is selected and not locked: with its linked sound on a locked track the
   picture alone is turned round or retimed, nothing is said, and the two are out of step. A ramp,
   and one speed on a clip that is on a ramp, are refused there and name the track to unlock.

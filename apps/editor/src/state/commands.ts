@@ -10,8 +10,10 @@ import {
   addCompoundToTimeline,
   addGenerator,
   addTrack,
+  clipAt,
   clipEnd,
   clipLabel,
+  clipsOnTrack,
   clipsUnderFrame,
   closedRange,
   COMPOUND_MISSING,
@@ -44,8 +46,8 @@ import {
   parseProjectFile,
   parseSubtitles,
   pasteClips,
+  pictureEnd,
   pictureFrame,
-  placeClips,
   removeTrack,
   renameSequence,
   secondsToFrame,
@@ -113,9 +115,10 @@ import {
 } from '@tandem/engine';
 import { navigate } from '../App';
 import { importReports, type Refused } from '../features/library/importReport';
-import { filesLoad, pictureEnd, placeAssets, sorted, soundAlone } from '../features/library/pool';
+import { filesLoad, lengthOf, placeAssets, sorted, soundAlone } from '../features/library/pool';
 import { shapeFor } from '../features/library/titles';
 import { keyframeTimes } from '../features/timeline/keyframes';
+import { compoundFit } from '../features/timeline/compoundDrop';
 import { landFiles, type Spot } from '../features/timeline/landing';
 import { slipOf, slippedClip, trimText, whyNoSlip } from '../features/timeline/trimLabel';
 import { selectedLayers } from '../features/viewer/selectedLayers';
@@ -168,13 +171,14 @@ import { mark } from './keepMarks';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
 import { lookTargets } from './looks';
-import { gaveWayNotice, makeWay, replacedNotice, type Lost } from './makeWay';
+import { gaveWayNotice, makeWay, replacedNotice, silentAmong, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { panelCommands } from './panelCommands';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import { say } from './said';
 import { sayDone } from './sayDone';
+import { placedBeside, soundTrackFor } from './soundAlone';
 import { openFile, seenPlayer, type OpenFile } from './seen';
 import {
   addPointChange,
@@ -194,7 +198,14 @@ import {
   type CutShort,
   type Retime,
 } from './timing';
-import { placedNotice, placeFromSource, pointsOf, threePoints, type PlacingHow } from './threePoints';
+import {
+  beginsPicture,
+  placedNotice,
+  placeFromSource,
+  pointsOf,
+  threePoints,
+  type PlacingHow,
+} from './threePoints';
 import { heldPoint } from './trackPoints';
 import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
@@ -357,6 +368,7 @@ export function downloadBlob(blob: Blob, name: string): void {
 
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled';
 
+const MOVE_STOPS = 'Another clip is in the way, so the move stops there.';
 export const LOCKED_TRACK = 'That track is locked. Unlock it to change its clips.';
 
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -786,14 +798,16 @@ function focusTextField(clipId: ID, tries = 12): void {
 
 /**
  * Paste the copied clips at the playhead, which then stands at their end, so that pasting again puts
- * the same after them. They overwrite what is there, and what is gone by that is said; or with
+ * the same after them. They overwrite what is there, and what is gone by that is said, except for sound
+ * alone, which goes to another track where its own is taken (see `placedBeside`); or with
  * `insert` what is there is pushed later first by as much as the clips span, and room is made on the
  * tracks they go to: the way an insert from the source monitor makes it.
  */
 function pasteClipboard(insert: boolean): void {
   editing((s, p) => {
     if (!ui().clipboard.length) return;
-    const { clips, missing } = pasteable(p, ui().clipboard, ui().clipboardFps);
+    const { clips: copied, missing } = pasteable(p, ui().clipboard, ui().clipboardFps);
+    let clips = copied;
     if (missing) {
       const what = missing === 1 ? 'One clip was' : `${missing} clips were`;
       toast(`${clips.length ? `${what} left out` : 'Nothing was pasted'}: the media is not in this project.`);
@@ -804,9 +818,20 @@ function pasteClipboard(insert: boolean): void {
     // out is said, and no room is made for it. In the project it was copied in, one that it does
     // not have has been deleted since.
     const at = frame();
-    const plain = pasteClips(p, clips, at);
+    let plain = pasteClips(p, clips, at);
     if (plain.leftOut) toast((ui().clipboardFrom === s.id ? copyNotes(plain.notes) : plain.notes).join(' '));
     if (!plain.created.length) return;
+    let made: Edit[] = [];
+    if (!insert && !ui().rippleMode && addedBy(plain).every((c) => c.type === 'audio')) {
+      const first = Math.min(...clips.map((c) => c.start));
+      const beside = placedBeside(
+        p,
+        clips.map((c) => ({ ...c, start: at + c.start - first })),
+      );
+      made = beside.made;
+      clips = clips.map((c) => ({ ...c, trackId: beside.goes.get(c.trackId) ?? c.trackId }));
+      plain = pasteClips(applyPreview(p, made), clips, at);
+    }
     const onto = addedBy(plain);
     const end = Math.max(...onto.map(clipEnd));
     const tracks = onto.map((c) => c.trackId);
@@ -815,16 +840,20 @@ function pasteClipboard(insert: boolean): void {
       toast(room.refused, 'info');
       return;
     }
+    const isSilent = silentAmong(onto);
     // The way is made as for a drop: a picture that is pasted over takes its own sound along.
     const way = room
       ? { edits: room.edits, lost: [] }
       : makeWay(
           p,
-          onto.filter((c) => p.tracks[c.trackId]).map((c) => ({ ...c, end: clipEnd(c) })),
+          onto
+            .filter((c) => p.tracks[c.trackId])
+            .map((c) => ({ ...c, end: clipEnd(c), silent: isSilent(c) })),
           { linked: ui().linkedSelection },
         );
-    const r = pasteClips(applyPreview(p, way.edits), clips, at);
-    commitEdits(s, room ? withMarkers(p, room, r.edits) : [...way.edits, ...r.edits]);
+    const before = [...made, ...way.edits];
+    const r = pasteClips(applyPreview(p, before), clips, at);
+    commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
     cmd.sayReplaced(p, way.lost);
     ui().select(r.created);
     cmd.seek(end);
@@ -860,13 +889,38 @@ function goesUnder(p: Project): boolean {
  * of it, and the first picture would come when it is over, after so long of black. It goes over the
  * sound from the start of that, and the playhead to its end, where the next picture goes.
  */
-const goesOver = (p: Project): boolean => pictureEnd(p) === 0 && frame() > 0 && frame() === sequenceEnd(p);
+const goesOver = (p: Project): boolean => frame() > timelineStart(p) && beginsPicture(p, frame());
 
-/** Say that pictures were put over the sound that was there first (see `goesOver`). */
-function sayOver(pictures: number, name: string): void {
-  const what = pictures === 1 ? `“${name}” lies` : `${pictures} pictures lie`;
-  cmd.sayWithUndo(`${what} over the sound, from its start.`);
+/**
+ * Where a picture goes that is added while the playhead stands at the very start, where it is when a
+ * project has been opened again, or on the end of music that is longer than the film, where the End key
+ * takes it: after the last one of the film. Files are added one after another. One that is laid over the
+ * film from its first frame on would hide it, and one behind the music comes after so long of black. Null
+ * when it does not stand there, or there is no picture; a title that was made first goes over that. A
+ * single `still`, a logo for example, is laid over the beginning as well: it covers a few seconds.
+ */
+function endOfFilm(p: Project, still = false): number | null {
+  const [at, start] = [frame(), timelineStart(p)];
+  const film = tracksOf(p).video.find((t) => clipsOnTrack(p, t.id).some((c) => c.type !== 'text'));
+  if (!film) return null;
+  const covers = !still && at === start && !!clipAt(p, film.id, start);
+  const behind = at === sequenceEnd(p) && pictureEnd(p) < at;
+  return covers || behind ? clipEnd(clipsOnTrack(p, film.id).at(-1)!) : null;
 }
+
+const sayAfter = (pictures: number, name: string): void => {
+  cmd.sayWithUndo(
+    `${pictures === 1 ? `“${name}” was` : `${pictures} pictures were`} added after the last picture.`,
+  );
+};
+
+/** What is said when pictures were put over the sound that was there first (see `goesOver`). */
+const overNotice = (pictures: number, name: string): string =>
+  `${pictures === 1 ? `“${name}” lies` : `${pictures} pictures lie`} over the sound, from its start.`;
+
+const sayOver = (pictures: number, name: string): void => {
+  cmd.sayWithUndo(overNotice(pictures, name));
+};
 
 /**
  * Say that sounds were put under the picture. The playhead stays at the end of the pictures: the
@@ -1546,26 +1600,24 @@ export const cmd = {
   },
   duplicate(): void {
     editing((s, p) => {
-      const r = duplicateClips(p, effectiveSelection(p));
+      const r = duplicateClips(p, effectiveSelection(p), ui().rippleMode);
       sayNotes(s, r.notes);
       if (!r.edits.length) return;
       commitEdits(s, withMarkers(p, r));
       ui().select(r.created);
     });
   },
+  /**
+   * Move the selection by `delta` frames, but not onto another clip (see `moveEdits`): the key repeats
+   * while it is held, and would eat into the next clip a frame at a time without anybody noticing.
+   */
   nudge(delta: number): void {
     editing((s, p) => {
       const ids = effectiveSelection(p);
       if (!ids.length) return;
-      const min = Math.min(...ids.map((id) => p.clips[id].start));
-      const d = Math.max(delta, -min);
-      if (d === 0) return;
-      s.store.commit(
-        placeClips(
-          p,
-          ids.map((id) => ({ id, start: p.clips[id].start + d, trackId: p.clips[id].trackId })),
-        ),
-      );
+      const r = moveEdits(p, ids, Math.min(...ids.map((id) => p.clips[id].start)) + delta);
+      if (r.edits.length) s.store.commit(r.edits);
+      if (r.limited) toast(MOVE_STOPS, 'info', undefined, undefined, 'nudge');
     });
   },
   /**
@@ -1862,7 +1914,7 @@ export const cmd = {
     editing((s, p) => {
       const r = moveEdits(p, effectiveSelection(p, clipIds), frame);
       if (r.edits.length) s.store.commit(r.edits);
-      if (r.limited) toast('Another clip is in the way, so the move stops there.', 'info');
+      if (r.limited) toast(MOVE_STOPS, 'info');
     });
   },
   /**
@@ -1922,8 +1974,10 @@ export const cmd = {
         return;
       }
       const under = opts.frame === undefined && soundAlone(asset, opts.only) && goesUnder(p);
-      const over = opts.frame === undefined && !opts.insert && !soundAlone(asset, opts.only) && goesOver(p);
-      const at = opts.frame ?? (under || over ? timelineStart(p) : frame());
+      const added = opts.frame === undefined && !opts.insert && !soundAlone(asset, opts.only);
+      const over = added && goesOver(p);
+      const after = added ? endOfFilm(p, asset.kind === 'image') : null;
+      const at = opts.frame ?? after ?? (under || over ? timelineStart(p) : frame());
       let room: ReturnType<typeof roomAt> | null = null;
       let { videoTrackId, audioTrackId } = opts;
       if (opts.insert) {
@@ -1941,15 +1995,24 @@ export const cmd = {
           return;
         }
       }
+      let before = room?.edits ?? [];
+      if (soundAlone(asset, opts.only) && !audioTrackId) {
+        const long = lengthOf(addAssetToTimeline(p, asset, { ...opts, frame: at }));
+        const to = soundTrackFor(p, [[at, at + long]]);
+        audioTrackId = to.trackId;
+        before = to.made;
+      }
       // Compute placement against the timeline as it will look once the gap is open.
-      const working = room ? applyPreview(p, room.edits) : p;
+      const working = before.length ? applyPreview(p, before) : p;
       const r = addAssetToTimeline(working, asset, { frame: at, ...opts, videoTrackId, audioTrackId });
-      commitEdits(s, room ? withMarkers(p, room, r.edits) : r.edits);
+      commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
       ui().select(r.created);
       if (under) sayUnder([asset]);
       else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
       // One word at a time about the first picture: the shape is a question, where it lies can be seen.
-      if (!cmd.offerShapeOf(p, r.created) && over) sayOver(1, asset.name);
+      if (cmd.offerShapeOf(p, r.created)) return;
+      if (over) sayOver(1, asset.name);
+      if (after !== null) sayAfter(1, asset.name);
     });
   },
   /**
@@ -1973,11 +2036,14 @@ export const cmd = {
       const { selection, sourceMarks, linkedSelection } = ui();
       const range = s.player?.getState().range ?? null;
       const src = pointsOf(asset, sourceMarks[asset.id]);
-      const points = threePoints(src, range, frame(), timelineStart(p), p.settings, how === 'insert');
+      const first = !soundAlone(asset) && beginsPicture(p, frame(), range);
+      const at = first ? timelineStart(p) : frame();
+      const points = threePoints(src, range, at, timelineStart(p), p.settings, how === 'insert');
       const landing = placeFromSource(p, {
         load: (sourceIn, sourceOut) => filesLoad(p, asset, [], { sourceIn, sourceOut }),
         points,
-        how,
+        // Room for it would be made in the music it goes over.
+        how: first && how === 'insert' ? 'over' : how,
         selection,
         range,
         linked: linkedSelection,
@@ -1992,7 +2058,8 @@ export const cmd = {
       // The marks of the timeline have done what they were set for. Laid on top, a piece is only added
       // to what they stand around, and they stay for the next one.
       if (points.marked && how !== 'free') keeperOf(s).used();
-      const text = placedNotice(p, landing, points, src);
+      const over = first && frame() > at ? overNotice(1, asset.name) : null;
+      const text = [over, placedNotice(p, landing, points, src)].filter(Boolean).join(' ') || null;
       // The question about the shape of a first picture takes along what else there is to say of it.
       if (!cmd.offerShapeOf(p, landing.created, text)) {
         if (text) cmd.sayWithUndo(text);
@@ -2015,7 +2082,10 @@ export const cmd = {
       const under = files.length > 0 && files.every((a) => soundAlone(a)) && goesUnder(p);
       const pictured = files.filter((a) => !soundAlone(a));
       const over = pictured.length > 0 && goesOver(p);
-      const r = placeAssets(p, files, { frame: under || over ? timelineStart(p) : frame() });
+      const still = pictured.length === 1 && pictured[0].kind === 'image';
+      const behind = pictured.length > 0 ? endOfFilm(p, still) : null;
+      const at = behind ?? (under || over ? timelineStart(p) : frame());
+      const r = placeAssets(p, files, { frame: at });
       if (!r.created.length) return;
       s.store.commit(r.edits);
       cmd.selectAdded(p, r.created);
@@ -2026,7 +2096,9 @@ export const cmd = {
       const after = s.store.get();
       const pictures = r.created.filter((id) => after.clips[id].type !== 'audio');
       cmd.seek(endOf(after, pictures.length ? pictures : r.created));
-      if (!cmd.offerShapeOf(p, r.created) && over) sayOver(pictured.length, pictured[0].name);
+      if (cmd.offerShapeOf(p, r.created)) return;
+      if (over) sayOver(pictured.length, pictured[0].name);
+      if (behind !== null) sayAfter(pictured.length, pictured[0].name);
     });
   },
   /**
@@ -2438,15 +2510,23 @@ export const cmd = {
     at: { frame?: number; videoTrackId?: ID | null; audioTrackId?: ID | null } = {},
   ): void {
     editing((s, p) => {
-      const r = addCompoundToTimeline(p, seq, { ...at, frame: at.frame ?? frame() });
+      const { frames, picture, refused } = compoundFit(p, seq);
+      const after = at.frame === undefined && picture ? endOfFilm(p) : null;
+      const start = at.frame ?? after ?? frame();
+      // One with nothing but sound in it goes where a sound file would.
+      const to = !refused && !picture && !at.audioTrackId && soundTrackFor(p, [[start, start + frames]]);
+      const on = to ? applyPreview(p, to.made) : p;
+      const audioTrackId = to ? to.trackId : at.audioTrackId;
+      const r = addCompoundToTimeline(on, seq, { ...at, audioTrackId, frame: start });
       if (isRefused(r)) {
         toast(r.refused, 'info');
         return;
       }
-      s.store.commit(r.edits);
+      s.store.commit([...(to ? to.made : []), ...r.edits]);
       ui().select(r.created);
       if (at.frame !== undefined || !r.created.length) return;
       cmd.seek(endOf(s.store.get(), r.created));
+      if (after !== null) sayAfter(1, sequenceOf(p, seq)!.name);
     });
   },
   /**

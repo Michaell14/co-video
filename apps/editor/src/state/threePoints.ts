@@ -12,8 +12,9 @@ import {
   framesToSeconds,
   isRegionFree,
   linkedIds,
+  pictureEnd,
   secondsToFrame,
-  splitClips,
+  sequenceEnd,
   timelineStart,
   trackLabel,
   tracksOf,
@@ -171,22 +172,6 @@ export function freeOnTop(p: Project, start: number, end: number): ID | null {
   return above.find((t) => !t.locked && !t.hidden && isRegionFree(p, t.id, start, end))?.id ?? null;
 }
 
-/**
- * A picture without sound that is laid into the middle of a shot leaves the sound of that shot as it
- * is, and the sound would then belong to two pictures: moved or deleted, either one would take all
- * of it along. So the sound is cut where the second picture begins, which nobody hears, and each
- * picture has the sound it starts. Returns the edits for that, to be made before the overwriting.
- */
-function soundsShared(p: Project, trackId: ID, start: number, end: number): Edit[] {
-  const shot = clipsOnTrack(p, trackId).find((c) => c.start < start && clipEnd(c) > end);
-  if (!shot) return [];
-  const sounds = linkedIds(p, shot.id)
-    .map((id) => p.clips[id])
-    .filter((c) => c.type === 'audio' && c.start < end && clipEnd(c) > end && !p.tracks[c.trackId]?.locked);
-  if (!sounds.length) return [];
-  return splitClips(p, [shot.id, ...sounds.map((c) => c.id)], end).edits;
-}
-
 export interface FromSource {
   /** What `load` is of the file for a piece of it. */
   load: (sourceIn: number, sourceOut: number) => Load;
@@ -222,17 +207,12 @@ export function placeFromSource(p: Project, o: FromSource): Landing {
       videoTrackId = made.trackId;
     }
   }
-  // The voice that was recorded with a picture is not what is replaced by a picture without sound:
-  // one sees which picture goes, and would have to listen to find out that something else did.
-  const linked = o.linked && load.sound;
-  if (how === 'over' && videoTrackId && !linked)
-    before = [...before, ...soundsShared(p, videoTrackId, start, end)];
   const landing = landNew(applyEdits(p, before), load, {
     frame: points.frame,
     ripple: false,
     other: false,
     between: how === 'insert',
-    linked,
+    linked: o.linked,
     videoTrackId,
     audioTrackId: load.picture ? undefined : target,
   });
@@ -265,15 +245,33 @@ const calledTrack = (p: Project, id: ID): string => p.tracks[id].name || trackLa
 
 export const ADD_HINT = 'Add on a free track. Nothing is replaced.';
 
-export const insertHint = (range: MarkedRange | null): string =>
-  `Insert at the ${range && range.in !== null ? 'in point' : 'playhead'}. What follows moves along.`;
+/**
+ * Whether the picture that is added now is the first one, over sound that was there before it: that
+ * begins with the sound, as long as nobody has said otherwise. The playhead stands at the start, or at
+ * the end, where adding the sound has left it, and there is no mark.
+ */
+export const beginsPicture = (p: Project, playhead: number, range: MarkedRange | null = null): boolean =>
+  !(range && (range.in !== null || range.out !== null)) &&
+  sequenceEnd(p) > 0 &&
+  pictureEnd(p) === 0 &&
+  (playhead === timelineStart(p) || playhead === sequenceEnd(p));
+
+/** What an insert and an overwrite do with that one. */
+const FIRST_HINT = 'Put it over the sound, from the start. Nothing is replaced.';
+
+export const insertHint = (range: MarkedRange | null, first = false): string =>
+  first
+    ? FIRST_HINT
+    : `Insert at the ${range && range.in !== null ? 'in point' : 'playhead'}. What follows moves along.`;
 
 export function overwriteHint(
   p: Project,
   asset: Pick<Asset, 'kind' | 'hasVideo'>,
   selection: readonly ID[],
   range: MarkedRange | null,
+  first = false,
 ): string {
+  if (first) return FIRST_HINT;
   const picture = asset.kind === 'image' || (asset.kind === 'video' && asset.hasVideo);
   const track = picture ? pictureTarget(p, selection, range) : soundTarget(p, selection);
   if (!track)

@@ -248,7 +248,7 @@ test.describe('what the hand does on the timeline', () => {
 
     // Away from a cut the drop lies over what is there, as it always did.
     await dragTo(page, grip, to(60));
-    expect(await mode(page)).toBeNull();
+    expect(await mode(page)).toBe('Overwrite');
     await page.mouse.up();
     expect(await row(page, 'V1')).toEqual(['testsrc.mp4@0+60', 'testsrc.mp4@60+120', 'testsrc.webm@180+60']);
     expect(await row(page, 'A1')).toEqual(await row(page, 'V1'));
@@ -259,11 +259,195 @@ test.describe('what the hand does on the timeline', () => {
     // With snapping off there is only the very frame, and Shift lets go of a cut that pulls.
     await page.keyboard.down('Shift');
     await dragTo(page, grip, [to(120)[0] + 6, grip[1]]);
-    expect(await mode(page)).toBeNull();
+    expect(await mode(page)).toBe('Overwrite');
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await page.keyboard.up('Shift');
     expect(await row(page, 'V1')).toEqual(THREE);
+  });
+
+  test('the first thing on an empty timeline begins at its start, wherever it is dropped', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await importFixtures(page, ['testsrc.mp4']);
+    const from = await card(page, 'testsrc.mp4');
+    const lane = await laneBox(page, 'V1');
+    const middle: [number, number] = [lane.x + lane.width / 2, lane.y + lane.height / 2];
+    await dragTo(page, from, middle);
+    expect(await shown(page, 'V1')).toEqual(['testsrc.mp4@0+120']);
+    await page.mouse.up();
+    await expect.poll(() => row(page, 'V1')).toEqual(['testsrc.mp4@0+120']);
+    await call(page, 'undo');
+    const files = await fromComputer(page, ['testsrc.webm']);
+    await carry(page, 'dragenter', files, middle);
+    await carry(page, 'dragover', files, middle);
+    await carry(page, 'drop', files, middle);
+    await expect.poll(() => row(page, 'V1')).toEqual(['testsrc.webm@0+120']);
+    await call(page, 'undo');
+    await expect.poll(() => row(page, 'V1')).toEqual([]);
+
+    // Somebody who has set a marker has planned where things go.
+    await page.evaluate(() =>
+      (window as any).tandem.session.store.commit([
+        { op: 'setMarker', marker: { id: 'beat', frame: 60, label: '', color: '#ff0000' } },
+      ]),
+    );
+    await dragTo(page, from, await at(page, 60, 'V1'));
+    expect(await shown(page, 'V1')).toEqual(['testsrc.mp4@60+120']);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
+  test('what will happen stands beside the pointer, clear of the name of what is carried', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    const apart = async (): Promise<void> => {
+      const [name, words] = [await box(page, '.drag-ghost'), await box(page, '.drop-mode')];
+      expect(words.y >= name.y + name.height || words.y + words.height <= name.y).toBe(true);
+    };
+    const from = await card(page, 'testsrc.webm');
+    await dragTo(page, from, await at(page, 120, 'V1'));
+    expect(await mode(page)).toBe('Insert');
+    await apart();
+    // Over a part of a shot, which would lose it.
+    const [x, y] = await at(page, 30, 'V1');
+    await page.mouse.move(x, y, { steps: 4 });
+    expect(await mode(page)).toBe('Overwrite');
+    await expect(page.locator('.drop-mode')).toHaveAttribute('data-or', /^(Ctrl|⌘) inserts$/);
+    await apart();
+    await page.keyboard.down('ControlOrMeta');
+    await expect.poll(() => mode(page)).toBe('Insert');
+    await page.keyboard.up('ControlOrMeta');
+    // And over a sound track, the last one in view, where the words go above the pointer.
+    const last = await page.locator('.th__tag').last().textContent();
+    const [x2, y2] = await at(page, 30, last!);
+    await page.mouse.move(x2, y2, { steps: 4 });
+    if (await mode(page)) await apart();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
+  test('a song that is dropped on the sound of the film goes to a track of its own', async ({ page }) => {
+    await threeShots(page, ['tone.ogg']);
+    const from = await card(page, 'tone.ogg');
+    const film = async () => {
+      expect(await shown(page, 'V1')).toEqual(THREE);
+      expect(await shown(page, 'A1')).toEqual(THREE);
+    };
+    // Exactly at a cut, where a shot would go in between. The lane it goes to shows it meanwhile.
+    await dragTo(page, from, await at(page, 120, 'A1'));
+    expect(await mode(page)).toBe('Add on a free track');
+    await expect(page.locator('.drop-mode')).toHaveAttribute('data-or', 'Ctrl overwrites');
+    await film();
+    expect(await shown(page, 'A2')).toEqual(['tone.ogg@120+90']);
+    // The key replaces what is under the pointer, and lets go of that again.
+    await page.keyboard.down('Control');
+    await expect.poll(() => mode(page)).toBe('Overwrite');
+    expect(await shown(page, 'A1')).toEqual([
+      'testsrc.mp4@0+120',
+      'tone.ogg@120+90',
+      'testsrc.webm@210+30',
+      'testsrc.mp4@240+120',
+    ]);
+    await page.keyboard.up('Control');
+    await expect.poll(() => mode(page)).toBe('Add on a free track');
+    await page.mouse.up();
+    expect([await row(page, 'V1'), await row(page, 'A1')]).toEqual([THREE, THREE]);
+    expect(await row(page, 'A2')).toEqual(['tone.ogg@120+90']);
+
+    // In the middle of a shot, with the next track taken as well: a new one, and one alone.
+    const lanes = await page.locator('.lane').count();
+    const [near, there] = [await at(page, 140, 'A1'), await at(page, 160, 'A1')];
+    await dragTo(page, from, near);
+    await page.mouse.move(...there, { steps: 5 });
+    expect(await mode(page)).toBe('Add on a new track');
+    await film();
+    expect(await shown(page, 'A3')).toEqual(['tone.ogg@160+90']);
+    await expect(page.locator('.lane')).toHaveCount(lanes + 1);
+    // It is brought into view, and leaves with what was to lie on it.
+    await expect(page.locator('.lane').last()).toBeInViewport({ ratio: 0.9 });
+    await page.mouse.move(...from, { steps: 5 });
+    await expect(page.locator('.lane')).toHaveCount(lanes);
+    await page.mouse.move(...there, { steps: 5 });
+    await page.mouse.up();
+    expect([await row(page, 'V1'), await row(page, 'A1')]).toEqual([THREE, THREE]);
+    expect(await row(page, 'A3')).toEqual(['tone.ogg@160+90']);
+    await expect(page.locator('.lane')).toHaveCount(lanes + 1);
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await call(page, 'undo');
+    await expect(page.locator('.lane')).toHaveCount(lanes);
+
+    // From the computer it is the same.
+    const files = await fromComputer(page, ['tone.ogg']);
+    const cut = await at(page, 120, 'A1');
+    await carry(page, 'dragenter', files, cut);
+    await carry(page, 'dragover', files, cut);
+    expect(await mode(page)).toBe('Add on a free track');
+    await carry(page, 'drop', files, cut);
+    await expect.poll(() => row(page, 'A3')).toEqual(['tone.ogg@120+90']);
+    expect([await row(page, 'V1'), await row(page, 'A1')]).toEqual([THREE, THREE]);
+  });
+
+  test('pieces of a voice change places on their own track, and nothing else moves', async ({
+    page,
+    browser,
+  }) => {
+    await threeShots(page, ['tone.ogg']);
+    await page.evaluate(() => {
+      const { session, cmd } = (window as any).tandem;
+      const voice = (Object.values(session.store.get().assets) as any[]).find((a) => a.name === 'tone.ogg');
+      const of = (order: number) =>
+        (Object.values(session.store.get().tracks) as any[]).find(
+          (t) => t.kind === 'audio' && t.order === order,
+        ).id;
+      [2, 1, 3].forEach((seconds, i) =>
+        cmd.addAsset(voice, { frame: [30, 90, 120][i], sourceOut: seconds, audioTrackId: of(1) }),
+      );
+      cmd.seek(60);
+    });
+    const before = ['tone.ogg@30+60', 'tone.ogg@90+30', 'tone.ogg@120+90'];
+    expect(await row(page, 'A2')).toEqual(before);
+    const second = (await online(page)) ? await joined(page, browser, 'editor') : null;
+    const [a, b, c] = await clipsOn(page, 'A2');
+
+    // The last one is taken to the cut between the first two.
+    const ppf = await ppfOf(page);
+    const held = await boxOf(page, c.id);
+    const grip: [number, number] = [held.x + 30, held.y + 8];
+    await dragTo(page, grip, [grip[0] - 30 * ppf + 3, grip[1]]);
+    expect(await mode(page)).toBe('Insert');
+    const swapped = ['tone.ogg@30+60', 'tone.ogg@90+90', 'tone.ogg@180+30'];
+    expect(await shown(page, 'A2')).toEqual(swapped);
+    expect([await shown(page, 'V1'), await shown(page, 'A1')]).toEqual([THREE, THREE]);
+    await page.mouse.up();
+    expect((await clipsOn(page, 'A2')).map((x) => x.id)).toEqual([a.id, c.id, b.id]);
+    expect([await row(page, 'V1'), await row(page, 'A1')]).toEqual([THREE, THREE]);
+    if (second) {
+      await expect.poll(() => row(second.other, 'A2')).toEqual(swapped);
+      expect(await row(second.other, 'V1')).toEqual(THREE);
+    }
+    await call(page, 'undo');
+    expect(await row(page, 'A2')).toEqual(before);
+
+    // Into the middle of another it goes to a track of its own, and back when somebody makes room.
+    await dragTo(page, grip, [grip[0] - 60 * ppf, grip[1]]);
+    expect(await mode(page)).toBe('Move to a new track');
+    expect(await shown(page, 'A3')).toEqual(['tone.ogg@60+90']);
+    if (second) {
+      const ids = [a.id, b.id];
+      await second.other.evaluate(
+        (ids) => (window as any).tandem.session.store.commit(ids.map((id) => ({ op: 'removeClip', id }))),
+        ids,
+      );
+      await expect.poll(() => shown(page, 'A2')).toEqual(['tone.ogg@60+90']);
+      expect(await mode(page)).toBeNull();
+      await expect(page.locator('.lane')).toHaveCount(4);
+      await page.mouse.up();
+      expect(await row(page, 'A2')).toEqual(['tone.ogg@60+90']);
+      await second.close();
+    } else await page.mouse.up();
   });
 
   test('music and a title across the place stay whole, in the preview and for everybody', async ({
@@ -1023,7 +1207,8 @@ test.describe('files from the computer', () => {
     expect(await mode(page)).toBeNull();
     expect(await targets(page)).toEqual([]);
     await expect(toast(page, 'Added 2 files to the timeline')).toBeVisible();
-    const all = [...(await clipsOn(page, 'V1')), ...(await clipsOn(page, 'A1'))];
+    // The song goes beside the sound of the film.
+    const all = [...(await clipsOn(page, 'V1')), ...(await clipsOn(page, 'A2'))];
     const tone = all.find((c) => c.name === 'tone.ogg');
     const still = all.find((c) => c.name === 'green.png');
     expect(Math.min(tone.start, still.start)).toBe(120);

@@ -212,8 +212,9 @@ test.describe('adding files one after another', () => {
     await expect(toast(page, '“testsrc.mp4” lies over the sound, from its start.')).toBeVisible();
     await add(page, 'testsrc.webm');
     expect(await row(page, 'V1')).toEqual(['testsrc@0+120', 'testsrc@120+120']);
-    expect(await row(page, 'A1')).toEqual(['tone@0+90', 'testsrc@120+120']);
-    expect(await row(page, 'A2')).toEqual(['testsrc@0+120']);
+    // The sounds of the shots stay together on one track, also where the music has ended.
+    expect(await row(page, 'A1')).toEqual(['tone@0+90']);
+    expect(await row(page, 'A2')).toEqual(['testsrc@0+120', 'testsrc@120+120']);
     await shot(page, 'music-first');
   });
 
@@ -257,6 +258,39 @@ test.describe('adding files one after another', () => {
     await page.locator('.tl').focus();
     await page.keyboard.press('Control+z');
     await expect.poll(() => frame(page)).toBe(360);
+  });
+
+  test('the playhead rests on the end of the film again when the last shot was carried about', async ({
+    page,
+  }) => {
+    await threeShots(page);
+    expect(await frame(page)).toBe(360);
+    // The film is shorter for as long as its last shot is held over the first one.
+    const [from, to] = [await at(page, 'V1', 300), await at(page, 'V1', 100)];
+    const carry = async (): Promise<void> => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      await expect
+        .poll(() => page.evaluate(() => (window as any).tandem.session.player.getFrame()))
+        .toBeLessThan(360);
+    };
+    await carry();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual(THREE);
+    await expect.poll(() => frame(page)).toBe(360);
+    // Brought back by the hand as well, which leaves everything as it was.
+    await carry();
+    await page.mouse.move(from.x, from.y, { steps: 6 });
+    await page.mouse.up();
+    expect(await row(page, 'V1')).toEqual(THREE);
+    await expect.poll(() => frame(page)).toBe(360);
+    // Let go of somewhere earlier, the film is shorter, and that is where it goes on.
+    await carry();
+    await page.mouse.up();
+    await expect.poll(() => row(page, 'V1')).not.toEqual(THREE);
+    await expect.poll(() => frame(page)).toBe(240);
   });
 
   test('the last picture can be clicked and graded on the very end, and nothing past it exports', async ({

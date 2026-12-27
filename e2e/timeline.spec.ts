@@ -2244,7 +2244,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
   });
 
   test('a drop with Ctrl goes in between the clips instead of over them', async ({ page }) => {
-    await threeShots(page, ['tone.ogg']);
+    await threeShots(page);
     await commit(page, [
       { op: 'setMarker', marker: { id: 'm', frame: 300, name: 'Third', color: '#ffb547', note: '' } },
     ]);
@@ -2256,7 +2256,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
 
     // Dragged to the front, the third shot would overwrite the first. The preview shows as much.
     await dragTo(page, [from.x + 30, from.y + 8], [v1.x + 30 + 4 * ppf, from.y + 8], 12);
-    expect(await dropMode(page)).toBeNull();
+    expect(await dropMode(page)).toBe('Overwrite');
     // Ctrl, pressed while the pointer holds still, makes it an insert, and says so beside the pointer.
     await page.keyboard.down('Control');
     await expect.poll(() => dropMode(page)).toBe('Insert');
@@ -2285,29 +2285,20 @@ test.describe('timeline: keyboard, drops and marks', () => {
 
     // A file from the pool, dropped on the first cut: everything from there on makes way. On a cut
     // that is what a drop does, and Ctrl is what overwrites there.
-    const a1 = await laneBox(page, 'A1');
-    const card = await box(page, '.asset[aria-label="tone.ogg"]');
+    const card = await box(page, '.asset[aria-label="testsrc.webm"]');
     await dragTo(page, [card.x + 40, card.y + 30], [card.x + 80, card.y + 90], 3);
-    await page.mouse.move(a1.x + 121 * ppf, a1.y + a1.height / 2, { steps: 10 });
+    await page.mouse.move(v1.x + 121 * ppf, v1.y + v1.height / 2, { steps: 10 });
     await expect.poll(() => dropMode(page)).toBe('Insert');
     await page.keyboard.down('Control');
     await expect.poll(() => dropMode(page)).toBe('Overwrite');
     await page.keyboard.up('Control');
     await expect.poll(() => dropMode(page)).toBe('Insert');
     await page.mouse.up();
-    expect(await row(page, 'A1')).toEqual([
-      'testsrc.mp4@0+120',
-      'tone.ogg@120+90',
-      'testsrc.webm@210+120',
-      'testsrc.mp4@330+120',
-    ]);
-    expect(await row(page, 'V1')).toEqual([
-      'testsrc.mp4@0+120',
-      'testsrc.webm@210+120',
-      'testsrc.mp4@330+120',
-    ]);
-    expect(await markerFrames(page)).toEqual([390]);
-    expect(await noteFrames(page)).toEqual([400]);
+    const between = [...THREE_SHOTS.slice(0, 2), 'testsrc.webm@240+120', 'testsrc.mp4@360+120'];
+    expect(await row(page, 'V1')).toEqual(between);
+    expect(await row(page, 'A1')).toEqual(between);
+    expect(await markerFrames(page)).toEqual([420]);
+    expect(await noteFrames(page)).toEqual([430]);
     await undo(page);
     expect(await row(page, 'A1')).toEqual(THREE_SHOTS);
     expect(await noteFrames(page)).toEqual([310]);
@@ -2321,9 +2312,8 @@ test.describe('timeline: keyboard, drops and marks', () => {
       cmd.seek(240);
     }, second.id);
     await page.keyboard.press('Control+Shift+V');
-    const pasted = [...THREE_SHOTS.slice(0, 2), 'testsrc.webm@240+120', 'testsrc.mp4@360+120'];
-    expect(await row(page, 'V1')).toEqual(pasted);
-    expect(await row(page, 'A1')).toEqual(pasted);
+    expect(await row(page, 'V1')).toEqual(between);
+    expect(await row(page, 'A1')).toEqual(between);
   });
 
   test('a file dropped on a clip with Alt takes its place and keeps what was done to the clip', async ({

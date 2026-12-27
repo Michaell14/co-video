@@ -176,7 +176,9 @@ A follower's head is cut where the clip before it on its track is in the way, an
 first frame its file has media for. It is never moved out of step to fit; only where its neighbours
 leave it no room at all is one frame of it left. A member that is not in step is retimed by itself.
 `setSpeed` on a clip that is on a ramp takes its whole group to that one speed by the same routine
-(`retimeGroup`); on a clip without a ramp it runs the lines it always ran, for that clip alone.
+(`retimeGroup`), and so it does with the clips of a J cut when all of them are named (`isJCut`): set by
+itself each would keep its start, and the sound would go on beside the lips. On any other clip it runs
+the lines it always ran, for that clip alone.
 Sound whose speed or ramp changes gets `keepPitch: true` unless the field has been set.
 
 **Rounding.** A length or a frame worked out along a ramp is rounded half up with a millionth to
@@ -1643,7 +1645,13 @@ when it starts.
   editing on wherever something is in its way; Ctrl or ⌘ asks for the other. On the main picture track
   the beginning of every shot counts as a cut, also behind a gap; on another track only where two clips
   touch, because room is made in the whole film. `cutToSnapTo` draws what is held to a cut by its
-  beginning, unless its end is nearer to it and the gap in front has room. `state/makeWay.ts` clears what is
+  beginning, unless its end is nearer to it and the gap in front has room. Sound alone, with no picture
+  in the hand and linked to none, goes by a rule of its own (`state/soundAlone.ts`): without ripple
+  editing it makes no room in the film and replaces nothing. Where its place is taken `soundTrackFor`
+  names another track, passing over those that are locked, muted, or carry the sound of the film;
+  `changePlaces` puts pieces that are moved to a cut on their own track in another order; and Ctrl or ⌘
+  replaces. `landing.placed` says where the clips that are held come to lie then, which is what the
+  others in the project are shown. The plus, a paste and Duplicate ask the same functions. `state/makeWay.ts` clears what is
   replaced: the sound of a picture that goes is cleared with it, and `cmd.sayReplaced` names what is
   gone, with an Undo that takes back that step or nothing. Files from the computer have no length
   while they are held (the browser tells only their types), so their place is kept as a `Spot` and

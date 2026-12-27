@@ -536,6 +536,36 @@ describe('the volume points of a track under a ripple', () => {
     sameLine(over(longer, 'three'), over(p, 'three'));
   });
 
+  it('stay on the sound of an L cut that runs on past the picture that is trimmed', () => {
+    // The picture ends at 10 s, its sound at 13, and both lose their last four seconds.
+    const p = film(
+      [
+        ['s0', 'V', 0, 10],
+        ['s1', 'V', 10, 20],
+        ['a0', 'A', 0, 13],
+        ['a1', 'A', 13, 20],
+      ],
+      { A: points([0, 0], [5, 0], [7, -10], [8, -20], [12, -5], [14, -3], [18, -8]) },
+    );
+    const linked = applyEdits(
+      p,
+      ['s0', 'a0'].map((id): Edit => ({ op: 'updateClip', id, patch: { linkId: 'L' } })),
+    );
+    const q = rippled(linked, trimEdge(linked, ['s0', 'a0'], 'end', -4 * FPS, true));
+    expect(clipEnd(q.clips.a0)).toBe(9 * FPS);
+    sameLine(over(q, 'a0'), over(linked, 'a0').slice(0, 9 * FPS));
+    sameLine(over(q, 'a1'), over(linked, 'a1'));
+    // And at the head, where the sound of a J cut begins before its picture.
+    const j = applyEdits(linked, [
+      { op: 'updateClip', id: 'a0', patch: { linkId: null, duration: 7 * FPS } },
+      { op: 'updateClip', id: 'a1', patch: { linkId: 'M', start: 7 * FPS, duration: 13 * FPS, sourceIn: 5 } },
+      { op: 'updateClip', id: 's1', patch: { linkId: 'M', sourceIn: 8 } },
+    ]);
+    const r = rippled(j, trimEdge(j, ['s1', 'a1'], 'start', 2 * FPS, true));
+    sameLine(over(r, 'a1'), over(j, 'a1').slice(2 * FPS));
+    sameLine(over(r, 'a0'), over(j, 'a0'));
+  });
+
   it('wait at their level where the way to the next one is "hold"', () => {
     const p = film([...shots(5), ...song], { M: points([15, -10, 'hold'], [25, 0, 'hold'], [35, -5]) });
     const after = rippled(p, rippleDeleteClips(p, ['s2', 'two']));

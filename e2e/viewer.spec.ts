@@ -616,7 +616,8 @@ test.describe('source monitor', () => {
     // The second second of the file, to V1: what shows in the lane while it is carried is as
     // long as what is marked, and so is what lands there, picture and sound.
     await expect(page.locator('.source__grip')).toHaveAttribute('data-live', 'true');
-    const first = frameAt(v1.x + 200);
+    // The first thing on an empty timeline begins at its start, wherever it is let go of.
+    const first = 0;
     await carry('.source__grip', v1.x + 200);
     await expect.poll(ghost).toEqual([30, 30]);
     await page.mouse.up();

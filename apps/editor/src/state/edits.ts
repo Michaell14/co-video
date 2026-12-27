@@ -14,9 +14,12 @@ import {
   clipEnd,
   clipsOnTrack,
   COMPOUND_MISSING,
+  deepEqual,
   deleteRange,
   displayTracks,
+  frameOfMedia,
   handles,
+  hasSourceTime,
   insertedInto,
   isCompound,
   isRegionFree,
@@ -63,6 +66,7 @@ import {
 } from '@tandem/core';
 import { crossfadesWith } from './crossfades';
 import { mainPicture } from './gaps';
+import { placedBeside } from './soundAlone';
 
 /** The ids that name a clip on a track that is not locked. A lock protects a track from every edit. */
 export function unlocked(p: Project, ids: Iterable<ID>): ID[] {
@@ -136,7 +140,7 @@ export function rippleFollower(
   const clipUnder = clipHolding(p);
   const shift = clipShift(p, edits);
   return (frame) => {
-    const by = shift(clipUnder(frame));
+    const by = shift(clipUnder(frame), frame);
     return Math.max(0, by === null ? rippledFrame(frame, spans) : frame + by);
   };
 }
@@ -161,7 +165,7 @@ function clipHolding(p: Project): (frame: number) => Clip | null {
 function clipsAfter(
   p: Project,
   edits: readonly Edit[],
-): (clip: Clip) => { start: number; end: number } & Kept {
+): (clip: Clip) => { clip: Clip; start: number; end: number } & Kept {
   const patches = new Map<ID, Partial<Clip>>();
   const gone = new Set<ID>();
   for (const e of edits) {
@@ -169,8 +173,9 @@ function clipsAfter(
     if (e.op === 'updateClip' && p.clips[e.id]) patches.set(e.id, { ...patches.get(e.id), ...e.patch });
   }
   return (clip) => {
-    const { start = clip.start, duration = clip.duration } = patches.get(clip.id) ?? {};
-    return { start, end: start + duration, gone: gone.has(clip.id), cut: duration !== clip.duration };
+    const now = { ...clip, ...patches.get(clip.id) };
+    const cut = now.duration !== clip.duration;
+    return { clip: now, start: now.start, end: clipEnd(now), gone: gone.has(clip.id), cut };
   };
 }
 interface Kept {
@@ -178,12 +183,32 @@ interface Kept {
   cut: boolean;
 }
 
-/** How far a clip moves with `edits`. Null where that says nothing: no clip, or one they cut or remove. */
-function clipShift(p: Project, edits: readonly Edit[]): (clip: Clip | null) => number | null {
+/** Whether a clip that was trimmed or cut plays its media the way it did: not when its speed was changed. */
+export const sameClock = (a: Clip, b: Clip): boolean =>
+  a.speed === b.speed && a.reverse === b.reverse && deepEqual(a.ramp, b.ramp);
+
+/** The frame at which `b` plays what `a` plays at `frame`, or null when that is not in it. */
+export function sameMedia(p: Project, a: Clip, b: Clip, frame: number): number | null {
+  if (!hasSourceTime(a.type) || a.freeze || b.freeze) return null;
+  const u = frameOfMedia(b, sourceTimeAt(a, frame - a.start, p), p);
+  const local = Math.round(b.reverse ? b.duration - 1 - u : u);
+  return local >= 0 && local < b.duration ? b.start + local : null;
+}
+
+/**
+ * How far a clip moves with `edits`, or with a `frame` what it plays there: of a shot that is trimmed
+ * that need not be how far time was taken out or put in, which can be at the end of its sound. Null
+ * where that says nothing: no clip, one that they remove, or a frame that they cut off.
+ */
+function clipShift(p: Project, edits: readonly Edit[]): (clip: Clip | null, frame?: number) => number | null {
   const after = clipsAfter(p, edits);
-  return (clip) => {
+  return (clip, frame) => {
     const now = clip && after(clip);
-    return now && !now.gone && !now.cut ? now.start - clip.start : null;
+    if (!now || now.gone) return null;
+    if (!now.cut) return now.start - clip.start;
+    if (frame === undefined || !sameClock(clip, now.clip)) return null;
+    const to = sameMedia(p, clip, now.clip, frame);
+    return to === null ? null : to - frame;
   };
 }
 
@@ -215,7 +240,7 @@ export function rangeFollower(p: Project, edits: readonly Edit[], spans: readonl
     if (from !== null) {
       const on = clipUnder(from);
       const free = on?.trackId !== film && marked.length > 0;
-      const by = shift(free ? marked[0] : on);
+      const by = free ? shift(marked[0]) : shift(on, from);
       start = by === null ? rippledFrame(from, spans) : from + by;
       const before = free && shots.findLast((c) => clipEnd(c) <= from && left(c));
       if (before) start = Math.max(start, after(before).end);
@@ -224,7 +249,8 @@ export function rangeFollower(p: Project, edits: readonly Edit[], spans: readonl
     if (to !== null) {
       const on = clipUnder(to - 1);
       const free = on?.trackId !== film && marked.length > 0;
-      const by = shift(free ? marked.at(-1)! : on);
+      // The end of a shot stays the end of it, wherever that is trimmed to.
+      const by = free ? shift(marked.at(-1)!) : shift(on, on && clipEnd(on) === to ? undefined : to - 1);
       end = by === null ? rippledEnd(to, spans) : to + by;
       const behind = free && shots.find((c) => c.start >= to && left(c));
       if (behind) end = Math.min(end, after(behind).start);
@@ -382,8 +408,11 @@ export interface Duplicated extends OpResult {
  * no longer exists is not copied, and `notes` says so; when nothing can be copied, nothing is
  * moved to make room either. Nor is anything copied where a locked track keeps the room from being
  * made (see `roomAt`).
+ *
+ * Copies of sound alone push nothing along: where there is no room behind the last of them, they go
+ * to another track (see `placedBeside`). With ripple editing on, `ripple`, they make room as well.
  */
-export function duplicateClips(p: Project, ids: ID[]): Duplicated {
+export function duplicateClips(p: Project, ids: ID[], ripple = false): Duplicated {
   const clips = unlocked(p, ids).map((id) => p.clips[id]);
   if (!clips.length) return { edits: [], created: [], spans: [], notes: [] };
   const start = Math.min(...clips.map((c) => c.start));
@@ -391,6 +420,16 @@ export function duplicateClips(p: Project, ids: ID[]): Duplicated {
   const by = end - start;
   const free = clips.every((c) => isRegionFree(p, c.trackId, c.start + by, clipEnd(c) + by));
   const tracks = clips.map((c) => c.trackId);
+  const sound = !ripple && clips.every((c) => c.type === 'audio');
+  if (!free && sound) {
+    const { goes, made } = placedBeside(
+      p,
+      clips.map((c) => ({ ...c, start: c.start + by })),
+    );
+    const beside = clips.map((c) => ({ ...c, trackId: goes.get(c.trackId) ?? c.trackId }));
+    const { edits, created, notes } = pasteClips(applyEdits(p, made), beside, end);
+    return { edits: created.length ? [...made, ...edits] : [], created, spans: [], notes: copyNotes(notes) };
+  }
   const { edits: room, refused } = free ? NOT_RIPPLED : roomAt(p, end, by, tracks);
   if (refused) return { edits: [], created: [], spans: [], notes: [refused] };
   const copies = pasteClips(room.length ? applyEdits(p, room) : p, clips, end);
@@ -461,10 +500,13 @@ export function rippleDeleteRange(p: Project, start: number, end: number): Rippl
 /**
  * The track something goes on that is put in between without a track being named for it: the lowest
  * unlocked one of its kind that holds anything, which is the one the film is on, else the lowest.
- * On an empty track below the film it would not be seen, and the film would not make way for it.
+ * On an empty track below the film it would not be seen, and the film would not make way for it. Nor
+ * would it be seen on a hidden one.
  */
 export function insertTrack(p: Project, kind: TrackKind): ID | undefined {
-  const open = (kind === 'video' ? tracksOf(p).video : tracksOf(p).audio).filter((t) => !t.locked);
+  const { video, audio } = tracksOf(p);
+  const open =
+    kind === 'video' ? video.filter((t) => !t.locked && !t.hidden) : audio.filter((t) => !t.locked);
   return (open.find((t) => clipsOnTrack(p, t.id).length) ?? open[0])?.id;
 }
 
@@ -622,7 +664,8 @@ export function pasteable(p: Project, items: Clip[], fps?: number): { clips: Cli
 /**
  * Move clips one track up (`dir` 1) or down in the timeline's listing. Picture and sound live on
  * tracks of their own kind, so only one kind moves: the picture when both are among `ids`, as in a
- * drag. The clips of that kind move together or not at all; `refused` says what is in the way.
+ * drag. The clips of that kind move together or not at all, to the next track that way with room for
+ * them: they replace nothing. `refused` says what is in the way.
  */
 export function trackNudge(p: Project, ids: ID[], dir: 1 | -1): { edits: Edit[]; refused: string | null } {
   const clips = unlocked(p, ids).map((id) => p.clips[id]);
@@ -632,16 +675,24 @@ export function trackNudge(p: Project, ids: ID[], dir: 1 | -1): { edits: Edit[];
   const list = tracksOf(p)[kind];
   // Picture tracks stack upwards and sound tracks are listed downwards.
   const step = kind === 'video' ? dir : -dir;
-  const targets = moving.map((c) => list[list.findIndex((t) => t.id === c.trackId) + step]);
+  const from = moving.map((c) => list.findIndex((t) => t.id === c.trackId));
+  const held = new Set(moving.map((c) => c.id));
   const where = dir === 1 ? 'above' : 'below';
-  if (targets.some((t) => !t)) return { edits: [], refused: `There is no track ${where} to move to.` };
-  const locked = targets.find((t) => t.locked);
-  if (locked) {
-    const name = locked.name || trackLabel(p, locked);
-    return { edits: [], refused: `${name} is locked. Unlock it to move clips onto it.` };
+  let refused: string | null = null;
+  for (let by = step; ; by += step) {
+    const targets = from.map((i) => list[i + by]);
+    if (targets.some((t) => !t))
+      return { edits: [], refused: refused ?? `There is no track ${where} to move to.` };
+    const locked = targets.find((t) => t.locked);
+    const isIn = (c: Clip, i: number): boolean => isRegionFree(p, targets[i].id, c.start, clipEnd(c), held);
+    if (!locked && moving.every(isIn)) {
+      const placements = moving.map((c, i) => ({ id: c.id, start: c.start, trackId: targets[i].id }));
+      return { edits: placeClips(p, placements), refused: null };
+    }
+    refused ??= locked
+      ? `${locked.name || trackLabel(p, locked)} is locked. Unlock it to move clips onto it.`
+      : `No track ${where} has room there.`;
   }
-  const placements = moving.map((c, i) => ({ id: c.id, start: c.start, trackId: targets[i].id }));
-  return { edits: placeClips(p, placements), refused: null };
 }
 
 // ──────────────────────────────────────────────────────────────── captions ──

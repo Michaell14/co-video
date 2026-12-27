@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyEdits,
   keptPlayhead,
+  makeClip,
   parseProjectFile,
   PAST_THE_END,
   pictureFrame,
@@ -55,6 +56,18 @@ describe('a playhead at rest', () => {
     const short = applyEdits(p, [{ op: 'updateClip', id: clip.id, patch: { start: 0, duration: 10 } }]);
     expect(keptPlayhead(p, short, playheadLimit(p))).toBe(playheadLimit(short));
     expect(keptPlayhead(p, applyEdits(p, [{ op: 'removeClip', id: clip.id }]), 300)).toBe(0);
+  });
+
+  it('comes back with the last picture under a song that goes on, and not from anywhere else', () => {
+    const { p: film, v1, a1 } = one();
+    const music = makeClip('audio', a1.id, { duration: 900 });
+    const song = applyEdits(film, [{ op: 'addClip', clip: music }]);
+    const longer = addClip(song, v1.id, 90, 60).p;
+    expect(keptPlayhead(longer, song, 150)).toBe(90);
+    expect(keptPlayhead(longer, song, 149)).toBe(149);
+    expect(keptPlayhead(longer, song, 151)).toBe(151);
+    expect(keptPlayhead(longer, song, 900)).toBe(900);
+    expect(keptPlayhead(song, longer, 90)).toBe(90);
   });
 
   it('keeps within another timeline: its frame says nothing of that one', () => {

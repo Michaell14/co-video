@@ -11,6 +11,7 @@ import {
   everyClip,
   fpsOf,
   framesToSeconds,
+  keptPlayhead,
   MAIN,
   newId,
   PRESENCE_TOO_FAST,
@@ -420,6 +421,11 @@ export class Session {
   private meta: SessionMeta;
   private listeners = new Set<Listener>();
   private device: DeviceCopy | null = null;
+  /**
+   * Where the playhead stood when the drag in flight began, and on what. `left` is where the last
+   * step of the drag has left it: standing anywhere else, it was taken there on purpose.
+   */
+  private rested: { on: Project; frame: number; left: number } | null = null;
   private providers: SyncProvider[] = [];
   private unsubs: (() => void)[] = [];
   private registryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2551,12 +2557,25 @@ export class Session {
    * or a drag in flight has it. The store makes a new project of every change, also of one inside a
    * compound clip that the open timeline never shows. Such a project is the same to the player as
    * the one it has, and it is left with that: nothing is drawn again or looked through for it.
+   *
+   * While a drag holds the last shot somewhere else the film can be shorter, and the playhead comes
+   * back with its end. It is that of the film as it was before the drag which counts: given up, or
+   * brought back to its place, the drag leaves the playhead where it stood.
    */
   private pushProjectToPlayer(): void {
     const player = this.meta.player;
     if (!player) return;
     const next = this.effectiveProject();
+    const stood = player.getFrame();
+    // Somebody has taken it somewhere else since, or it runs.
+    if (stood !== this.rested?.left || player.getState().playing) this.rested = null;
+    const held = useUI.getState().preview !== null;
+    if (held) this.rested ??= { on: player.getProject(), frame: stood, left: stood };
     if (!showsTheSame(player.getProject(), next)) player.setProject(next);
+    if (!this.rested) return;
+    const back = keptPlayhead(this.rested.on, next, this.rested.frame);
+    if (back !== player.getFrame() && !player.getState().playing) player.seek(back);
+    this.rested = held ? { ...this.rested, left: player.getFrame() } : null;
   }
 
   // ──────────────────────────────────────────────────────────── presence ──

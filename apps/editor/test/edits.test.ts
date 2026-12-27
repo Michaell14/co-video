@@ -30,6 +30,7 @@ import {
   edgeRange,
   markerBeside,
   markerEdits,
+  rangeFollower,
   matchFrameAt,
   nearestEdge,
   openGapAt,
@@ -638,6 +639,26 @@ describe('trackNudge', () => {
     });
     expect(trackNudge(high.p, [], 1)).toEqual({ edits: [], refused: null });
   });
+
+  it('passes over a track that is taken or locked, and replaces nothing', () => {
+    const v3 = makeTrack('video', 2);
+    const f = fixture();
+    const p0 = applyEdits(f.p, [{ op: 'addTrack', track: v3 }]);
+    const film = add(p0, f.v1, 0, 60);
+    const title = add(film.p, f.v2, 30, 60);
+    const up = trackNudge(title.p, [film.clip.id], 1);
+    const p = applyEdits(title.p, up.edits);
+    expect(p.clips[film.clip.id].trackId).toBe(v3.id);
+    expect(p.clips[title.clip.id]).toEqual(title.clip);
+    const over = lock(title.p, f.v2);
+    expect(applyEdits(over, trackNudge(over, [film.clip.id], 1).edits).clips[film.clip.id].trackId).toBe(
+      v3.id,
+    );
+    expect(trackNudge(title.p, [title.clip.id], -1)).toEqual({
+      edits: [],
+      refused: 'No track below has room there.',
+    });
+  });
 });
 
 describe('captionClips', () => {
@@ -1115,6 +1136,29 @@ describe('markers under a ripple', () => {
     const p = applyEdits(p0, [...r.edits, ...markerEdits(p0, r.edits, r.spans)]);
     expect(layout(p, s.a1)).toEqual(['0-100', '100-300']);
     expect(markerFrames(p)).toEqual({ shot3: 300 });
+  });
+
+  it('stays on its picture when a shot is trimmed whose sound ends or begins somewhere else', () => {
+    const f = fixture();
+    const v = add(f.p, f.v1, 0, 100, { linkId: 'L', sourceIn: 5 });
+    const a = add(v.p, f.a1, 0, 70, { linkId: 'L', sourceIn: 5 });
+    const p0 = applyEdits(a.p, [marker('early', 40), marker('late', 85)]);
+    const both = [v.clip.id, a.clip.id];
+    const trimmed = (edge: 'start' | 'end', by: number) => {
+      const r = trimEdge(p0, both, edge, by, true);
+      const p = applyEdits(p0, [...r.edits, ...markerEdits(p0, r.edits, r.spans)]);
+      return {
+        shot: p.clips[v.clip.id].duration,
+        ...markerFrames(p),
+        range: rangeFollower(p0, r.edits, r.spans),
+      };
+    };
+    // Time is put in at 70, where the sound ends. The picture that is marked at 85 has not moved.
+    const longer = trimmed('end', 20);
+    expect(longer).toMatchObject({ shot: 120, early: 40, late: 85 });
+    expect(longer.range({ in: 40, out: 80 })).toEqual({ in: 40, out: 80 });
+    // And it goes with the picture where the time is taken out at the head.
+    expect(trimmed('start', 20)).toMatchObject({ shot: 80, early: 20, late: 65 });
   });
 
   it('never puts a marker before the start of the sequence, and writes no marker that stays', () => {

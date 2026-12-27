@@ -60,6 +60,13 @@ const computeEnd = memoByRef((clips: Project['clips']) => {
 /** Sequence length in frames (end of the last clip). */
 export const sequenceEnd = (p: Project): number => computeEnd(p.clips);
 
+/** The frame at which the last picture of a timeline ends: a video, a still, a title. 0 when there is none. */
+export function pictureEnd(p: Project): number {
+  let end = 0;
+  for (const c of Object.values(p.clips)) if (c.type !== 'audio') end = Math.max(end, clipEnd(c));
+  return end;
+}
+
 /** How far past the end of a timeline a playhead at rest can be put, in seconds: far enough to leave a gap on purpose. */
 export const PAST_THE_END = 600;
 
@@ -87,13 +94,19 @@ export function pictureFrame(p: Project, frame: number): number {
 /**
  * Where a playhead at rest stands once `before` has become `after`. One that stood within the
  * timeline, or on its end, does so afterwards too: when the timeline gets shorter, it comes back to
- * the new end. One that was put past the end was put there, and stays. On another timeline the
- * frame says nothing of that, so there it is kept within.
+ * the new end. The end of the last picture is one too, under a song that goes on: adding a shot has
+ * left it there, and when that is taken back the next one would begin after so long of black. One that
+ * was put past the end was put there, and stays. On another timeline the frame says nothing of that,
+ * so there it is kept within.
  */
 export function keptPlayhead(before: Project, after: Project, frame: number): number {
+  const same = before.seq === after.seq;
+  if (same && frame > 0 && before.clips !== after.clips && frame === pictureEnd(before)) {
+    return Math.min(frame, pictureEnd(after));
+  }
   const end = sequenceEnd(after);
   if (frame <= end) return frame;
-  const put = before.seq === after.seq && frame > sequenceEnd(before);
+  const put = same && frame > sequenceEnd(before);
   return put ? Math.min(frame, playheadLimit(after)) : end;
 }
 

@@ -16,7 +16,15 @@ import { derivedId, newId } from './ids';
 import { effectsOf, lookOf } from './looks';
 import { cutTransitionWindow } from './frame';
 import { canSound, heardTracks, soundWithin, within } from './mixdown';
-import { type OpResult, cutEdges, insertClips, landingTrack, nextOrder, retime } from './ops';
+import {
+  type OpResult,
+  cutEdges,
+  freeForFilmSound,
+  insertClips,
+  landingTrack,
+  nextOrder,
+  retime,
+} from './ops';
 import {
   audibleTracks,
   clipEnd,
@@ -949,7 +957,8 @@ export function addCompoundToTimeline(p: Project, seq: ID, o: AddCompoundOptions
   };
   const halves: Clip[] = [];
   if (wantPicture) halves.push(makeClip('video', trackOf('video', o.videoTrackId), half));
-  if (wantSound) halves.push(makeClip('audio', trackOf('audio', o.audioTrackId), half));
+  const film = wantPicture ? freeForFilmSound(p, start, start + duration)?.id : null;
+  if (wantSound) halves.push(makeClip('audio', trackOf('audio', o.audioTrackId ?? film), half));
   const placed = insertClips(working, halves);
   return { edits: [...edits, ...placed.edits], created: placed.created };
 }

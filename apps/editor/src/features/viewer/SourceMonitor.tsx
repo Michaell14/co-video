@@ -39,13 +39,14 @@ import { cmd } from '../../state/commands';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { useOpenFile } from '../../state/seen';
 import { monitorKeyOf, shortcutOf } from '../../state/shortcuts';
-import { ADD_HINT, insertHint, overwriteHint, type PlacingHow } from '../../state/threePoints';
+import { ADD_HINT, beginsPicture, insertHint, overwriteHint, type PlacingHow } from '../../state/threePoints';
 import { useUI } from '../../state/ui';
 import { Button, hideTip, IconButton, tip, toast } from '../../ui/core';
 import { beginDrag } from '../../ui/dnd';
 import { handFocus } from '../../ui/layers';
 import { describeLength } from '../export/black';
 import { decodeNotice } from '../library/fault';
+import { soundAlone } from '../library/pool';
 import { useCanEdit, useWhyNoEdit } from '../timeline/access';
 import { ContextLost, MediaNotice } from './PictureNotice';
 import { Scrubber } from './Scrubber';
@@ -221,7 +222,20 @@ function Placing({ asset }: { asset: Asset }) {
     useCallback((changed) => player?.subscribe(changed) ?? (() => {}), [player]),
     () => player?.getState().range ?? null,
   );
-  const over = useProject((p) => overwriteHint(p, asset, selection, range));
+  const { store } = useSession();
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const stop = [store.subscribe(changed), player?.subscribe(changed)];
+      return () => stop.forEach((end) => end?.());
+    },
+    [store, player],
+  );
+  /** It is the first picture, over sound that is there. */
+  const first = useSyncExternalStore(
+    subscribe,
+    () => !soundAlone(asset) && beginsPicture(store.get(), Math.floor(player?.getFrame() ?? 0), range),
+  );
+  const over = useProject((p) => overwriteHint(p, asset, selection, range, first));
   const button = (how: PlacingHow, hint: string) => ({
     size: 'sm' as const,
     'aria-description': hint,
@@ -239,7 +253,7 @@ function Placing({ asset }: { asset: Asset }) {
       >
         <span>Add on top</span>
       </Button>
-      <Button {...button('insert', insertHint(range))} variant="primary" icon={<CornerDownRight />}>
+      <Button {...button('insert', insertHint(range, first))} variant="primary" icon={<CornerDownRight />}>
         Insert
       </Button>
       <Button {...button('over', over)} icon={<ArrowDownToLine />}>

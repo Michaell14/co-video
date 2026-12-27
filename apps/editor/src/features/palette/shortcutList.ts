@@ -62,6 +62,8 @@ const REST: ShortcutSection[] = [
       ['Duplicate clip', 'Alt + drop'],
       ['Insert between clips', 'Drop on the cut'],
       ['Insert elsewhere, overwrite on a cut', 'Ctrl / ⌘ + drop'],
+      ['Put sounds in another order', 'Drop on a cut of their own track'],
+      ['Overwrite with a sound alone', 'Ctrl / ⌘ + drop'],
       ['Close a gap', 'Click it, then Delete'],
       ['Replace a clip’s media', 'Alt + drop a file on it'],
       ['Move a keyframe', 'Drag its mark on the selected clip'],

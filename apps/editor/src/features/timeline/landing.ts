@@ -24,7 +24,15 @@ import {
   type Span,
 } from '@tandem/core';
 import { copyNotes, cutsOn, insertTrack, roomAt, type RippleSpan } from '../../state/edits';
-import { makeWay, soundTrackUnder, type Lost, type Shortened, type Stretch } from '../../state/makeWay';
+import {
+  makeWay,
+  silentAmong,
+  soundTrackUnder,
+  type Lost,
+  type Shortened,
+  type Stretch,
+} from '../../state/makeWay';
+import { areSoundAlone, changePlaces, placedBeside, soundTrackFor } from '../../state/soundAlone';
 import { placeAssets, soundAlone } from '../library/pool';
 import { closesUp, insertMove } from './moves';
 
@@ -55,14 +63,18 @@ export interface Landing {
   spans: RippleSpan[];
   /** The frame it goes in at, when it goes in between: that need not be where it is held. */
   at: number | null;
-  /** What is said beside the pointer, when it is not the plain drop that lies over what is there. */
+  /** What is said beside the pointer, when something happens to what is there. */
   mode: string | null;
   /** It makes room, and with Ctrl or ⌘ it would replace what is there instead. */
   orReplaces: boolean;
+  /** It replaces what is there, and with Ctrl or ⌘ it would make room instead. */
+  orInserts: boolean;
   /** Why nothing can be dropped here. */
   refused: string | null;
   /** What did not come along, in sentences. */
   notes: string[];
+  /** Where each of the clips that are held comes to lie, when that is not where they are held. */
+  placed: Placement[] | null;
 }
 
 const nothing: Landing = {
@@ -74,8 +86,10 @@ const nothing: Landing = {
   at: null,
   mode: null,
   orReplaces: false,
+  orInserts: false,
   refused: null,
   notes: [],
+  placed: null,
 };
 
 /**
@@ -120,7 +134,7 @@ export function cutToSnapTo(p: Project, lands: Lands, threshold: number): number
   return fills ? null : cut;
 }
 
-/** What the drop is called beside the pointer: only when it is not the one that is expected. */
+/** What the drop is called beside the pointer that goes in between, or that the key asks for. */
 const modeOf = (rules: DropRules, onCut: boolean, between: boolean, copy: boolean): string | null => {
   if (between) return copy ? 'Insert a copy' : 'Insert';
   if (copy) return 'Duplicate';
@@ -128,6 +142,10 @@ const modeOf = (rules: DropRules, onCut: boolean, between: boolean, copy: boolea
 };
 
 export const NO_ROOM = 'No room to insert';
+
+/** What the drop of a sound is called beside the pointer that goes to another track, where there is room. */
+const besideMode = (what: 'Add on' | 'Move to' | 'Duplicate on', made: readonly Edit[]): string =>
+  `${what} a ${made.length ? 'new' : 'free'} track`;
 
 /**
  * The placed clips of each track in order, to be gone through once however many there are: this is
@@ -248,6 +266,10 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   // A copy leaves the clip it is of behind, and that is one of those it can land on.
   const moving = new Set(o.copy ? [] : placements.map((m) => m.id));
   const free = isFree(p, placements, moving);
+  const held = placements.map((m) => p.clips[m.id]);
+  // The copy of a sound is linked to nothing, unless its picture is copied along.
+  if (!o.ripple && (o.copy ? held.every((c) => c.type === 'audio') : areSoundAlone(p, held)))
+    return landSounds(p, placements, moving, free, o);
   let cut: number | null = null;
   if (goesToCut(p, placements, moving, o)) cut = o.begins;
   else if (goesFirst(p, placements, moving)) cut = timelineStart(p);
@@ -292,19 +314,79 @@ export function landMove(p: Project, placements: readonly Placement[], o: MoveOp
   }
   const way = over(p, placed, moving, o.linked);
   const edits = [...way.edits, ...placeClips(applyEdits(p, way.edits), [...placed])];
-  return { ...nothing, edits, lost: way.lost, mode: edits.length ? mode : null };
+  return { ...nothing, edits, lost: way.lost, ...(edits.length ? overWords(way.edits, o, mode) : {}) };
 }
 
-const over = (p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>, linked: boolean) =>
-  makeWay(
-    p,
-    placements.map((m) => ({
-      trackId: m.trackId,
-      start: m.start,
-      end: m.start + p.clips[m.id].duration,
-    })),
-    { linked, moving },
-  );
+/**
+ * What stands beside the pointer when something goes over clips that are there. That part of a shot
+ * goes for it, and which key would make room, is to be known before the button is let go.
+ */
+const overWords = (
+  gone: readonly Edit[],
+  { ripple, other }: Pick<DropRules, 'ripple' | 'other'>,
+  mode: string | null,
+): Pick<Landing, 'mode' | 'orInserts'> =>
+  mode || !gone.length ? { mode, orInserts: false } : { mode: 'Overwrite', orInserts: !ripple && !other };
+
+/**
+ * Move sounds that are alone, or put copies of them there. They make no room in the film, and replace
+ * what is there only when the key asks for it: else they change places with the sounds they are taken
+ * between, or go to a track that has room (see `state/soundAlone.ts`).
+ */
+function landSounds(
+  p: Project,
+  placements: readonly Placement[],
+  moving: ReadonlySet<ID>,
+  free: boolean,
+  o: MoveOptions,
+): Landing {
+  const taken = !free && !o.other;
+  const swapped = taken && !o.copy ? changePlaces(p, placements) : null;
+  if (swapped) {
+    const placed = swapped.slice(0, placements.length);
+    return {
+      ...nothing,
+      edits: placeClips(p, swapped),
+      at: Math.min(...placed.map((m) => m.start)),
+      mode: 'Insert',
+      orReplaces: true,
+      placed,
+    };
+  }
+  const meant = placements.map((m) => ({ ...m, duration: p.clips[m.id].duration }));
+  const beside = taken ? placedBeside(p, meant, moving) : null;
+  const placed = placements.map((m) => ({ ...m, trackId: beside?.goes.get(m.trackId) ?? m.trackId }));
+  const made = beside?.made ?? [];
+  const on = applyEdits(p, made);
+  const way = over(on, placed, moving, o.linked);
+  const before = [...made, ...way.edits];
+  const landing = { ...nothing, lost: way.lost, orReplaces: taken, placed: beside && placed };
+  if (!o.copy) {
+    const edits = [...before, ...placeClips(applyEdits(p, before), placed)];
+    const mode = beside ? besideMode('Move to', made) : free ? null : 'Overwrite';
+    return { ...landing, edits, mode: edits.length ? mode : null };
+  }
+  const copies = placed.map((m) => ({ ...p.clips[m.id], start: m.start, trackId: m.trackId }));
+  const pasted = pasteClips(applyEdits(p, before), copies, Math.min(...placed.map((m) => m.start)));
+  const some = pasted.created.length > 0;
+  return {
+    ...landing,
+    edits: some ? [...before, ...pasted.edits] : [],
+    created: pasted.created,
+    lost: some ? way.lost : [],
+    mode: beside ? besideMode('Duplicate on', made) : 'Duplicate',
+    notes: pasted.leftOut ? copyNotes(pasted.notes) : [],
+  };
+}
+
+function over(p: Project, placements: readonly Placement[], moving: ReadonlySet<ID>, linked: boolean) {
+  const isSilent = silentAmong(placements.map((m) => p.clips[m.id]));
+  const onto = placements.map(({ id, trackId, start }): Stretch => {
+    const c = p.clips[id];
+    return { trackId, start, end: start + c.duration, silent: isSilent(c) };
+  });
+  return makeWay(p, onto, { linked, moving });
+}
 
 /** Something new to put on the timeline: a file, a compound clip, a title. */
 export interface Load {
@@ -313,6 +395,8 @@ export interface Load {
   first: number;
   picture: boolean;
   sound: boolean;
+  /** There is no picture in any part of it. */
+  alone: boolean;
   /** Put it on the timeline. A track that is not named is one that is free there, or a new one. */
   place: (on: Project, at: { frame: number; videoTrackId?: ID; audioTrackId?: ID }) => OpResult;
 }
@@ -332,8 +416,22 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
   const span: Span = [frame, frame + load.first];
   const free = !onto || isRegionFree(p, onto, frame, frame + load.length);
   const onCut = !!onto && cutsOn(p, onto).includes(frame);
-  const between = o.between ?? goesBetween(o, onCut, free);
-  const mode = modeOf(o, onCut, between, false);
+  // Sound alone makes no room by itself, and replaces nothing unless the key asks for that.
+  const asSound = load.alone && o.between === undefined && !o.ripple;
+  const between = o.between ?? (!asSound && goesBetween(o, onCut, free));
+  const taken = asSound && !free;
+  const mode = asSound ? (taken ? 'Overwrite' : null) : modeOf(o, onCut, between, false);
+  if (load.alone && !between && (!audioTrackId || (taken && !o.other))) {
+    const to = soundTrackFor(p, [[frame, frame + load.length]], { after: audioTrackId });
+    const { edits, created } = load.place(applyEdits(p, to.made), { frame, audioTrackId: to.trackId });
+    return {
+      ...nothing,
+      edits: created.length ? [...to.made, ...edits] : [],
+      created,
+      mode: taken ? besideMode('Add on', to.made) : null,
+      orReplaces: taken,
+    };
+  }
   let before: Edit[];
   let lost: Lost[] = [];
   let shortened: Shortened[] = [];
@@ -355,7 +453,12 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     before = room.edits;
     spans = room.spans;
   } else {
-    const stretch = (trackId: ID): Stretch => ({ trackId, start: span[0], end: span[1] });
+    const stretch = (trackId: ID): Stretch => ({
+      trackId,
+      start: span[0],
+      end: span[1],
+      silent: load.picture && !load.sound,
+    });
     if (load.picture && load.sound && videoTrackId && !audioTrackId && o.linked)
       audioTrackId = soundTrackUnder(p, stretch(videoTrackId), span) ?? undefined;
     const onTracks = [load.picture && videoTrackId, load.sound && audioTrackId];
@@ -379,7 +482,7 @@ export function landNew(p: Project, load: Load, o: NewOptions): Landing {
     lost: placed.created.length ? lost : [],
     shortened: placed.created.length ? shortened : [],
     spans: placed.created.length ? spans : [],
-    mode,
+    ...(between ? { mode } : overWords(before, o, mode)),
     orReplaces: between && !o.other,
   };
 }
@@ -400,8 +503,10 @@ export interface Spot extends DropRules {
 /**
  * Whether files go in between the clips at a place: by the same rule as anything else that is
  * dropped, though all that is known of what is in their way is whether a clip lies at that frame.
+ * `sound` says that there is no picture among them.
  */
-export function filesGoBetween(p: Project, spot: Spot): boolean {
+export function filesGoBetween(p: Project, spot: Spot, sound = false): boolean {
+  if (sound && !spot.ripple) return false;
   const onto = spot.trackId && p.tracks[spot.trackId] && !p.tracks[spot.trackId].locked ? spot.trackId : null;
   return goesBetween(spot, !!onto && cutsOn(p, onto).includes(spot.frame), roomFor(p, spot));
 }
@@ -431,9 +536,9 @@ export function filesRefused(p: Project, spot: Spot, sound: boolean): string | n
  * track if that is free for all of them, and else to one that is.
  */
 export function landFiles(p: Project, files: Asset[], spot: Spot): Landing {
-  const between = filesGoBetween(p, spot);
-  const { frame } = spot;
   const sound = files.every((a) => soundAlone(a));
+  const between = filesGoBetween(p, spot, sound);
+  const { frame } = spot;
   const refused = between ? filesRefused(p, spot, sound) : null;
   if (refused) return { ...nothing, mode: NO_ROOM, refused };
   const trackId = between ? filesOnto(p, spot, sound) : spot.trackId;
@@ -442,13 +547,25 @@ export function landFiles(p: Project, files: Asset[], spot: Spot): Landing {
   return { ...nothing, edits, created, spans, mode: between ? 'Insert' : null };
 }
 
-/** `landing` with the clips it makes under the ids in `ids`, which grows as it is needed. */
-export function underIds(landing: Landing, ids: ID[]): Landing {
+/**
+ * `landing` with the clips it makes under the ids in `ids`, and the tracks under those in `trackIds`.
+ * Both grow as they are needed.
+ */
+export function underIds(landing: Landing, ids: ID[], trackIds: ID[]): Landing {
   const now = new Map(landing.created.map((id, i) => [id, (ids[i] ??= newId())]));
-  const named = (c: Clip): Clip => ({ ...c, id: now.get(c.id) ?? c.id });
+  const made = landing.edits.flatMap((e) => (e.op === 'addTrack' ? [e.track.id] : []));
+  const tracks = new Map(made.map((id, i) => [id, (trackIds[i] ??= newId())]));
+  const on = <T extends { trackId: ID }>(c: T): T => ({ ...c, trackId: tracks.get(c.trackId) ?? c.trackId });
+  const named = (e: Edit): Edit => {
+    if (e.op === 'addClip') return { op: e.op, clip: on({ ...e.clip, id: now.get(e.clip.id) ?? e.clip.id }) };
+    if (e.op === 'addTrack') return { op: e.op, track: { ...e.track, id: tracks.get(e.track.id)! } };
+    const { trackId } = e.op === 'updateClip' ? e.patch : {};
+    return e.op === 'updateClip' && trackId ? { ...e, patch: on({ ...e.patch, trackId }) } : e;
+  };
   return {
     ...landing,
     created: landing.created.map((id) => now.get(id)!),
-    edits: landing.edits.map((e) => (e.op === 'addClip' ? { op: 'addClip', clip: named(e.clip) } : e)),
+    edits: landing.edits.map(named),
+    placed: landing.placed?.map(on) ?? null,
   };
 }

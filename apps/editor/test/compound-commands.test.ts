@@ -20,6 +20,7 @@ import {
   ONLY_SOUND_AT_NORMAL_SPEED,
   SOUND_AT_NORMAL_SPEED,
   addCompoundToTimeline,
+  clipEnd,
   deepEqual,
   everySequence,
   instanceState,
@@ -790,6 +791,19 @@ describe('what the library does with a compound clip', () => {
     expect(usesOf(store.root(), seq)).toBe(2);
     expect(store.undo().changed).toBe(true);
     expect(usesOf(store.root(), seq)).toBe(1);
+  });
+
+  it('places one after the last picture while the playhead rests at the start of the film', () => {
+    const { store, seq, pic } = staged();
+    store.commit([{ op: 'updateClip', id: pic, patch: { start: 0 } }]);
+    const { player } = open(store);
+    const end = Math.max(
+      ...clipsOf(store).flatMap((c) => (c.trackId === store.get().clips[pic].trackId ? [clipEnd(c)] : [])),
+    );
+    cmd.addCompound(seq);
+    expect(ui().selection.map((id) => store.get().clips[id].start)).toEqual([end, end]);
+    expect(player.frame).toBe(end + 120);
+    expect(said()).toEqual(['“Scene” was added after the last picture.']);
   });
 
   it('refuses to place one inside itself, and one that is empty', () => {

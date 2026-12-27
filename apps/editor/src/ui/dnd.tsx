@@ -137,6 +137,9 @@ export function beginDrag(
   window.addEventListener('keydown', key, true);
 }
 
+/** How far below the pointer the name of what is carried ends, with room to what is written under it. */
+export const CARRIED_BELOW = 46;
+
 export function DragLayer() {
   const ref = useRef<HTMLDivElement>(null);
   const active = useDrag((s) => !!s.payload && s.payload.kind !== 'files');

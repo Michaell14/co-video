@@ -9,6 +9,7 @@ import {
   deepEqual,
   flatRamp,
   hasSourceTime,
+  isJCut,
   linkedIds,
   mediaToStream,
   neighbors,
@@ -253,6 +254,18 @@ export function addPointChange(
 }
 
 /**
+ * Whether one speed can move a clip of `group`, all of which it is set on: the sound of a J cut stays in
+ * step with its picture (see `isJCut`). `setSpeed` leaves out of that what is set on a part of the
+ * linked clips.
+ */
+const isWholeJCut = (p: Project, group: readonly ID[]): boolean =>
+  linkGroup(p, group[0]).every((id) => group.includes(id)) &&
+  isJCut(
+    p,
+    group.map((id) => p.clips[id]),
+  );
+
+/**
  * The clips a change is worked out for, grouped the way they are linked. A ramp is set on whole
  * link groups, and so is one speed on a clip that is on a ramp: the clips linked to it come off
  * the ramp with it. Any other clip has its speed set by itself.
@@ -334,7 +347,7 @@ function unstopped(p: Project, ids: ID[], change: Retime): Edit[] {
   for (const group of reached(p, ids, change)) {
     if (isRamp(change)) {
       edits.push(...setRamp(unhindered(p, group), group, change, true));
-    } else if (group.some((id) => p.clips[id].ramp)) {
+    } else if (group.some((id) => p.clips[id].ramp) || isWholeJCut(p, group)) {
       edits.push(...setSpeed(unhindered(p, group), group, change.speed, change.reverse));
     } else {
       for (const id of group) {
@@ -769,8 +782,12 @@ export function speedGesture(
     (g.starts ? Object.keys(g.from).every((id) => p.clips[id].start === g.starts?.left[id]) : !ramp)
   )
     return g;
-  // One speed set on a clip that is on a ramp takes the clips linked to it off the ramp as well.
-  const grouped = ramp || ids.some((id) => !!p.clips[id]?.ramp);
+  // One speed set on a clip that is on a ramp takes the clips linked to it off the ramp as well, and in
+  // a J cut it moves the sound.
+  const grouped =
+    ramp ||
+    ids.some((id) => !!p.clips[id]?.ramp) ||
+    speedGroups(p, ids).some((group) => isWholeJCut(p, group));
   const from: Record<ID, Timing> = {};
   const began: Frames = {};
   // The clips it was asked for come first, as in a gesture of one speed for clips on no ramp: a

@@ -42,6 +42,7 @@ import {
   nobodyFound,
   soundTracksOf,
   speaksItself,
+  takenForVoice,
 } from './ducking';
 import { unlocked } from './edits';
 import { crackles, decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
@@ -172,8 +173,10 @@ export function toggleDucking(ids?: readonly ID[]): void {
       return;
     }
     s.store.commit(step.edits);
-    if (step.down.length) sayGoesDown(s, step);
-    else sayDone(s, step.said);
+    if (step.down.length) {
+      const taken = takenForVoice(p, step.voices, picked);
+      sayGoesDown(s, taken ? { ...step, said: `${taken} ${step.said}` } : step);
+    } else sayDone(s, step.said);
   });
 }
 

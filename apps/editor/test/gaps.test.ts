@@ -104,6 +104,11 @@ describe('a clip that is taken somewhere else in its row', () => {
     expect(moved({ a: { start: 150 }, b: { start: 210 } })).toBe(true);
   });
 
+  it('has as well when it was taken past another one, and does not touch it', () => {
+    expect(moved({ a: { start: 170 } })).toBe(true);
+    expect(moved({ b: { start: 160 } })).toBe(true);
+  });
+
   it('has not when it was pulled away, or goes to another track', () => {
     expect(moved({ c: { start: 100 } })).toBe(false);
     expect(moved({ b: { start: 200 }, c: { start: 230 } })).toBe(false);

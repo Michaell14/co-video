@@ -4,11 +4,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  addGenerator,
   addTrack,
   applyEdits,
   clipEnd,
   clipsOnTrack,
   DEFAULT_DUCK,
+  linkedIds,
+  sourceTimeAt,
   tracksOf,
   type Asset,
   type Clip,
@@ -89,6 +92,30 @@ beforeEach(() => {
   });
 });
 
+describe('nudging', () => {
+  it('stops at the next clip, and eats into nothing while the key is held', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(MUTE);
+    cmd.seek(192);
+    cmd.addAsset(SHOT);
+    const [, mute] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    ui().select([mute.id]);
+    cmd.nudge(10);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 130-190', 'shot 192-312']);
+    expect(said()).toEqual([]);
+    cmd.nudge(10);
+    cmd.nudge(1);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 132-192', 'shot 192-312']);
+    expect(said()).toEqual(Array(2).fill('Another clip is in the way, so the move stops there.'));
+    // Held down it says so once: the next word on it takes the place of the one before.
+    expect(notices().map(([, , , , about]) => about)).toEqual(['nudge', 'nudge']);
+    for (let i = 0; i < 3; i++) cmd.nudge(-10);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180', 'shot 192-312']);
+  });
+});
+
 describe('adding files at the playhead', () => {
   it('lays a song under the film when the playhead stands on its end, and leaves it there', () => {
     const store = empty();
@@ -132,13 +159,88 @@ describe('adding files at the playhead', () => {
     cmd.seek(90);
     cmd.addAsset(SHOT);
     expect(lane(store, 'V1')).toEqual(['shot 90-210']);
-    store.undo();
-    // What is marked in the source monitor goes where the playhead stands.
-    ui().set({ sourceAsset: SHOT.id, sourceMarks: {} });
+  });
+
+  it('goes on after the last picture while the playhead rests at the start, and hides none', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAssets([SHOT, MUTE]);
+    // So it stands when a project has been opened again.
+    cmd.seek(0);
+    cmd.addAsset(SHOT);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180', 'shot 180-300']);
+    expect(player.frame).toBe(300);
+    expect(said()).toEqual(['“shot.mp4” was added after the last picture.']);
+    cmd.seek(0);
+    cmd.addAssets([MUTE, SHOT, SONG]);
+    expect(lane(store, 'V1').slice(3)).toEqual(['mute 300-360', 'shot 360-480']);
+    expect(said().at(-1)).toBe('2 pictures were added after the last picture.');
+    // On a track above the film it goes where the playhead is, from any other frame.
+    cmd.seek(1);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V2')).toEqual(['mute 1-61']);
+    expect(said()).toHaveLength(2);
+  });
+
+  it('goes on where the film ends again when the last picture was taken back, with a song under it', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SONG);
+    cmd.addAsset(MUTE);
+    expect(player.frame).toBe(180);
+    cmd.undo();
+    expect(player.frame).toBe(120);
+    cmd.addAsset(SHOT);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'shot 120-240']);
+  });
+
+  it('lays a single still over the start, and puts it after the film from the end of a longer song', () => {
+    const store = empty();
+    open(store);
+    const LOGO: Asset = { ...SHOT, id: 'logo', name: 'logo.png', kind: 'image', hasAudio: false };
+    store.commit([{ op: 'addAsset', asset: LOGO }]);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SONG);
+    for (const once of [() => cmd.addAsset(LOGO), () => cmd.addAssets([LOGO])]) {
+      cmd.seek(0);
+      once();
+      expect(lane(store, 'V2')).toEqual(['logo 0-150']);
+      cmd.undo();
+    }
     cmd.seek(600);
-    cmd.addFromSource('free');
-    expect(lane(store, 'V1')).toEqual(['shot 600-720']);
-    ui().set({ sourceAsset: null });
+    cmd.addAsset(LOGO);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'logo 120-270']);
+    // Several of them are a film that goes on.
+    cmd.seek(0);
+    cmd.addAssets([LOGO, LOGO]);
+    expect(lane(store, 'V1').slice(2)).toEqual(['logo 270-420', 'logo 420-570']);
+  });
+
+  it('goes on after the last picture as well from the end of a song that is longer', () => {
+    const store = empty();
+    const player = open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(SONG);
+    cmd.seek(600);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V1')).toEqual(['shot 0-120', 'mute 120-180']);
+    expect(player.frame).toBe(180);
+    expect(said().at(-1)).toBe('“mute.mp4” was added after the last picture.');
+    // One frame before that end is a place that was chosen.
+    cmd.seek(599);
+    cmd.addAsset(MUTE);
+    expect(lane(store, 'V1').at(-1)).toBe('mute 599-659');
+  });
+
+  it('goes under a title that was made before the first picture', () => {
+    const store = empty();
+    open(store);
+    store.commit(addGenerator(store.get(), 'text', { frame: 0 }).edits);
+    cmd.addAsset(SHOT);
+    const at = Object.values(store.get().clips).filter((c) => c.type !== 'audio');
+    expect(at.map((c) => c.start)).toEqual([0, 0]);
+    expect(said()).toEqual([]);
   });
 
   it('takes back that step alone', () => {
@@ -185,7 +287,7 @@ describe('adding files at the playhead', () => {
     cmd.addAsset(SHOT);
     ui().set({ sourceAsset: SONG.id, sourceMarks: { [SONG.id]: { in: 1, out: 3, at: null } } });
     cmd.addFromSource('over');
-    expect(lane(store, 'A1')).toEqual(['shot 0-120', 'song 120-180']);
+    expect([lane(store, 'A1'), lane(store, 'A2')]).toEqual([['shot 0-120'], ['song 120-180']]);
     expect(player.frame).toBe(180);
     expect(said()).toEqual([]);
     ui().set({ sourceAsset: null, sourceMarks: {} });
@@ -216,6 +318,160 @@ describe('adding files at the playhead', () => {
     // Undo takes the clip away and the playhead back to the end there was.
     store.undo();
     expect(player.frame).toBe(60);
+  });
+});
+
+describe('a sound that is added by itself', () => {
+  /** A shot of four seconds with its sound on A1, a gap of two, and the shot again. */
+  function film(): ProjectStore {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT, { frame: 0 });
+    cmd.addAsset(SHOT, { frame: 180 });
+    vi.mocked(toast).mockClear();
+    return store;
+  }
+  const FILM = ['shot 0-120', 'shot 180-300'];
+  const ways: Record<string, () => void> = {
+    plus: () => cmd.addAsset(VOICE),
+    'several at once': () => cmd.addAssets([VOICE]),
+    overwrite: () => cmd.addFromSource('over'),
+    'add on top': () => cmd.addFromSource('free'),
+  };
+
+  it('does not go to the track with the sound of the film, though that is free there', () => {
+    for (const [what, add] of Object.entries(ways)) {
+      const store = film();
+      ui().set({ sourceAsset: VOICE.id, sourceMarks: {}, selection: [] });
+      // In the gap between the two shots there is room for it beside their own sound.
+      cmd.seek(120);
+      add();
+      expect([lane(store, 'V1'), lane(store, 'A1')], what).toEqual([FILM, FILM]);
+      expect(lane(store, 'A2'), what).toEqual(['voice 120-180']);
+      // The next one goes to the same track, where only sounds like it are.
+      cmd.seek(330);
+      add();
+      expect(lane(store, 'A2'), what).toEqual(['voice 120-180', 'voice 330-390']);
+      expect(tracksOf(store.get()).audio, what).toHaveLength(2);
+      ui().set({ sourceAsset: null });
+    }
+  });
+
+  it('goes to the first track of an empty project, and to that of other sounds that are linked to nothing', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(VOICE);
+    cmd.addAsset(VOICE);
+    expect(lane(store, 'A1')).toEqual(['voice 0-60', 'voice 60-120']);
+    expect(tracksOf(store.get()).audio).toHaveLength(tracksOf(empty().get()).audio.length);
+  });
+
+  it('has the track to itself after its end too, when the film was laid over it', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(VOICE);
+    // Longer than the sound, so the last ones begin where there is room on its track again.
+    for (const add of [
+      () => cmd.addAsset(SHOT),
+      () => cmd.addAsset(SHOT),
+      () => cmd.addAssets([SHOT]),
+      () => {
+        ui().set({ sourceAsset: SHOT.id, sourceMarks: {}, selection: [] });
+        cmd.addFromSource('insert');
+        ui().set({ sourceAsset: null });
+      },
+    ])
+      add();
+    const row = ['shot 0-120', 'shot 120-240', 'shot 240-360', 'shot 360-480'];
+    expect([lane(store, 'V1'), lane(store, 'A1'), lane(store, 'A2')]).toEqual([row, ['voice 0-60'], row]);
+  });
+
+  it('is a compound clip with nothing but sound in it as well', () => {
+    const store = film();
+    cmd.addAsset(VOICE, { frame: 0 });
+    const [voice] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[1].id);
+    const { seq } = compound(store, [voice.id]);
+    cmd.seek(120);
+    cmd.addCompound(seq);
+    expect(lane(store, 'A1')).toEqual(FILM);
+    const [, below] = tracksOf(store.get()).audio;
+    expect(clipsOnTrack(store.get(), below.id).map((c) => [c.start, clipEnd(c)])).toEqual([
+      [0, 60],
+      [120, 180],
+    ]);
+  });
+
+  it('is not laid where nobody would hear it, nor on a track that is locked', () => {
+    for (const patch of [{ muted: true }, { locked: true }]) {
+      const store = film();
+      if (tracksOf(store.get()).audio.length < 2) store.commit(addTrack(store.get(), 'audio').edits);
+      store.commit([{ op: 'updateTrack', id: tracksOf(store.get()).audio[1].id, patch }]);
+      cmd.seek(0);
+      cmd.addAsset(VOICE);
+      expect([lane(store, 'A2'), lane(store, 'A3')]).toEqual([[], ['voice 0-60']]);
+    }
+  });
+
+  it('is pasted and duplicated beside what is there, and nothing of the film moves', () => {
+    const store = film();
+    cmd.addAsset(VOICE, { frame: 0 });
+    cmd.addAsset(VOICE, { frame: 60 });
+    const [first] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[1].id);
+    ui().select([first.id]);
+    cmd.duplicate();
+    expect([lane(store, 'V1'), lane(store, 'A1')]).toEqual([FILM, FILM]);
+    expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120']);
+    expect(lane(store, 'A3')).toEqual(['voice 60-120']);
+    store.undo();
+    ui().select([first.id]);
+    cmd.copy();
+    cmd.seek(30);
+    cmd.paste();
+    expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120']);
+    expect(lane(store, 'A3')).toEqual(['voice 30-90']);
+    // Where its own track has room it goes there, and nothing is said of any of it but the copying.
+    cmd.seek(120);
+    cmd.paste();
+    expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120', 'voice 120-180']);
+    expect([lane(store, 'V1'), lane(store, 'A1')]).toEqual([FILM, FILM]);
+    expect(said()).toEqual(['Copied 1 clip']);
+  });
+
+  it('is pasted into another project off the track of its film', () => {
+    const store = film();
+    const [clip] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[0].id);
+    ui().set({
+      clipboard: [
+        { ...clip, assetId: VOICE.id, name: 'voice', duration: 60, linkId: null, trackId: 'elsewhere' },
+      ],
+    });
+    cmd.seek(120);
+    cmd.paste();
+    expect([lane(store, 'A1'), lane(store, 'A2')]).toEqual([FILM, ['voice 120-180']]);
+  });
+
+  it('makes room when that is asked for: by a paste insert, and by a copy with ripple editing on', () => {
+    for (const ask of [
+      () => {
+        cmd.copy();
+        cmd.seek(60);
+        cmd.pasteInsert();
+      },
+      () => {
+        ui().set({ rippleMode: true });
+        cmd.duplicate();
+      },
+    ]) {
+      const store = film();
+      cmd.addAsset(VOICE, { frame: 0 });
+      cmd.addAsset(VOICE, { frame: 60 });
+      const [first] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[1].id);
+      ui().select([first.id]);
+      ask();
+      expect(lane(store, 'A2')).toEqual(['voice 0-60', 'voice 60-120', 'voice 120-180']);
+      expect(lane(store, 'V1').at(-1)).toBe('shot 240-360');
+      ui().set({ rippleMode: false });
+    }
   });
 });
 
@@ -294,16 +550,40 @@ describe('pasting', () => {
       const store = empty();
       open(store);
       cmd.addAsset(SHOT);
-      cmd.addAsset(MUTE);
+      cmd.addAsset(SHOT);
+      // The sound of the second shot is on a track of its own, where nothing is in its way.
       const [, second] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+      const sound = linkedIds(store.get(), second.id).find((id) => id !== second.id)!;
+      const { edits, trackId } = addTrack(store.get(), 'audio');
+      store.commit([...edits, { op: 'updateClip', id: sound, patch: { trackId } }]);
       ui().select([second.id]);
+      ui().set({ linkedSelection: true });
       cmd.copy();
-      cmd.seek(0);
+      cmd.seek(60);
       ui().set({ linkedSelection: linked });
       cmd.paste();
-      expect(lane(store, 'V1')).toEqual(['mute 0-60', 'shot 60-120', 'mute 120-180']);
-      expect(lane(store, 'A1')).toEqual([linked ? 'shot 60-120' : 'shot 0-120']);
+      expect(lane(store, 'V1')).toEqual(['shot 0-60', 'shot 60-180', 'shot 180-240']);
+      expect(lane(store, 'A1')).toEqual([linked ? 'shot 0-60' : 'shot 0-120']);
     }
+  });
+
+  it('leaves the voice of a shot alone where a picture without sound goes over it', () => {
+    const store = empty();
+    open(store);
+    cmd.addAsset(SHOT);
+    cmd.addAsset(MUTE);
+    const [shot, mute] = clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+    ui().select([mute.id]);
+    cmd.copy();
+    cmd.seek(20);
+    cmd.paste();
+    expect(lane(store, 'V1')).toEqual(['shot 0-20', 'mute 20-80', 'shot 80-120', 'mute 120-180']);
+    // It is heard all through. Each of the two pictures has the sound that begins under it.
+    const [a, b] = clipsOnTrack(store.get(), tracksOf(store.get()).audio[0].id);
+    expect([a.start, clipEnd(a), clipEnd(b)]).toEqual([0, 80, 120]);
+    expect(b.sourceIn).toBeCloseTo(sourceTimeAt(a, a.duration, store.get()), 9);
+    expect(linkedIds(store.get(), a.id)).toContain(shot.id);
+    expect(linkedIds(store.get(), b.id)).not.toContain(shot.id);
   });
 
   it('is refused, with the reason, where an insert would tear a pair apart', () => {
@@ -495,6 +775,11 @@ describe('a gap', () => {
     store.undo();
     drag(first.id, 180);
     expect(said()).toEqual(['That left a gap in the picture.']);
+    press();
+    expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
+    // Let go of a little way behind the last one, it leaves two of them.
+    drag(clipsOnTrack(store.get(), first.trackId)[0].id, 200);
+    expect(said().at(-1)).toBe('That left gaps in the picture.');
     press();
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
   });
@@ -761,7 +1046,7 @@ describe('an undo that finds the place of a clip taken', () => {
       { op: 'updateTrack', id: audio[0].id, patch: a1 },
       { op: 'updateTrack', id: audio[1].id, patch: a2 },
     ]);
-    cmd.addAsset(VOICE);
+    cmd.addAsset(VOICE, { audioTrackId: audio[0].id });
     const [voice] = clipsOnTrack(store.get(), audio[0].id);
     store.commit([{ op: 'updateClip', id: voice.id, patch: { duration: 20 } }]);
     const other = { ...voice, id: 'other', assetId: SONG.id, start: 30, linkId: null };
