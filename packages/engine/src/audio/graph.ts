@@ -1438,35 +1438,42 @@ export class AudioGraph {
     const up = begin + SOFT_CUT * this.fps;
     // Sampled just inside the clip, so that its last point does not read the silence after it.
     const inside = clip.duration - 1e-3;
-    const gainAt = (f: number): number =>
-      clipGainAt(clip, Math.min(f, inside)) *
-      (f > turn ? Math.max(0, (end - f) / soft) : 1) *
-      (f < up ? Math.max(0, (f - begin) / (up - begin)) : 1);
+    const level = (f: number): number => clipGainAt(clip, Math.min(f, inside));
+    const eased = (f: number): number =>
+      (f > turn ? Math.max(0, (end - f) / soft) : 1) * (f < up ? Math.max(0, (f - begin) / (up - begin)) : 1);
     param.cancelScheduledValues(Math.max(0, from));
     const f0 = Math.max(0, Math.min(clip.duration, frameAt(from)));
-    g.setValueAtTime(f0 < clip.duration ? gainAt(f0) : clipGainAt(clip, f0), Math.max(0, from));
+    g.setValueAtTime(f0 < clip.duration ? level(f0) * eased(f0) : clipGainAt(clip, f0), Math.max(0, from));
     if (f0 <= 0) {
       // The clip has not started yet: pin the envelope's first value to the clip start so ramps
       // begin there rather than at the moment we happened to schedule.
       const tStart = this.ctxTime(startSec);
-      if (tStart > from) g.setValueAtTime(gainAt(0), tStart);
+      if (tStart > from) g.setValueAtTime(level(0) * eased(0), tStart);
     }
     // Breakpoints, with fades subdivided so the equal-power curve is followed closely.
     const pts: number[] = [];
-    const level = gainBreakpoints(clip).filter((f) => (f < turn || f > end) && (f < begin || f > up));
-    const bent = [turn, end, begin, up].filter(Number.isFinite);
-    const bps = [...new Set([...level, ...bent])].sort((a, b) => a - b);
+    const bps = gainBreakpoints(clip);
     for (let i = 0; i < bps.length - 1; i++) {
       const a = bps[i];
       const b = bps[i + 1];
       const steps = b - a > 1 ? Math.min(12, Math.ceil(b - a)) : 1;
       for (let k = 1; k <= steps; k++) pts.push(a + ((b - a) * k) / steps);
     }
-    for (const f of pts) {
+    // The envelope is a straight line from each point to the next. What happens at the ends of the clip
+    // bends it there and leaves it as it is in between: no point goes, and at a bend the line is read off.
+    const line = pts.map((f): [number, number] => [f, level(f)]);
+    for (const f of [begin, up, turn, end]) {
+      if (f <= 0 || f >= clip.duration) continue;
+      const i = line.findIndex(([at]) => at >= f);
+      const [b, to] = line[i];
+      const [a, was] = line[i - 1] ?? [0, level(0)];
+      if (b > f) line.splice(i, 0, [f, was + ((to - was) * (f - a)) / (b - a)]);
+    }
+    for (const [f, gain] of line) {
       if (f <= f0) continue;
       const t = this.ctxTime(startSec + f / this.fps);
       if (t <= from) continue;
-      g.linearRampToValueAtTime(gainAt(f), t);
+      g.linearRampToValueAtTime(gain * eased(f), t);
     }
     if (heard) this.cutTo(param, noted, Math.max(0, from), heard);
     const pan = v.pan.pan;
