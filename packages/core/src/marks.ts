@@ -63,7 +63,7 @@ export function retimedRange(range: MarkedRange | null, k: number): MarkedRange 
   if (!range || sameRate(k)) return range;
   const from = range.in === null ? null : Math.round(range.in * k);
   const to = range.out === null ? null : Math.round(range.out * k);
-  return { in: from, out: to !== null && from !== null ? Math.max(from + 1, to) : to };
+  return { in: from, out: to === null ? null : Math.max((from ?? 0) + 1, to) };
 }
 
 /**

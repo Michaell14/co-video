@@ -66,6 +66,7 @@ describe('the stretch a range stands for', () => {
   it('is counted in the frames of a new rate, and never empty', () => {
     expect(retimedRange(marks(30, 60), 0.5)).toEqual(marks(15, 30));
     expect(retimedRange(marks(30, 31), 0.1)).toEqual(marks(3, 4));
+    expect(retimedRange(marks(null, 1), 0.4)).toEqual(marks(null, 1));
     expect(retimedRange(marks(null, 60), 2)).toEqual(marks(null, 120));
     expect(retimedRange(marks(30, null), 2)).toEqual(marks(60, null));
     const same = marks(1, 2);
