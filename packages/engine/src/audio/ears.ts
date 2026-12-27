@@ -220,8 +220,9 @@ export interface Aligned {
   /** Files that belong together, each group on the clock of its first file; no file is in two. */
   groups: Lined[][];
   /**
-   * Files that belong to none for sure, and why. `maybe` is the likeliest place, where there is one: a
-   * person can look whether it is right.
+   * Files that belong to none for sure, and why. `maybe` is the likeliest place, where there is one, on
+   * the clock on which the file `beside` lies itself: a person can look whether it is right. Of a file
+   * that is in no group either and is only named there, there is nothing more to say.
    */
   unsure: { id: ID; why: Doubt | NoEar; maybe: (Lined & { beside: ID }) | null }[];
 }
@@ -378,11 +379,15 @@ async function alignedBy(
   }
   onProgress?.(1, 'comparing');
   const together = groups.filter((group) => group.length > 1);
+  const alone = new Set(groups.filter((group) => group.length === 1).map(([{ ear }]) => ear.id));
   for (const [only, ...others] of groups) {
     if (others.length) continue;
     const { id, print } = only.ear;
-    const short = print.seconds < 4;
-    unsure.push(doubts.get(id) ?? { id, why: short ? 'short' : 'strange', maybe: null });
+    // The first of them is what the others were compared with, and has no doubt of its own.
+    const beside = [...doubts.values()].filter(({ maybe }) => maybe?.beside === id);
+    if (!doubts.has(id) && beside.some((other) => alone.has(other.id))) continue;
+    const why = beside[0]?.why ?? (print.seconds < 4 ? 'short' : 'strange');
+    unsure.push(doubts.get(id) ?? { id, why, maybe: null });
   }
   return { groups: together.map((group) => group.map(({ lined }) => lined)), unsure };
 }

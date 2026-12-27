@@ -8,12 +8,13 @@ import { type Aligned, alignFiles, findBeats } from '../src/audio/ears';
 import { type EarAnswer, type EarAsk, Hands } from '../src/audio/hands';
 import { Sound } from '../src/audio/sound';
 import type { MediaLibrary, OpenMedia } from '../src/media/library';
-import { RATE, recorded, without } from './devices';
+import { RATE, recorded, withIn, without } from './devices';
 import { FakeBuffer } from './fake-audio';
 import { add, talk } from './recording';
 import { song } from './songs';
 
 const EVENT = add(talk(100, 5, RATE).sound, talk(100, 6, RATE, 200, 2).sound);
+const ELSEWHERE = talk(60, 21, RATE, 160).sound;
 const FILES: Record<string, Float32Array<ArrayBuffer>> = {
   recorder: recorded(EVENT, { from: 0, seconds: 100, noise: 0.004 }),
   first: recorded(EVENT, { from: 4, seconds: 40, noise: 0.02, seed: 2, ppm: 90 }),
@@ -21,6 +22,12 @@ const FILES: Record<string, Float32Array<ArrayBuffer>> = {
   third: recorded(EVENT, { from: 20, seconds: 40, noise: 0.02, seed: 4 }),
   stopped: without(recorded(EVENT, { from: 2, seconds: 90, noise: 0.01, seed: 8 }), 40, 45),
   stranger: talk(30, 70, RATE).sound,
+  /** The same half minute twice, as from a loudspeaker, and a camera that has recorded one of the two. */
+  loop: withIn(recorded(EVENT, { from: 0, seconds: 75, noise: 0.002 }), EVENT.slice(5 * RATE, 35 * RATE), 40),
+  round: recorded(EVENT, { from: 8, seconds: 20, noise: 0.01, seed: 9 }),
+  /** A camera that was carried from the one event to another, and one that was at the other all the time. */
+  carried: withIn(recorded(EVENT, { from: 30, seconds: 62, seed: 10 }), ELSEWHERE.slice(0, 44 * RATE), 18),
+  elsewhere: recorded(ELSEWHERE, { from: 2, seconds: 40, noise: 0.01, seed: 11 }),
   nothing: new Float32Array(20 * RATE),
   word: EVENT.slice(3 * RATE, 5 * RATE),
   song: song({ seconds: 24, bpm: 118, drums: true }).sound,
@@ -154,6 +161,23 @@ describe('files of one event', () => {
     expect(runs).toHaveLength(2);
     expect(runs[0].at).toBeCloseTo(-2, 2);
     expect(runs[1].at).toBeCloseTo(-7, 2);
+  });
+});
+
+describe('a file that has a likeliest place beside another', () => {
+  it('has something in common with it, and nobody says otherwise of the other', async () => {
+    const { groups, unsure } = await alignFiles(library, ['loop', 'round', 'stranger']);
+    expect(groups).toEqual([]);
+    expect(unsure.map(({ id, why, maybe }) => [id, why, maybe?.beside])).toEqual([
+      ['round', 'twice', 'loop'],
+      ['stranger', 'strange', undefined],
+    ]);
+  });
+
+  it('leaves the other with a doubt when it goes with a third one instead', async () => {
+    const { groups, unsure } = await alignFiles(library, ['recorder', 'carried', 'elsewhere']);
+    expect(groups.map((group) => group.map(({ id }) => id))).toEqual([['carried', 'elsewhere']]);
+    expect(unsure).toEqual([{ id: 'recorder', why: 'partly', maybe: null }]);
   });
 });
 
