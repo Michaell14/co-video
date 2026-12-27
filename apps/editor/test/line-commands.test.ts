@@ -739,6 +739,11 @@ describe('a gap', () => {
     expect(said()).toEqual(['That left a gap in the picture.']);
     press();
     expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
+    // Let go of a little way behind the last one, it leaves two of them.
+    drag(clipsOnTrack(store.get(), first.trackId)[0].id, 200);
+    expect(said().at(-1)).toBe('That left gaps in the picture.');
+    press();
+    expect(lane(store, 'V1')).toEqual(['mute 0-60', 'mute 60-120', 'mute 120-180']);
   });
 
   it('that is selected is closed by Delete, and one that somebody else closed is only let go of', () => {

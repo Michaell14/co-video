@@ -59,13 +59,17 @@ export function gapsLeft(before: Project, after: Project): Gap[] {
 
 /**
  * Whether an edit has put clips of a row right behind another clip of the same row, which none of
- * the `moved` ones is: a shot that is taken to the end of the film, and not one that is pulled away
- * from the others to leave room.
+ * the `moved` ones is, or past one: a shot that is taken to the end of the film, however close to it,
+ * and not one that is pulled away from the others to leave room.
  */
 export function joinsRow(before: Project, after: Project, moved: ReadonlySet<ID>): boolean {
   return Array.from(moved).some((id) => {
     const [was, is] = [before.clips[id], after.clips[id]];
     if (!was || !is || was.trackId !== is.trackId || was.start === is.start) return false;
-    return clipsOnTrack(after, is.trackId).some((c) => !moved.has(c.id) && clipEnd(c) === is.start);
+    return clipsOnTrack(after, is.trackId).some((c) => {
+      const stood = before.clips[c.id];
+      if (moved.has(c.id) || !stood) return false;
+      return clipEnd(c) === is.start || was.start < stood.start !== is.start < c.start;
+    });
   });
 }
