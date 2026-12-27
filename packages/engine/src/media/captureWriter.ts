@@ -352,7 +352,10 @@ class VideoPart extends Part {
   }
 
   async tick(at: number): Promise<void> {
-    if (this.from === null || this.over || at - this.came < STILL) return;
+    if (this.from === null || this.over) return;
+    // A computer that goes dark loses what the system has not written yet, and that can be half a minute.
+    this.paper?.flush();
+    if (at - this.came < STILL) return;
     this.came = at;
     await this.write(at - this.from - BACK);
   }
@@ -454,6 +457,8 @@ export class CaptureWriter {
   private ending = false;
   private ticks: ReturnType<typeof setInterval> | null = null;
   private folder: FileSystemDirectoryHandle | null = null;
+  private noted: Promise<void> = Promise.resolve();
+  private begun = 0;
   /** What was free when it began, in bytes, and what is known to be free now without counting what was written since. */
   private free: number | null = null;
 
@@ -468,6 +473,8 @@ export class CaptureWriter {
           ? new VideoPart(kind, folder, frameRate)
           : new SoundPart(kind, folder);
       part.read(pieces, (err) => this.lost(part, err !== undefined));
+      // A camera that takes its time has no file yet when the recording begins, and would be in no note.
+      void part.ready.then(() => (this.began === null ? undefined : this.note())).catch(() => {});
       return part;
     });
     await Promise.race([Promise.all(this.parts.map((p) => p.ready)), pause(PATIENCE)]);
@@ -477,6 +484,7 @@ export class CaptureWriter {
   async begin(): Promise<void> {
     if (this.began !== null || this.ending) return;
     const at = (this.began = now());
+    this.begun = Date.now();
     await this.lookForRoom();
     await Promise.all(this.parts.filter((p) => !p.over).map((p) => p.begin(at)));
     await this.note();
@@ -485,9 +493,14 @@ export class CaptureWriter {
     this.ticks = setInterval(() => void this.tick(++n), 200);
   }
 
+  /** Write down what is recorded, one time after the other. */
   private note(): Promise<void> {
-    const parts = this.parts.filter((p) => p.name).map(({ kind, name: file }) => ({ kind, file }));
-    return writeNote(this.folder!, { v: 1, begun: Date.now(), parts });
+    return (this.noted = this.noted
+      .catch(() => {})
+      .then(() => {
+        const parts = this.parts.filter((p) => p.name).map(({ kind, name: file }) => ({ kind, file }));
+        return writeNote(this.folder!, { v: 1, begun: this.begun, parts });
+      }));
   }
 
   private async tick(n: number): Promise<void> {
@@ -545,8 +558,12 @@ export class CaptureWriter {
   private closed(part: Part, at: number): Promise<CapturedPart | null> {
     const seconds = at - this.began!;
     return part.end(at).catch(async () => {
-      const found = await mendFile(this.folder!, part.name, () => {}).catch(() => null);
-      return found && { ...found, kind: part.kind, seconds: Math.min(seconds, found.seconds) };
+      const { name } = part;
+      const found = await mendFile(this.folder!, name, () => {}).catch(() => null);
+      if (!found) return null;
+      part.name = found.file;
+      await letGo(this.folder!, name, found.file, this.note());
+      return { ...found, kind: part.kind, seconds: Math.min(seconds, found.seconds) };
     });
   }
 
@@ -585,16 +602,37 @@ export async function mend(id: string, tell: (message: FromCapture) => void): Pr
   const parts: CapturedPart[] = [];
   for (const [i, { kind, file }] of note.parts.entries()) {
     const found = await mendFile(folder, file, (share) => tell({ mending: (i + share) / note.parts.length }));
-    if (found) parts.push({ ...found, kind });
+    if (found) {
+      parts.push({ ...found, kind });
+      const noted = [...parts.map((p) => ({ kind: p.kind, file: p.file })), ...note.parts.slice(i + 1)];
+      await letGo(folder, file, found.file, writeNote(folder, { ...note, parts: noted }));
+    }
     tell({ mending: (i + 1) / note.parts.length });
   }
-  // Under their new names, for the next time should nobody take them now.
-  await writeNote(folder, { ...note, parts: parts.map(({ kind, file }) => ({ kind, file })) });
   tell({ over: { end: 'nothing', parts } });
+}
+
+/**
+ * Take the file `old` away for which there is `now`, once that is `noted`. Mending can be given up at any
+ * moment, and the note has to say at every one of them where all of the recording is.
+ */
+async function letGo(
+  folder: FileSystemDirectoryHandle,
+  old: string,
+  now: string,
+  noted: Promise<void>,
+): Promise<void> {
+  try {
+    await noted;
+    if (old !== now) await folder.removeEntry(old);
+  } catch {
+    // There are two of it then, and either can be read.
+  }
 }
 
 const MENDED = 'whole-';
 
+/** A file that can be used like any other for the one that was broken off. Under a new name that one is there still. */
 async function mendFile(
   folder: FileSystemDirectoryHandle,
   name: string,
@@ -665,7 +703,6 @@ async function mendFile(
       paper.flush();
       paper.close();
       paper = null;
-      await folder.removeEntry(name).catch(() => {});
       return { ...size, file: whole, seconds };
     } catch {
       // There may be no room for a second one. It can be used as it is, only that it is slower to look for a place in.

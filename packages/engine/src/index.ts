@@ -39,6 +39,12 @@ export {
   type Recorded,
   type RecordedFile,
 } from './media/capture';
-export { forgetRecording, leftBehind, type CaptureKind, type LeftBehind } from './media/captureStore';
+export {
+  forgetRecording,
+  leftBehind,
+  withRecording,
+  type CaptureKind,
+  type LeftBehind,
+} from './media/captureStore';
 export type { CaptureNow } from './media/captureWriter';
 export type { FollowBox, FollowStep, LostWhy } from './media/tracker';

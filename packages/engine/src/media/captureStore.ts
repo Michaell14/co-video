@@ -72,6 +72,14 @@ export interface LeftBehind {
   size: number;
 }
 
+/** Does `work` with a recording unless somebody is making or mending it. */
+async function unlessHeld(id: string, work: () => Promise<void>): Promise<void> {
+  if (!navigator.locks) return work();
+  await navigator.locks.request(captureLock(id), { ifAvailable: true }, (lock) =>
+    lock ? work() : undefined,
+  );
+}
+
 /** The recordings that were left behind, the newest first. Those that another tab is making are not among them. */
 export async function leftBehind(): Promise<LeftBehind[]> {
   const folder = await all();
@@ -89,10 +97,16 @@ export async function leftBehind(): Promise<LeftBehind[]> {
       size += bytes;
     }
     if (there.length) out.push({ id, begun: note!.begun, kinds: there, size });
-    // Nothing in it that anybody could want.
-    else await folder.removeEntry(id, { recursive: true }).catch(() => {});
+    // Nothing in it that anybody could want, unless another tab has begun it since the locks were asked for.
+    else await unlessHeld(id, () => folder.removeEntry(id, { recursive: true }).catch(() => {}));
   }
   return out.sort((a, b) => b.begun - a.begun);
+}
+
+/** Does `work` with a recording, and until it is done no other tab takes that one for left behind. */
+export async function withRecording<T>(id: string, work: () => Promise<T>): Promise<T> {
+  if (!globalThis.navigator?.locks) return work();
+  return (await navigator.locks.request(captureLock(id), work)) as T;
 }
 
 /** Take a recording off the device: it is in a project now, or nobody wants it. */

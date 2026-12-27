@@ -361,6 +361,144 @@ test('a browser that crashes costs seconds, and the rest is found again', async 
   expect(r.after).toEqual([]);
 });
 
+test('mending that is given up half way loses nothing of what was mended by then', async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    const { Recording, rescueRecording, leftBehind, forgetRecording } = lab.engine;
+    rec.share(640, 360, (g: CanvasRenderingContext2D, t: number) => {
+      g.fillStyle = `hsl(${(t * 90) % 360} 80% 50%)`;
+      g.fillRect(0, 0, 640, 360);
+    });
+    const it = await Recording.open({ screen: true, camera: true, microphone: true });
+    it.begin();
+    await rec.wait(4500);
+    // The worker goes as it does when a tab breaks down.
+    it.worker.terminate();
+    const { id } = it;
+    const stop = new AbortController();
+    const onProgress = (share: number) => share > 0.6 && stop.abort();
+    const why = await rescueRecording(id, { signal: stop.signal, onProgress }).then(
+      () => 'done',
+      (e: Error) => e.name,
+    );
+    for (const track of it.tracks.values()) track.stop();
+    let left: any[] = [];
+    for (let n = 0; n < 50 && !left.length; n++) {
+      await rec.wait(100);
+      left = await leftBehind();
+    }
+    const { files } = await rescueRecording(id);
+    const kinds = left.map((l: any) => l.kinds);
+    await forgetRecording(id);
+    return { why, kinds, files: files.map((f: any) => [f.kind, f.seconds > 1.5]) };
+  });
+  expect(r.why).toBe('AbortError');
+  expect(r.kinds).toEqual([['screen', 'camera', 'microphone']]);
+  expect(r.files).toEqual([
+    ['screen', true],
+    ['camera', true],
+    ['microphone', true],
+  ]);
+});
+
+test('a camera that takes its time is found again as well, and the film goes onto the device every second', async ({
+  page,
+}) => {
+  // How often the worker asks the device to keep what it has written.
+  const counted = page.waitForEvent('worker').then(async (worker) => {
+    await worker.evaluate(() => {
+      const files = (globalThis as any).FileSystemSyncAccessHandle.prototype;
+      const { flush } = files;
+      (globalThis as any).flushes = 0;
+      files.flush = function () {
+        (globalThis as any).flushes++;
+        return flush.call(this);
+      };
+    });
+    return worker;
+  });
+  await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    const canvas = document.createElement('canvas');
+    canvas.getContext('2d');
+    const camera = canvas.captureStream(0);
+    navigator.mediaDevices.getUserMedia = async () => camera;
+    rec.share(640, 360, (g: CanvasRenderingContext2D, t: number) => {
+      g.fillStyle = `hsl(${(t * 90) % 360} 80% 50%)`;
+      g.fillRect(0, 0, 640, 360);
+    });
+    const it = ((window as any).it = await lab.engine.Recording.open({ screen: true, camera: true }));
+    it.begin();
+    await rec.wait(500);
+    // Only now has the camera a picture to give.
+    const g = canvas.getContext('2d')!;
+    (window as any).drawing = setInterval(() => {
+      g.fillStyle = `hsl(${performance.now() % 360} 80% 50%)`;
+      g.fillRect(0, 0, 300, 150);
+      (camera.getVideoTracks()[0] as any).requestFrame();
+    }, 33);
+  });
+  const worker = await counted;
+  await page.waitForTimeout(5000);
+  expect(await worker.evaluate(() => (globalThis as any).flushes)).toBeGreaterThan(6);
+  const r = await page.evaluate(async () => {
+    const { lab, rec, it, drawing } = window as any;
+    const { id } = it;
+    it.worker.terminate();
+    clearInterval(drawing);
+    for (const track of it.tracks.values()) track.stop();
+    await rec.wait(500);
+    const { files } = await lab.engine.rescueRecording(id);
+    await lab.engine.forgetRecording(id);
+    return files.map((f: any) => f.kind);
+  });
+  expect(r).toEqual(['screen', 'camera']);
+});
+
+test('nobody takes away what another tab is just beginning, and whoever gives it up while it ends does not wait for ever', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    const { Recording, leftBehind } = lab.engine;
+    const root = await (
+      await navigator.storage.getDirectory()
+    ).getDirectoryHandle('tandem-recordings', { create: true });
+    const there = async () => {
+      const out: string[] = [];
+      for await (const name of (root as any).keys()) out.push(name);
+      return out;
+    };
+    // Another tab holds it and has written nothing yet. When the locks were asked for it did not hold it.
+    let free = () => {};
+    const { query } = LockManager.prototype;
+    navigator.locks.query = async () => ({ held: [], pending: [] });
+    await new Promise<void>((held) => {
+      void navigator.locks.request('tandem-recording-new', async () => {
+        await root.getDirectoryHandle('new', { create: true });
+        held();
+        await new Promise<void>((r) => (free = r));
+      });
+    });
+    const out = { left: await leftBehind(), held: await there(), freed: [] as string[], stopped: '' };
+    free();
+    navigator.locks.query = query;
+    await rec.wait(100);
+    await leftBehind();
+    out.freed = await there();
+    // A recording whose worker does not answer any more.
+    const it = await Recording.open({ microphone: true });
+    it.begin();
+    await rec.wait(500);
+    it.worker.terminate();
+    const stopped = it.stop();
+    await it.cancel();
+    out.stopped = await Promise.race([stopped.then((r: any) => r.said[0]), rec.wait(3000)]);
+    return out;
+  });
+  expect(r).toEqual({ left: [], held: ['new'], freed: [], stopped: 'Nothing was recorded.' });
+});
+
 test('a device that gets full ends the recording and keeps it', async ({ page, context }) => {
   const refused = await page.evaluate(async () => {
     const { estimate } = StorageManager.prototype;

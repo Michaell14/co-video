@@ -17,6 +17,7 @@ import {
   leftBehind,
   Recording,
   rescueRecording,
+  withRecording,
   type CaptureAsk,
   type CaptureKind,
   type CaptureNow,
@@ -28,6 +29,8 @@ import { mayNot, not, sentences, type Worked, type WorkHost } from './works';
 
 /** What is needed of the open project. A `Session` is one. */
 export interface RecordingHost extends WorkHost {
+  /** The project was left, and takes nothing any more. */
+  readonly left?: boolean;
   importFiles(files: File[], options: { step: OpenStep }): Promise<Asset[]>;
   media: {
     savesSettled(): Promise<void>;
@@ -70,9 +73,17 @@ function named(s: WorkHost, { files }: Recorded): File[] {
 /**
  * Take a recording into the project, its files over one another at `at.frame` when the timeline it was
  * begun on is still open. One step to undo. Its files are taken off the place where they were written only
- * when the project has them on the device.
+ * when the project has them on the device, and until then no other tab offers it as one that was left behind.
  */
-export async function keepRecording(
+export function keepRecording(
+  s: RecordingHost,
+  recorded: Recorded,
+  at: { seq: ID; frame: number } | null,
+): Promise<KeptRecording> {
+  return withRecording(recorded.id, () => taken(s, recorded, at));
+}
+
+async function taken(
   s: RecordingHost,
   recorded: Recorded,
   at: { seq: ID; frame: number } | null,
@@ -83,10 +94,12 @@ export async function keepRecording(
     return { ...not(sentences(...recorded.said)), assets: [], stays: false };
   }
   const no = mayNot(s);
-  if (no) return stays(sentences(...recorded.said, no, 'The recording stays on this device.'));
+  if (no || s.left) return stays(sentences(...recorded.said, no, 'The recording stays on this device.'));
   const step = s.store.openStep();
   const files = named(s, recorded);
   const assets = await s.importFiles(files, { step });
+  // Left while its files were read: what the project was given since then is not kept.
+  if (s.left) return stays(sentences(...recorded.said, 'The recording stays on this device.'));
   const parts = recorded.files.flatMap(({ kind }, i): RecordedAsset[] => {
     const asset = assets.find((a) => a.name === files[i].name);
     return asset ? [{ kind, asset }] : [];
@@ -192,6 +205,8 @@ export async function openRecording(
     },
     stop: async () => ending ?? keep(await recording.stop()),
     async cancel() {
+      // It is over already and on its way into the project: its files are not to go from under that.
+      if (ending) return void (await ending);
       leave();
       done(null);
       await recording.cancel();

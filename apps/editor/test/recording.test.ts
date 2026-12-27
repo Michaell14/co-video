@@ -7,6 +7,7 @@ import { clip, stage, track } from './watch-stage';
 
 /** What the engine does is tried in the browser (e2e/engine-capture.spec.ts). Here it only answers. */
 const forgotten: string[] = [];
+const held: string[] = [];
 let refuse: string | null = null;
 let running: FakeRecording | null = null;
 const { CaptureRefused } = await vi.hoisted(async () => ({
@@ -21,7 +22,8 @@ class FakeRecording {
     this.begun = true;
   }
   stop = async (): Promise<Recorded> => recorded();
-  cancel = async (): Promise<void> => {};
+  cancelled = false;
+  cancel = async (): Promise<void> => void (this.cancelled = true);
 }
 vi.mock('@tandem/engine', async (real) => ({
   ...(await real<typeof import('@tandem/engine')>()),
@@ -33,6 +35,10 @@ vi.mock('@tandem/engine', async (real) => ({
     },
   },
   forgetRecording: async (id: string) => void forgotten.push(id),
+  withRecording: (id: string, work: () => Promise<unknown>) => {
+    held.push(id);
+    return work();
+  },
   rescueRecording: async (id: string) => {
     if (id === 'gone') throw new CaptureRefused('This recording cannot be read any more.');
     return { ...recorded(), id, said: ['The recording was broken off. Its last few seconds are missing.'] };
@@ -55,6 +61,7 @@ function host(role?: 'viewer') {
   const more = {
     /** Files the device has no room for. */
     full: false,
+    left: false,
     files,
     media: {
       savesSettled: async () => {},
@@ -81,7 +88,7 @@ function host(role?: 'viewer') {
   return Object.assign(s, more, { set: (full: boolean) => (more.full = full) });
 }
 beforeEach(() => {
-  forgotten.length = 0;
+  forgotten.length = held.length = 0;
   refuse = null;
   running = null;
 });
@@ -135,7 +142,38 @@ describe('a recording that is over', () => {
   });
 });
 
+describe('recording into a project that is left meanwhile', () => {
+  it('stays where it was written', async () => {
+    const s = host();
+    const open = await openRecording(s, { screen: true });
+    if ('said' in open) throw new Error(open.said);
+    open.begin({ frame: 0 });
+    const take = s.importFiles;
+    s.importFiles = async (...given) => {
+      const assets = await take(...given);
+      s.left = true;
+      return assets;
+    };
+    expect(await open.stop()).toMatchObject({ done: false, stays: true });
+    expect(forgotten).toEqual([]);
+    expect(held).toEqual(['rec']);
+    expect(await keepRecording(s, recorded(), null)).toMatchObject({ done: false, stays: true });
+    expect(s.files).toHaveLength(2);
+  });
+});
+
 describe('recording into the project', () => {
+  it('is not thrown away any more once it is on its way into the project', async () => {
+    const s = host();
+    const open = await openRecording(s, { screen: true });
+    if ('said' in open) throw new Error(open.said);
+    open.begin({ frame: 0 });
+    running!.onEnd!(recorded());
+    await open.cancel();
+    expect(running!.cancelled).toBe(false);
+    expect(await open.kept).toMatchObject({ done: true, stays: false });
+  });
+
   it('lies where the playhead was when it was begun, and asks before the page is left meanwhile', async () => {
     const s = host();
     const open = await openRecording(s, { screen: true });

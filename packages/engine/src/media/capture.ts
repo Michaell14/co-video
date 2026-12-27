@@ -404,6 +404,8 @@ export class Recording {
   async cancel(): Promise<void> {
     this.asked = true;
     this.release();
+    // Whoever has asked it to stop before is not to wait for ever.
+    this.ended({ id: this.id, files: [], seconds: 0, said: ['Nothing was recorded.'] });
     // Its files are let go of a moment after the worker has gone.
     for (let n = 0; n < 20 && (await captureFolder(this.id)); n++) {
       await forgetRecording(this.id);
