@@ -704,8 +704,9 @@ const AssetCard = memo(function AssetCard({
   const session = useSession();
   const meta = useSessionMeta();
   const status = useMediaStatus(asset.id);
-  // What this browser cannot decode of the file is asked of this file alone: the verdict on another file is not this
-  // card's. It is known once the timeline has opened the file, so for files that have a clip there.
+  // What this browser cannot decode of the file is asked of this file alone: the verdict on another
+  // one is not this card's. It is known once the timeline has opened the file, so for files that
+  // have a clip there.
   const fault = useSyncExternalStore(session.thumbs.subscribeFaults, () => session.thumbs.fault(asset.id));
   // A file that was cut off or is damaged has a picture and a sound, but not all of them.
   const flaw = useSyncExternalStore(session.thumbs.subscribeFaults, () => flawOf(session.thumbs, asset));
