@@ -86,6 +86,11 @@ you do is kept in this browser.
 it says what is taken out: a steady noise like a fan, hiss, or the hum of the mains. Music, other people,
 cars and echo stay. The slider beside it says how strongly. If the voice begins to sound hollow, take less.
 
+**There are long pauses.** Right-click the clip and choose **Sound**, then **Remove pauses…**. The list on the
+right has every pause, and on the timeline they are hatched. Press one to hear it. Take away its tick if it is
+to stay, or press it on the timeline with `Alt` held. **Remove** takes the others out, and the picture goes
+with the voice. One Undo brings them all back.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

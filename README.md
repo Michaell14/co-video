@@ -370,6 +370,9 @@ at the same time.
   the hum of the mains. Tandem listens to the recording, on your device, and says what it does to the clip.
   Music, other people, traffic, wind and echo stay. One press has it on every piece of the take, so the noise
   does not come and go at the cuts
+- **Remove pauses**: Tandem listens for silence between the words of an interview and lists every pause, hatched
+  on the timeline and with a tick each. Press one to hear it, untick it to keep it, then take the rest out in
+  one step, with the pictures, titles, captions and markers that belong to it. It finds silence, not “um”
 - **A track's volume can change over time**: the diamond beside its fader makes a volume point at
   the playhead, and “Show the volume line of this track” in the menu of the track draws the points
   as a line across the lane, to be dragged there. The fader moves along while it plays, for a hand to

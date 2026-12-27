@@ -1,6 +1,7 @@
 /** Canvas painting for a track lane: filmstrips for picture clips, waveforms for sound. */
 import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
+import type { PauseMarks } from '../../state/pausesPanel';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
 import { emptyStretches, soundColumns, tilePicture, type Stretch } from './compoundLook';
 import { drawBars, lacksMedia, type BarMarks } from './laneBars';
@@ -8,6 +9,7 @@ import { columnPeak, loadedEdge, tileStep, tileTime } from './laneTimes';
 import { clipWidth, isBar, LABEL_H, LABEL_MIN_W, LABEL_TINT, NARROW_W } from './layout';
 import { clipBody, LEVEL_MIN_H, levelCurve } from './levelLine';
 import type { TimelineMedia } from './mediaCache';
+import { drawPauses } from './pauseMarks';
 
 export interface LaneView {
   scrollX: number;
@@ -22,6 +24,8 @@ export interface LaneView {
   offline: ReadonlySet<string>;
   /** Where the track goes down while somebody speaks, if it does. */
   ducking?: Ducking | null;
+  /** The pauses that are marked on them, while they are looked through. */
+  pauses?: PauseMarks | null;
   /** False where the clips do not show their level lines, because that of their track lies over them. */
   levels?: boolean;
   /** What is marked on the clips too narrow for an element: nothing without, and none has an element. */
@@ -43,7 +47,7 @@ export function drawLane(
   view: LaneView,
   media: TimelineMedia,
 ): void {
-  const { scrollX, ppf, height, dpr, offline, ducking, levels = true, marks = UNMARKED } = view;
+  const { scrollX, ppf, height, dpr, offline, ducking, pauses, levels = true, marks = UNMARKED } = view;
   const { left = 0, right = view.width } = view;
   const theme = canvasTheme(ctx.canvas);
   media.film.viewing(scrollX, ppf);
@@ -140,6 +144,8 @@ export function drawLane(
       drawHatched(ctx, empty, { x0, visL, visR, top, bodyH, ppf }, theme.emptyShade, theme.emptyHatch);
     for (const lost of lostStretches(clip, project, media))
       drawHatched(ctx, lost, { x0, visL, visR, top, bodyH, ppf }, theme.lostShade, theme.lostHatch);
+    const silent = pauses?.get(clip.id);
+    if (silent) drawPauses(ctx, silent, { x0, visL, visR, top, bodyH, ppf }, theme);
     ctx.restore();
   }
   ctx.restore();
@@ -163,7 +169,7 @@ function lostStretches(clip: Clip, project: Project, media: TimelineMedia): read
 }
 
 /** Where a clip lies on the canvas, and the part of it that is painted. */
-interface Body {
+export interface Body {
   x0: number;
   visL: number;
   visR: number;

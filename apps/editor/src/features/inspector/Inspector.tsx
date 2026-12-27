@@ -164,6 +164,9 @@ import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } 
 import { SpeechRow } from './SpeechRow';
 import { ClearVoiceRow } from './ClearVoiceRow';
 import { LinkedSoundSection } from './LinkedSoundSection';
+import { usePauses } from '../../state/pausesPanel';
+import { PausesButton } from '../pauses/PausesButton';
+import { PausesPanel } from '../pauses/PausesPanel';
 import { LookSection } from './LookSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
@@ -191,7 +194,12 @@ const BLEND_MODES: { value: BlendMode; label: string; group: string }[] = [
   { value: 'luminosity', label: 'Luminosity', group: 'Component' },
 ];
 
+/** The panel, or what stands in its place while pauses are looked through. */
 export function Inspector() {
+  return usePauses((now) => now.place !== null) ? <PausesPanel /> : <Properties />;
+}
+
+function Properties() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
   const meta = useSessionMeta();
@@ -1376,6 +1384,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         />
       </Row>
       <ClearVoiceRow clips={clips} />
+      <PausesButton ids={ids} />
       <SpeechRow clips={clips} />
       {/* Loudness is measured of a file, and a compound clip has none. */}
       {!clips.some(isCompound) && (

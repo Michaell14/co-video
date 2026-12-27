@@ -315,9 +315,11 @@ interface Speakers {
   beside: Beside[];
 }
 
-/** Whether a sound is one that somebody talks in, by what it is and where it lies: music is linked with nothing. */
-const mayTalk = (p: Project, c: Clip): boolean =>
-  !!p.tracks[c.trackId]?.speech || !!c.linkId || recordedHere(p, c);
+/** Whether a sound is taken for a voice by what it is: music is linked with nothing, and not recorded here. */
+export const takenForVoice = (p: Project, c: Clip): boolean => !!c.linkId || recordedHere(p, c);
+
+/** The same, or because of where it lies. */
+const mayTalk = (p: Project, c: Clip): boolean => !!p.tracks[c.trackId]?.speech || takenForVoice(p, c);
 
 /** The file of a clip that can be listened to; null where there is none, and for a frame that stands. */
 const fileOf = (p: Project, c: Clip): ID | null =>

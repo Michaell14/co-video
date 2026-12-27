@@ -87,6 +87,7 @@ import {
   type MarkedRange,
   type OpenStep,
   type OpResult,
+  type PausePlace,
   type Project,
   type RampPoint,
   type RampShape,
@@ -184,6 +185,7 @@ import { lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, silentAmong, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { panelCommands } from './panelCommands';
+import { closePauses } from './pausesPanel';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import { say } from './said';
@@ -1520,7 +1522,7 @@ export const cmd = {
   },
   /** Escape. A picture that has the page to itself gives it back first, as the browser gives back the screen. */
   deselect(): void {
-    if (!leaveFull()) ui().clearSelection();
+    if (!leaveFull() && !closePauses()) ui().clearSelection();
   },
   setTool(tool: Tool): void {
     // The blade and the slip tool do nothing but edit: without the access to, asking for one is
@@ -3006,6 +3008,7 @@ export const cmd = {
   setClearVoice: (strength: number, ids?: readonly ID[], pieces?: boolean): void =>
     hear.setClearVoice(strength, ids, pieces),
   toggleClearVoice: (ids?: readonly ID[]): void => hear.toggleClearVoice(ids),
+  removePauses: (place?: PausePlace): void => hear.removePauses(place),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

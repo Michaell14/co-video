@@ -29,6 +29,7 @@ import { cmd, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
 import { driftOf } from '../../state/inSync';
+import { soundsOf, whyNoPauses } from '../../state/hearCommands';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
@@ -167,12 +168,6 @@ const fit = (c: Clip): MenuEntry[] =>
     onSelect: () => cmd.fitSelected(value),
   }));
 
-/** The sound clips a menu is about: a sound itself, or what is linked to a picture. */
-const soundsOf = (p: Project, c: Clip): Clip[] =>
-  withLinked(p, [c.id])
-    .map((id) => p.clips[id])
-    .filter(({ type }) => type === 'audio');
-
 /**
  * What is done to a sound, also from the picture it is linked to: what goes by what is said in it, how
  * loud it is, and whether it goes down for a voice, on the tracks of all selected sounds.
@@ -181,12 +176,17 @@ function sound(p: Project, c: Clip, selection: readonly ID[], edit: Edit): MenuE
   const sounds = [...new Set([c.id, ...selection])];
   const session = currentSession();
   const voice = session && clearVoiceAt(session, sounds);
-  const music = soundTracksOf(p, [...soundsOf(p, c).map(({ id }) => id), ...selection]);
+  const music = soundTracksOf(p, [...soundsOf(p, [c.id]), ...selection]);
   const duck = music.map((track) => duckEntry(p, track));
   // Loudness is measured of the selected sounds, and those of a picture are only among them when
   // linked clips are selected together.
   const measured = c.type === 'audio' ? !isCompound(c) : !isCompound(c) && useUI.getState().linkedSelection;
   return [
+    edit({
+      label: 'Remove pauses…',
+      off: whyNoPauses(p, sounds),
+      onSelect: () => cmd.removePauses({ clips: soundsOf(p, sounds) }),
+    }),
     voice &&
       edit({
         label: 'Clear voice',
@@ -299,7 +299,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     (c.type === 'video' || c.type === 'image') &&
       !isCompound(c) &&
       edit({ label: 'Fit', items: () => fit(c) }),
-    soundsOf(p, c).length > 0 && edit({ label: 'Sound', items: () => sound(p, c, selection, edit) }),
+    soundsOf(p, [c.id]).length > 0 && edit({ label: 'Sound', items: () => sound(p, c, selection, edit) }),
     picture &&
       edit({
         label: 'Add default transition',

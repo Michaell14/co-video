@@ -66,6 +66,7 @@ import {
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
+import { whyNoPausesOn } from '../../state/hearCommands';
 import { mark } from '../../state/keepMarks';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
@@ -1576,6 +1577,12 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
         checked: !!useUI.getState().trackLines[t.id],
         onSelect: () => cmd.showTrackLine(t.id, !useUI.getState().trackLines[t.id]),
       },
+      t.kind === 'audio' &&
+        edit({
+          label: 'Remove pauses…',
+          off: whyNoPausesOn(project, t.id),
+          onSelect: () => cmd.removePauses({ tracks: [t.id] }),
+        }),
       // Captions are those of the main timeline: a track inside a compound clip has none to give.
       t.kind === 'video' && session.store.looking() === MAIN && 'separator',
       t.kind === 'video' &&

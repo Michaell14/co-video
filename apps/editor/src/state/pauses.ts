@@ -154,10 +154,10 @@ function withAllAlong(p: Project, { cut, room }: PausePlan, { edits, spans }: Pa
   );
 }
 
-const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+export const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** Seconds as somebody says them: `8.4 seconds`, or `1:09`. */
-function lasting(seconds: number): string {
+export function lasting(seconds: number): string {
   if (seconds < 59.95) return `${seconds.toFixed(1).replace('.0', '')} seconds`;
   const whole = Math.round(seconds);
   const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];

@@ -1,6 +1,7 @@
 /** What can be done with the sound of a picture that is selected without the sound linked to it. */
 import { withLinked, type Clip } from '@tandem/core';
 import { useProject } from '../../session/hooks';
+import { PausesButton } from '../pauses/PausesButton';
 import { ClearVoiceRow } from './ClearVoiceRow';
 import { Section } from './controls';
 
@@ -19,6 +20,7 @@ export function LinkedSoundSection({ clips }: { clips: readonly Clip[] }) {
   return (
     <Section id="audio" title="Audio">
       <ClearVoiceRow clips={clips} />
+      <PausesButton ids={clips.map((c) => c.id)} />
     </Section>
   );
 }

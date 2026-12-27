@@ -117,10 +117,12 @@ import type { Arrival } from '../../session/arriving';
 import { useSpeech } from '../../session/useSpeech';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
+import { hearPause, keepPause } from '../../state/hearCommands';
 import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { hasPicture } from '../../state/looks';
 import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
+import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
@@ -2436,11 +2438,29 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
   );
   const cannotDecode = undecodable(session.thumbs);
   const speech = useSpeech();
+  const pausesOn = usePauseMarks();
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
 
   /** Take a press, and note what it holds. Someone who may only look can press things too, to go there. */
+  /**
+   * The pause under the pointer, while pauses are looked through. An end of a clip and its fades can still
+   * be dragged; the tap of a finger drags nothing, and what a finger holds is no press.
+   */
+  const pauseUnder = (e: Pressed): PauseMark | null => {
+    if (!pausesOn || tool !== 'select' || e.button !== 0) return null;
+    if (e.finger ? e.finger !== 'tap' : (e.target as Element).closest('[data-handle]') || lineUnder(e))
+      return null;
+    const clip = under(e);
+    return clip && pauseAt(session, clip.id, toFrame(e.clientX));
+  };
   const begin = (e: Pressed) => {
+    const pause = pauseUnder(e);
+    if (pause) {
+      if (e.altKey) keepPause(pause.id);
+      else hearPause(pause.id);
+      return;
+    }
     press(e);
     const p = store();
     holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
@@ -2615,6 +2635,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
               ppf={ppf}
               offline={offline}
               ducking={ducks(lane.track) ? duckingOnTrack(live, lane.track.id, speech) : null}
+              pauses={pausesOn?.(lane.track.id)}
               levels={!trackLines[lane.track.id]}
               marks={marks}
             />

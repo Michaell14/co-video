@@ -109,6 +109,7 @@ describe('what differs between two pictures of a lane', () => {
     expect(damage(was, { ...was, height: 40 })).toBeNull();
     expect(damage(was, { ...was, levels: false })).toBeNull();
     expect(damage(was, { ...was, ducking: { dips: [] } as unknown as LanePicture['ducking'] })).toBeNull();
+    expect(damage(was, { ...was, pauses: new Map() })).toBeNull();
     expect(damage(was, after({ op: 'settings', patch: { fpsNum: 25 } }))).toBeNull();
     expect(damage(was, after({ op: 'settings', patch: { width: 1080, height: 1920 } }))).toBeNull();
   });

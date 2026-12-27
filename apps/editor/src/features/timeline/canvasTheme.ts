@@ -21,6 +21,9 @@ export interface CanvasTheme {
   /** The same over a stretch in which a clip is without its picture, or its sound. */
   lostShade: string;
   lostHatch: string;
+  /** The same over a pause that will be taken out of what somebody says. */
+  pauseShade: string;
+  pauseHatch: string;
   /** The level line of a sound clip, and the darker edge that sets it off from the waveform. */
   level: string;
   levelEdge: string;
@@ -44,6 +47,8 @@ const COLORS = {
   emptyHatch: '--tl-empty-hatch',
   lostShade: '--tl-lost-shade',
   lostHatch: '--tl-lost-hatch',
+  pauseShade: '--tl-pause-shade',
+  pauseHatch: '--tl-pause-hatch',
   level: '--tl-level',
   levelEdge: '--tl-level-edge',
   barBase: '--bg-3',
@@ -78,6 +83,8 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     emptyHatch: color(COLORS.emptyHatch),
     lostShade: color(COLORS.lostShade),
     lostHatch: color(COLORS.lostHatch),
+    pauseShade: color(COLORS.pauseShade),
+    pauseHatch: color(COLORS.pauseHatch),
     level: color(COLORS.level),
     levelEdge: color(COLORS.levelEdge),
     barBase: color(COLORS.barBase),
