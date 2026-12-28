@@ -64,8 +64,8 @@ async function start(page: Page): Promise<void> {
     { id: 'two', type: 'video', track: 'v1', start: 120, duration: 120, file: 'testsrc.mp4' },
   ]);
   await commit(page, [
-    { op: 'updateClip', id: 'one', patch: { fit: 'fill' } },
-    { op: 'updateClip', id: 'two', patch: { fit: 'fill' } },
+    { op: 'updateClip', id: 'one', patch: { fit: 'cover' } },
+    { op: 'updateClip', id: 'two', patch: { fit: 'cover' } },
   ]);
   await select(page, []);
   await seek(page, 30);
@@ -264,7 +264,7 @@ test('somebody else changes the clip or takes it away while the mask is dragged'
   await newProject(page);
   await importFixtures(page, ['testsrc.mp4']);
   await lay(page, [{ id: 'one', type: 'video', track: 'v1', start: 0, duration: 120, file: 'testsrc.mp4' }]);
-  await commit(page, [{ op: 'updateClip', id: 'one', patch: { fit: 'fill', mask: MASK } }]);
+  await commit(page, [{ op: 'updateClip', id: 'one', patch: { fit: 'cover', mask: MASK } }]);
   await select(page, ['one']);
   await seek(page, 30);
   await unfold(page, 'Mask');
@@ -299,7 +299,7 @@ test('who may only watch sees the mask and has no handles, and nobody has while 
   await newProject(page);
   await importFixtures(page, ['testsrc.mp4']);
   await lay(page, [{ id: 'one', type: 'video', track: 'v1', start: 0, duration: 240, file: 'testsrc.mp4' }]);
-  await commit(page, [{ op: 'updateClip', id: 'one', patch: { fit: 'fill', mask: MASK } }]);
+  await commit(page, [{ op: 'updateClip', id: 'one', patch: { fit: 'cover', mask: MASK } }]);
   await select(page, ['one']);
   await seek(page, 10);
   await unfold(page, 'Mask');

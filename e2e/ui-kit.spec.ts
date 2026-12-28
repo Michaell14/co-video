@@ -1072,6 +1072,7 @@ test.describe('sliders', () => {
       session.store.commit([{ op: 'updateClip', id: ui.getState().selection[0], patch: { opacity: 0.25 } }]);
     });
     const slider = row(page, 'Opacity').locator('.slider');
+    await slider.scrollIntoViewIfNeeded();
     const box = (await slider.boundingBox())!;
     const steps = await undoSteps(page);
 
@@ -1090,6 +1091,7 @@ test.describe('sliders', () => {
     await sample(page);
     await select(page, 'video');
     const slider = row(page, 'Opacity').locator('.slider');
+    await slider.scrollIntoViewIfNeeded();
     const box = (await slider.boundingBox())!;
     const y = box.y + box.height / 2;
     const steps = await undoSteps(page);
@@ -1115,6 +1117,7 @@ test.describe('sliders', () => {
     await sample(page);
     await select(page, 'video');
     const slider = row(page, 'Opacity').locator('.slider');
+    await slider.scrollIntoViewIfNeeded();
     const thumb = slider.locator('.slider__thumb');
     const field = row(page, 'Opacity').locator('.num');
     const box = (await slider.boundingBox())!;
@@ -1358,6 +1361,7 @@ test.describe('sliders', () => {
     await sample(page);
     await select(page, 'video');
     const slider = row(page, 'Opacity').locator('.slider');
+    await slider.scrollIntoViewIfNeeded();
     const thumb = slider.getByRole('slider');
     const box = (await slider.boundingBox())!;
     const at = await frame(page);
@@ -2115,10 +2119,13 @@ test.describe('buttons that are off', () => {
       Redo: 'Nothing to redo.',
       Delete: 'Select a clip first.',
       'Ripple delete': 'Select a clip first.',
+      Zoom: 'There is no video or picture under the playhead.',
     };
     await expect(off).toHaveCount(Object.keys(wanted).length);
     for (const button of await off.all()) {
-      const name = (await button.getAttribute('aria-label'))!;
+      // One of them has its name written on it.
+      const name =
+        (await button.getAttribute('aria-label')) ?? (await button.locator('span span').first().innerText());
       const why = wanted[name];
       await expect(button, name).toHaveAttribute('aria-description', why);
       await expect(button).toBeDisabled();

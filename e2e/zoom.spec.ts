@@ -137,7 +137,7 @@ test('it is done with the keyboard alone, and given up without a trace', async (
   // The first Escape is for the frame alone.
   expect(await inPage(page, (t) => t.ui.getState().selection)).toEqual(['film']);
 
-  await look('ken burns');
+  await look('magnify');
   for (let i = 0; i < 3; i++) await page.keyboard.press('-');
   await page.keyboard.press('+');
   await page.keyboard.press('Shift+ArrowLeft');
