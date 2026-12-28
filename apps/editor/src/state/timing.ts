@@ -40,6 +40,7 @@ import {
   type ID,
   type Marker,
   type Project,
+  type TextProps,
   type RampChange,
   type RampPoint,
   type RampShape,
@@ -743,6 +744,8 @@ interface Placed {
   points: Record<ID, TrackKey[]>;
   /** How long the captions are shown, which goes by the speed of the shots under them. */
   shown: Frames;
+  /** When their words are said, of those whose words have times. */
+  said: Record<ID, TextProps['words']>;
 }
 
 const placedIn = (p: Project, markers: boolean): Placed => ({
@@ -751,6 +754,11 @@ const placedIn = (p: Project, markers: boolean): Placed => ({
   points: Object.fromEntries(tracksWithKeys(p).map((id) => [id, p.tracks[id].volumeKeys!])),
   shown: Object.fromEntries(
     Object.values(p.clips).flatMap((c) => (isCaptionTrack(p.tracks[c.trackId]) ? [[c.id, c.duration]] : [])),
+  ),
+  said: Object.fromEntries(
+    Object.values(p.clips).flatMap((c) =>
+      isCaptionTrack(p.tracks[c.trackId]) && c.text ? [[c.id, c.text.words]] : [],
+    ),
   ),
 });
 
@@ -959,6 +967,8 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
   for (const [id, start] of Object.entries(from.clips)) if (clips[id]) clips[id] = { ...clips[id], start };
   for (const [id, duration] of Object.entries(from.shown))
     if (clips[id]) clips[id] = { ...clips[id], duration };
+  for (const [id, words] of Object.entries(from.said))
+    if (clips[id]?.text) clips[id] = { ...clips[id], text: { ...clips[id].text, words } };
   const markers: Record<ID, Marker> = { ...p.markers };
   for (const [id, frame] of Object.entries(from.markers ?? {})) {
     if (markers[id]) markers[id] = { ...markers[id], frame };
@@ -992,6 +1002,7 @@ export function speedEdits(g: SpeedGesture, p: Project, step: number | Retime): 
     const patch: Partial<Clip> = g.from[c.id] ? timingOf(c) : {};
     if (now.start !== c.start || placed.has(c.id)) patch.start = c.start;
     if (from.shown[c.id] !== undefined && now.duration !== c.duration) patch.duration = c.duration;
+    if (from.said[c.id] !== undefined && !deepEqual(now.text?.words, c.text?.words)) patch.text = c.text;
     if (Object.keys(patch).length) edits.push({ op: 'updateClip', id: c.id, patch });
   }
   for (const m of Object.values(planned.markers)) {

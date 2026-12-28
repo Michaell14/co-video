@@ -1,4 +1,4 @@
-import type { Clip, Easing, Keyframe } from './types';
+import type { Clip, Easing, Keyframe, Mask } from './types';
 import { clamp, roundHalfUp } from './util';
 
 /** Solve a CSS-style cubic bezier (P0 = 0,0  P3 = 1,1) for y at x. */
@@ -78,6 +78,13 @@ export function applyEasing(e: Easing, t: number): number {
   return cubicBezier(bz[0], bz[1], bz[2], bz[3], t);
 }
 
+/** An easing gone through from its end to its beginning. */
+export function backwards(e: Easing): Easing {
+  if (e === 'linear' || e === 'hold') return e;
+  const [x1, y1, x2, y2] = typeof e === 'string' ? EASING_BEZIERS[e] : e;
+  return [1 - x2, 1 - y2, 1 - x1, 1 - y1];
+}
+
 /** Evaluate a sorted keyframe list at clip-local frame `t`. */
 export function evalKeyframes(kfs: readonly Keyframe[], t: number): number {
   const n = kfs.length;
@@ -121,6 +128,45 @@ export type AnimatableClipProp = (typeof ANIMATABLE_CLIP_PROPS)[number];
 
 /** Keyframe path of an effect parameter. */
 export const fxPath = (effectId: string, param: string): string => `fx:${effectId}:${param}`;
+
+/** What of a mask can have keyframes: its place, its size and its turn. */
+export const MASK_KEYS = ['x', 'y', 'w', 'h', 'rotation'] as const;
+
+export type MaskKey = (typeof MASK_KEYS)[number];
+
+const MASK = 'mask:';
+
+/** Keyframe path of a setting of the clip's mask. */
+export const maskPath = (key: MaskKey): string => MASK + key;
+
+/** The setting of the mask that a keyframe path belongs to, and null for every other path. */
+export function maskKeyOf(path: string): MaskKey | null {
+  if (!path.startsWith(MASK)) return null;
+  const key = path.slice(MASK.length);
+  return (MASK_KEYS as readonly string[]).includes(key) ? (key as MaskKey) : null;
+}
+
+/** The mask of a clip as it is at a clip-local frame, and the clip's own one while it does not move. */
+export function maskAt(clip: Clip, localFrame: number): Mask | null {
+  const { mask, keyframes } = clip;
+  if (!mask) return null;
+  let out = mask;
+  for (const path in keyframes) {
+    const key = maskKeyOf(path);
+    if (!key || !keyframes[path].length) continue;
+    if (out === mask) out = { ...mask };
+    out[key] = evalKeyframes(keyframes[path], localFrame);
+  }
+  return out;
+}
+
+/** Take the mask off a clip, and its keyframes with it: the next one must not set off by itself. */
+export function withoutMask(clip: Clip): Partial<Clip> {
+  const keyframes = Object.fromEntries(
+    Object.entries(clip.keyframes).filter(([path]) => !path.startsWith(MASK)),
+  );
+  return { mask: null, keyframes };
+}
 
 /** Read a numeric property at a clip-local frame, honouring keyframes. */
 export function animated(clip: Clip, path: string, localFrame: number, fallback: number): number {

@@ -6,7 +6,7 @@
  * not: whoever moves Contrast has nothing to say about Exposure. So a setting that is changed is
  * written under a key of its own beside the nested value it belongs to:
  *
- *   grade.exposure              one setting: also of text, mask, shape, eq and compressor
+ *   grade.exposure              one setting: also of text, mask, steady, shape, eq and compressor
  *   text.stroke.width           one level further down
  *   kf.opacity                  the keyframes of one property, or null: none
  *   fx.<effect>                 an effect the list does not have, or null: it is gone
@@ -30,6 +30,7 @@ import {
   DEFAULT_GRADE,
   DEFAULT_MASK,
   DEFAULT_SHAPE,
+  DEFAULT_STEADY,
   DEFAULT_TEXT,
 } from './defaults';
 import type { EffectInstance, ID } from './types';
@@ -52,6 +53,7 @@ const SHAPED: Readonly<Record<string, object>> = {
   grade: DEFAULT_GRADE,
   text: DEFAULT_TEXT,
   mask: DEFAULT_MASK,
+  steady: DEFAULT_STEADY,
   shape: DEFAULT_SHAPE,
   eq: DEFAULT_EQ,
   compressor: DEFAULT_COMPRESSOR,
@@ -60,12 +62,12 @@ const SHAPED: Readonly<Record<string, object>> = {
 
 /**
  * The fields that are there only while their whole value is. What a title says, which shape a shape
- * is and where a mask cuts the picture have no neutral value: settings without the thing they are
- * settings of would put a title, a shape or a mask there that nobody made. A grade, an equaliser and
+ * is, where a mask cuts the picture and how a camera shook have no neutral value: settings without the
+ * thing they are settings of would put a title, a shape or a mask there that nobody made. A grade, an equaliser and
  * a compressor do nothing while they are neutral, and are there as soon as one setting is: two
  * people can begin the first grade of a clip at the same moment.
  */
-const MADE_WHOLE: ReadonlySet<string> = new Set(['text', 'mask', 'shape']);
+const MADE_WHOLE: ReadonlySet<string> = new Set(['text', 'mask', 'steady', 'shape']);
 
 /** What the own keys of these two begin with. Those of any other field begin with its name. */
 const KEYFRAMES = 'kf.';

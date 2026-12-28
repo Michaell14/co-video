@@ -10,6 +10,8 @@ import {
   clipEnd,
   clipsOnTrack,
   fpsOf,
+  heldWords,
+  moveWords,
   rippledEnd,
   tracksOf,
   type Clip,
@@ -51,8 +53,9 @@ function readRipple(p: Project, edits: readonly Edit[]) {
  * The `edits` of a ripple with the captions of every unlocked caption track kept on what they were
  * written to. `p` is the project before it, and `spans` what it did to time. A caption goes with the
  * shot it begins on, and is as long as what is left under it. Over a shot that has got another speed it
- * is shown for as long as its words now take. One that was cut into and is left for less than `least`
- * seconds goes. The same list when nothing has to be otherwise.
+ * is shown for as long as its words now take, and words that have a time of their own keep to what
+ * they were said over. One that was cut into and is left for less than `least` seconds goes. The same
+ * list when nothing has to be otherwise.
  */
 export function withCaptions(
   p: Project,
@@ -100,7 +103,7 @@ export function withCaptions(
 
   const out = edits.filter((e) => e.op !== 'updateClip' || !lanes.has(p.clips[e.id]?.trackId));
   for (const trackId of lanes) {
-    const placed: { was: Clip; start: number; end: number; cut: boolean }[] = [];
+    const placed: { was: Clip; start: number; end: number; cut: boolean; retimed: boolean }[] = [];
     for (const was of clipsOnTrack(p, trackId)) {
       if (gone.has(was.id)) continue;
       const from = went(was.start, false);
@@ -111,10 +114,10 @@ export function withCaptions(
       // Where the shots under it have parted it stays with the first of them.
       const most = to.to > from.to || from.cut || to.cut ? to.to : from.to + was.duration;
       const end = Math.max(from.to, retimed ? to.to : Math.min(most, from.to + was.duration));
-      placed.push({ was, start: Math.max(0, from.to), end, cut: from.cut || to.cut });
+      placed.push({ was, start: Math.max(0, from.to), end, cut: from.cut || to.cut, retimed });
     }
     placed.sort((a, b) => a.start - b.start || a.was.start - b.was.start);
-    placed.forEach(({ was, start, end, cut }, i) => {
+    placed.forEach(({ was, start, end, cut, retimed }, i) => {
       const next = placed[i + 1];
       const duration = Math.min(end, next && next.start > start ? next.start : Infinity) - start;
       const seen = Math.min(was.duration, Math.round(least * fpsOf(p.settings)));
@@ -125,6 +128,11 @@ export function withCaptions(
       const patch: Partial<Clip> = {};
       if (start !== was.start) patch.start = start;
       if (duration !== was.duration) patch.duration = Math.max(1, duration);
+      // Where time was taken out from under it, words that are spread by its length would all be spread
+      // over what is left, so they are written down first.
+      const text = duration !== was.duration && !retimed ? heldWords(was) : was.text;
+      if (text?.words && Object.keys(patch).length)
+        patch.text = moveWords(text, (at) => went(was.start + at, false).to - start);
       if (Object.keys(patch).length) out.push({ op: 'updateClip', id: was.id, patch });
     });
   }

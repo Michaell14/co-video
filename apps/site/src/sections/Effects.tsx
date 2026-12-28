@@ -281,6 +281,7 @@ const CATALOGUE = [
   'Camera Shake',
   'Chroma Key',
   'Luma Key',
+  'Hide an Area',
   'Letterbox',
 ];
 

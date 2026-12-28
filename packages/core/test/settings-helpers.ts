@@ -62,7 +62,7 @@ export function settingsIn({ clip, track }: Subject): Map<string, string> {
   walk('eq', track.eq ?? DEFAULT_EQ);
   walk('compressor', track.compressor ?? DEFAULT_COMPRESSOR);
   walk('duck', track.duck ?? DEFAULT_DUCK);
-  for (const field of ['text', 'mask', 'shape'] as const) {
+  for (const field of ['text', 'mask', 'steady', 'shape'] as const) {
     out.set(field, String(clip[field] !== null));
     if (clip[field]) walk(field, clip[field]);
   }

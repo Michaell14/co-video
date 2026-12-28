@@ -6,13 +6,16 @@ import {
   deepEqual,
   evalKeyframes,
   fpsOf,
+  HIDE_AREA,
   isCompound,
   isLook,
   LOOK_ID,
+  maskKeyOf,
   newId,
   sameRate,
   scaleKeyframes,
   type Clip,
+  type EffectInstance,
   type Keyframe,
   type Project,
 } from '@tandem/core';
@@ -38,6 +41,7 @@ const SOUND_PATHS = ['volume', 'pan'] as const;
 
 /** The look of a clip is among its effects, and pasted by itself: its paths and theirs are apart. */
 const isLookPath = (path: string): boolean => path.startsWith(`fx:${LOOK_ID}:`);
+const isMaskPath = (path: string): boolean => maskKeyOf(path) !== null;
 const isFxPath = (path: string): boolean => path.startsWith('fx:') && !isLookPath(path);
 
 /** Whether the clip shows a file of its own that can be fitted into the frame in one way or another. */
@@ -87,7 +91,7 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
           mask: picture.mask,
           keyframes: pathsOf(
             picture.keyframes,
-            (path) => isFxPath(path) || isLookPath(path) || oneOf(TRANSFORM_PATHS)(path),
+            (path) => isFxPath(path) || isLookPath(path) || isMaskPath(path) || oneOf(TRANSFORM_PATHS)(path),
           ),
         }
       : null,
@@ -189,10 +193,26 @@ export function attributePatch(
       replaced.push(isLookPath);
     }
     if (wants('effects')) {
+      // What is hidden in the picture of this clip stays hidden: whoever pastes a blur does not mean to show it.
+      const hidden = clip.effects.filter((e) => e.type === HIDE_AREA);
+      const ofOne = (id: string, moving: Keyframes): Keyframes =>
+        Object.fromEntries(
+          Object.entries(moving).flatMap(([path, keys]) =>
+            path.startsWith(`fx:${id}:`) ? [[path.split(':')[2], keys]] : [],
+          ),
+        );
+      // Nor does it need the same area twice, which every other paste would add.
+      const there = (e: EffectInstance): boolean =>
+        hidden.some(
+          (h) =>
+            deepEqual({ ...h, id: e.id }, e) &&
+            deepEqual(ofOne(h.id, clip.keyframes), ofOne(e.id, scaleKeyframes(look.keyframes, k))),
+        );
       // An effect is one of its clip: the copy gets an id of its own, and its keyframes go by that.
-      const copied = look.effects.filter((e) => !isLook(e));
+      const copied = look.effects.filter((e) => !isLook(e) && !there(e));
       const ids = new Map(copied.map((e) => [e.id, newId(8)]));
       patch.effects = [
+        ...hidden,
         ...copied.map((e) => ({ ...e, id: ids.get(e.id)! })),
         ...(patch.effects ?? clip.effects).filter(isLook),
       ];
@@ -207,7 +227,7 @@ export function attributePatch(
           e.id === id ? { ...e, params: { ...e.params, [param]: value } } : e,
         );
       });
-      replaced.push(isFxPath);
+      replaced.push((path) => isFxPath(path) && !hidden.some((e) => path.startsWith(`fx:${e.id}:`)));
     }
     if (wants('transform')) {
       Object.assign(patch, look.transform);
@@ -217,7 +237,13 @@ export function attributePatch(
       );
       replaced.push(oneOf(TRANSFORM_PATHS));
     }
-    if (wants('mask')) patch.mask = look.mask;
+    if (wants('mask')) {
+      patch.mask = look.mask;
+      carry(look.mask ? pathsOf(look.keyframes, isMaskPath) : {}, (path, value) => {
+        patch.mask = patch.mask && { ...patch.mask, [maskKeyOf(path)!]: value };
+      });
+      replaced.push(isMaskPath);
+    }
   }
   if (!Object.keys(patch).length) return null;
 
@@ -267,7 +293,7 @@ function changes(
         others([...TRANSFORM_PATHS, 'blend', 'flipH', 'flipV', 'fit', 'anchorX', 'anchorY'])
       );
     case 'mask':
-      return others(['mask']);
+      return stopped(isMaskPath) || others(['mask']);
     case 'sound':
       return stopped(oneOf(SOUND_PATHS)) || others([...SOUND_PATHS, 'fadeIn', 'fadeOut', 'clearVoice']);
     case 'keyframes':

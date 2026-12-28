@@ -30,11 +30,28 @@ import {
   type ClipLayer,
   type FrameDesc,
   type Project,
+  type TextProps,
 } from '@tandem/core';
 import type { Glx } from '../gl/glx';
 import type { SourceProvider, TextureSource } from '../gl/compositor';
 import { parseCubeLut } from '../gl/grade';
-import { fontEpoch, fontSpec, generatorKey, onFontsLoaded, rasterizeGenerator } from '../generators';
+import { SPOKEN_FS, WORD_LINES } from '../gl/shaders';
+import {
+  type Raster,
+  type TextLayout,
+  type WordPart,
+  areasOf,
+  fontEpoch,
+  fontSpec,
+  generatorKey,
+  gradientLine,
+  layoutText,
+  layoutWords,
+  onFontsLoaded,
+  rasterizeGenerator,
+  rasterizeText,
+  rgba,
+} from '../generators';
 import { describeCause, isReadFailure } from './cause';
 import { CUT_SHORT } from './cutoff';
 import type { MediaFault, MediaLibrary, OpenMedia } from './library';
@@ -257,6 +274,8 @@ class VideoCursor {
   /** Where the file was given up on, or the time a viewer at rest has asked for last since then. */
   private gaveUpAt = 0;
   private uploadedTs = NaN;
+  /** Where the frame that is up ends. Only of use while there is one. */
+  private uploadedEnd = NaN;
   /** When it was last told that there is something new to see. */
   private shownAt = -Infinity;
   /** The picture last uploaded is not to be seen, and there is no other. */
@@ -1188,6 +1207,16 @@ class VideoCursor {
     return ahead * shown >= 0 && Math.abs(ahead) < Math.abs(shown) ? s : null;
   }
 
+  /** The second of the file at which the frame that is up begins, when one is. */
+  get shownAtSource(): number | undefined {
+    return Number.isNaN(this.uploadedTs) ? undefined : this.uploadedTs;
+  }
+
+  /** And the second at which it ends. */
+  get shownUntil(): number | undefined {
+    return Number.isNaN(this.uploadedTs) ? undefined : this.uploadedEnd;
+  }
+
   /** Upload the best available frame for `t` and return whether there is any picture at all. */
   upload(t: number): boolean {
     this.lastUsed = performance.now();
@@ -1231,6 +1260,7 @@ class VideoCursor {
     this.width = s.squarePixelWidth;
     this.height = s.squarePixelHeight;
     this.uploadedTs = s.timestamp;
+    this.uploadedEnd = endOf(s);
     this.blank = false;
     this.version++;
     return true;
@@ -1330,6 +1360,21 @@ interface GenEntry {
   width: number;
   height: number;
   used: number;
+  /** Size of the texture, which is smaller than the drawing when that would not fit one. */
+  texels: [number, number];
+}
+
+const bytesOf = ({ texels: [w, h] }: GenEntry): number => w * h * 4;
+
+/** A title with one of its words given a colour or a box: what is drawn on is kept, and drawn on again for the next word. */
+interface SpokenEntry extends GenEntry {
+  fbo: WebGLFramebuffer;
+  /** The words where they stand in the drawing. */
+  layout: TextLayout;
+  parts: WordPart[];
+  /** Which word it shows now and in which colour, and how often that has changed. */
+  said: string;
+  version: number;
 }
 
 interface LutEntry {
@@ -1348,6 +1393,9 @@ export interface SourceStats {
   /** Still textures and the bytes of their top mip level. */
   stills: number;
   stillBytes: number;
+  /** Textures of titles, shapes and plain colours, and how large they are together. */
+  drawings: number;
+  drawingBytes: number;
 }
 
 /** A video clip that playback is about to reach, and the first frame it will show. */
@@ -1393,7 +1441,7 @@ export class SourceManager implements SourceProvider {
   /** Stills and LUTs that were said not to decode (see `reportUndecodable`). */
   private readonly reported = new Set<string>();
   private readonly images = new Map<string, ImageEntry>();
-  private readonly gens = new Map<string, GenEntry>();
+  private readonly gens = new Map<string, GenEntry | SpokenEntry>();
   private readonly luts = new Map<string, LutEntry>();
   /** What each asset's decoder was seen to spare in decoded frames, kept across its cursors. */
   private readonly spare = new Map<string, number>();
@@ -1413,6 +1461,8 @@ export class SourceManager implements SourceProvider {
    * decoded again if they come back); the ones in the frame being drawn always stay.
    */
   stillBudget = 384 * MIB;
+  /** Bytes of titles, shapes and plain colours to keep, by the same rule. */
+  genBudget = 256 * MIB;
   /**
    * Fonts that were asked about: the pending load, or null when there is nothing (more) to wait
    * for. Each is asked about once for as long as the document has the faces it has. A face whose
@@ -1427,6 +1477,10 @@ export class SourceManager implements SourceProvider {
   private uses = 0;
   private usesAtCollect = 0;
   private stillBytes = 0;
+  /** Bytes of the textures of titles, shapes and plain colours. */
+  private genBytes = 0;
+  /** When the frame before the one being drawn was done. */
+  private gensAtCollect = 0;
   private disposed = false;
   private readonly offFonts: () => void;
 
@@ -1464,6 +1518,8 @@ export class SourceManager implements SourceProvider {
           yuv: cur.yuv,
           version: cur.version,
           clear: cur.clear,
+          at: cur.shownAtSource,
+          until: cur.shownUntil,
         };
       }
       case 'image': {
@@ -1646,13 +1702,22 @@ export class SourceManager implements SourceProvider {
   collect(maxIdleMs = 4000): void {
     this.evictStills();
     this.releaseIdle(maxIdleMs);
-    if (this.gens.size > 96) {
-      const entries = Array.from(this.gens.entries()).sort((a, b) => a[1].used - b[1].used);
-      for (const [key, e] of entries.slice(0, this.gens.size - 64)) {
-        this.glx.gl.deleteTexture(e.tex);
-        this.gens.delete(key);
+    this.evictGens();
+  }
+
+  /** Release the titles, shapes and plain colours that the frame just drawn did not use, oldest first. */
+  private evictGens(): void {
+    if (this.gens.size > 96 || this.genBytes > this.genBudget) {
+      const most = this.gens.size > 96 ? 64 : 96;
+      const idle = Array.from(this.gens.entries())
+        .filter(([, e]) => e.used < this.gensAtCollect)
+        .sort((a, b) => a[1].used - b[1].used);
+      for (const [key, e] of idle) {
+        if (this.gens.size <= most && this.genBytes <= this.genBudget) break;
+        this.dropGen(key, e);
       }
     }
+    this.gensAtCollect = performance.now();
   }
 
   /**
@@ -1689,7 +1754,15 @@ export class SourceManager implements SourceProvider {
     for (const cur of this.cursors.values()) frames += cur.held;
     let stills = 0;
     for (const e of this.images.values()) if (e.tex) stills++;
-    return { decoders: this.cursors.size, frames, stills, stillBytes: this.stillBytes };
+    const { cursors, gens, genBytes, stillBytes } = this;
+    return {
+      decoders: cursors.size,
+      frames,
+      stills,
+      stillBytes,
+      drawings: gens.size,
+      drawingBytes: genBytes,
+    };
   }
 
   private stopReading(assetId: string): void {
@@ -1740,7 +1813,7 @@ export class SourceManager implements SourceProvider {
     const gl = this.glx.gl;
     for (const c of this.cursors.values()) c.dispose();
     for (const i of this.images.values()) if (i.tex) gl.deleteTexture(i.tex);
-    for (const g of this.gens.values()) gl.deleteTexture(g.tex);
+    for (const [key, g] of this.gens) this.dropGen(key, g);
     for (const l of this.luts.values()) if (l.tex) gl.deleteTexture(l.tex);
     this.cursors.clear();
     this.ahead.clear();
@@ -2004,11 +2077,20 @@ export class SourceManager implements SourceProvider {
   private generator(layer: ClipLayer, frameW: number, frameH: number): TextureSource | null {
     const clip = layer.clip;
     if (clip.type === 'text' && clip.text) this.ensureFont(fontSpec(clip.text, 32), clip.text.content);
-    const key = generatorKey(clip, frameW, frameH, layer.anim.chars, fontEpoch());
+    const { chars } = layer.anim;
+    const key = generatorKey(clip, frameW, frameH, chars, fontEpoch());
     if (!key) return null;
+    if (clip.text && layer.word !== null)
+      return this.spokenTitle(key, clip.text, layer.word, frameW, frameH, chars);
+    const e = this.drawn(key, () => rasterizeGenerator(clip, frameW, frameH, chars));
+    return e && { tex: e.tex, width: e.width, height: e.height };
+  }
+
+  /** The texture kept under `key`, or what `draw` draws when there is none. */
+  private drawn(key: string, draw: () => Raster | null): GenEntry | null {
     let e = this.gens.get(key);
     if (!e) {
-      const raster = rasterizeGenerator(clip, frameW, frameH, layer.anim.chars);
+      const raster = draw();
       if (!raster) return null;
       const gl = this.glx.gl;
       const tex = this.glx.createTexture();
@@ -2016,10 +2098,107 @@ export class SourceManager implements SourceProvider {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, raster.canvas as TexImageSource);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      e = { tex, width: raster.width, height: raster.height, used: 0 };
-      this.gens.set(key, e);
+      const { canvas, width, height } = raster;
+      e = { tex, width, height, used: 0, texels: [canvas.width, canvas.height] };
+      this.keepGen(key, e);
     }
     e.used = performance.now();
-    return { tex: e.tex, width: e.width, height: e.height };
+    return e;
+  }
+
+  private keepGen(key: string, e: GenEntry): void {
+    this.gens.set(key, e);
+    this.genBytes += bytesOf(e);
+  }
+
+  private dropGen(key: string, e: GenEntry | SpokenEntry): void {
+    const { gl } = this.glx;
+    if ('fbo' in e) gl.deleteFramebuffer(e.fbo);
+    gl.deleteTexture(e.tex);
+    this.gens.delete(key);
+    this.genBytes -= bytesOf(e);
+  }
+
+  /**
+   * A title while its word `word` is being said. A word that lights up or stands in a box takes no
+   * drawing of its own: the title and its letters are drawn once (`key` says as what), and the
+   * compositor's shader gives the word its colour or its box, once for each word and not for each
+   * frame. Words that come one by one change what the shadow and the outlines are of, and are drawn
+   * once for each word, as a title that is typed is for each letter.
+   */
+  private spokenTitle(
+    key: string,
+    t: TextProps,
+    word: number,
+    frameW: number,
+    frameH: number,
+    chars: number,
+  ): TextureSource | null {
+    const { style, color } = t.spoken;
+    const draw = (words: 'whole' | 'letters' | 'ink' | number) => (): Raster =>
+      rasterizeText(t, frameW, frameH, chars, words);
+    if (style === 'one') {
+      const e = this.drawn(`${key}|${word}|${color}`, draw(word));
+      return e && { tex: e.tex, width: e.width, height: e.height };
+    }
+    const whole = this.drawn(`${key}|whole`, draw('whole'));
+    if (!whole) return null;
+    const program = word < 0 ? null : this.glx.tryProgram('spoken', () => SPOKEN_FS);
+    const plain = { tex: whole.tex, width: whole.width, height: whole.height };
+    if (!program) return plain;
+    const boxed = style === 'box';
+    const over = this.drawn(boxed ? `${key}|ink` : `${key}|letters`, draw(boxed ? 'ink' : 'letters'));
+    if (!over) return plain;
+
+    const { gl } = this.glx;
+    const [w, h] = whole.texels;
+    const name = `${key}|spoken`;
+    let e = this.gens.get(name) as SpokenEntry | undefined;
+    if (!e) {
+      const tex = this.glx.createTexture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const layout = layoutText(t, frameW, frameH);
+      const parts = layoutWords(t, layout);
+      const { width, height, texels } = whole;
+      e = { tex, fbo, width, height, texels, used: 0, layout, parts, said: '', version: 0 };
+      this.keepGen(name, e);
+    }
+    e.used = performance.now();
+    const said = `${style}|${word}|${color}`;
+    if (e.said !== said) {
+      const { layout } = e;
+      const { letters, boxes, round } = areasOf(t, layout, e.parts, word);
+      const areas = (boxed ? boxes : letters.map((l) => l.area)).slice(0, WORD_LINES);
+      const { gradient } = t;
+      const [from, to] = gradient.enabled ? [gradient.from, gradient.to] : [t.color, t.color];
+      const { x, y, textWidth, textHeight } = layout;
+      const [x0, y0, x1, y1] = gradientLine(x, y, textWidth, textHeight, gradient.angle);
+      const length = Math.max(1e-6, (x1 - x0) ** 2 + (y1 - y0) ** 2);
+      this.glx.pass(
+        program,
+        { fbo: e.fbo, tex: e.tex, width: w, height: h, float: false, idleSince: 0 },
+        {
+          u_tex: whole.tex,
+          u_over: over.tex,
+          u_scale: whole.width / w,
+          u_box: boxed,
+          u_count: areas.length,
+          u_areas: areas.flat(),
+          u_colours: letters.map((l) => l.colour).slice(0, WORD_LINES),
+          u_round: round,
+          u_color: rgba(color).slice(0, 3),
+          u_from: rgba(from).slice(0, 3),
+          u_to: rgba(to).slice(0, 3),
+          u_line: [x0, y0, (x1 - x0) / length, (y1 - y0) / length],
+          u_alpha: gradient.enabled ? 1 : rgba(from)[3],
+        },
+      );
+      e.said = said;
+      e.version++;
+    }
+    return { tex: e.tex, width: e.width, height: e.height, version: e.version };
   }
 }

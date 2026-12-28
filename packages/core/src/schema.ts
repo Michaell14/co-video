@@ -12,13 +12,13 @@
  *   2  compound clips. The number of a file that holds one, and of documents from back then
  *   3  compound clips, and settings with keys of their own (see `settings.ts`)
  *   4  what a build that knows 3 reads as something else: the entries for 4 in `RULES`
- *   5  what a build that knows 4 does: the entries for 5
+ *   5  what one that knows 4 does: the entries for 5
  *
  * To add something new to the document:
  *
  * - A new field, setting or value that a build of today would lose, play or draw as something else
- *   gets an entry in `RULES`, under the map and the field it is in. The entry says 5 for as long as
- *   no build that reads 5 has been released, and after that the next number, which
+ *   gets an entry in `RULES`, under the map and the field it is in. 4 has been released, so an entry
+ *   says 5 for as long as no build that reads 5 has been, and after that the next number, which
  *   `SCHEMA_VERSION` in `defaults.ts` then becomes.
  * - An entry is given the value of the field and answers for that value, not for the field: what is
  *   neutral, or was there before, needs nothing, and nor does what is not there (null), about which
@@ -35,6 +35,7 @@
  *   Only folders and markers do not, which are written as they are.
  */
 import { BASE_SCHEMA, DEFAULT_SETTINGS, MAIN, SETTINGS_SCHEMA } from './defaults';
+import { maskKeyOf } from './keyframes';
 import { everySequence } from './sequences';
 import { composed, fieldOf, isOwnKey } from './settings';
 import type { ID, Project } from './types';
@@ -100,13 +101,46 @@ const RULES: Record<'settings' | 'assets' | 'tracks' | 'clips', Readonly<Record<
     trackId: (v, { inside }) => typeof v === 'string' && inside(v) && SETTINGS_SCHEMA,
     /** Builds from before show black bars where the blurred copy would be, and copy the clip that way. */
     fit: (v) => v === 'blur' && LOOKS_AND_SOUND,
-    /** Builds from before show the clip without its look. */
-    effects: (v) => Array.isArray(v) && v.some((e) => isObj(e) && e.type === 'look') && LOOKS_AND_SOUND,
+    /**
+     * Builds from before show the clip without its look, and those from before an area could be hidden
+     * show what is in it.
+     */
+    effects: (v) => {
+      let least: number | false = false;
+      for (const e of Array.isArray(v) ? v : []) {
+        if (isObj(e) && e.type === 'hideArea') return SINCE_LOOKS;
+        if (isObj(e) && e.type === 'look') least = LOOKS_AND_SOUND;
+      }
+      return least;
+    },
     /**
      * Builds from before put the middle of a text where the lower edge of one that grows upwards
-     * belongs, and forget what a title was before the frame got another shape.
+     * belongs, and forget what a title was before the frame got another shape. Those from before words
+     * could light up show all of them at once, and leave their times behind at a cut.
      */
-    text: (v) => isObj(v) && (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND,
+    text: (v) => {
+      if (!isObj(v)) return false;
+      if (
+        isThere(v.words) ||
+        (isObj(v.spoken) && v.spoken.style !== undefined && v.spoken.style !== 'together')
+      )
+        return SINCE_LOOKS;
+      return (v.grow === 'up' || isThere(v.fitted)) && LOOKS_AND_SOUND;
+    },
+    /**
+     * Builds from before leave a mask with keyframes where it was made, and what it hides comes out
+     * from under it. Other paths they do not know change nothing for them that is seen.
+     */
+    keyframes: (v) => {
+      if (!isObj(v)) return false;
+      for (const path in v) {
+        const kfs = v[path];
+        if (maskKeyOf(path) && Array.isArray(kfs) && kfs.length > 0) return SINCE_LOOKS;
+      }
+      return false;
+    },
+    /** Builds from before show the picture shaking, and at another size. */
+    steady: (v) => isObj(v) && v.enabled !== false && SINCE_LOOKS,
     transIn: crossfade,
     transOut: crossfade,
     /** Builds from before play the voice with all of its noise, and copy the clip that way. */

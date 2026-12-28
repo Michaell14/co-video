@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  animated,
   applyEdits,
   ASSET_DEFAULTS,
   clipEnd,
   DEFAULT_GRADE,
   emptyProject,
+  followPath,
+  fxPath,
+  hideArea,
   makeClip,
   makeTrack,
   makeTransition,
@@ -354,6 +358,34 @@ describe('pasteable', () => {
     expect(pasteable(at60, [first], 60).clips[0]).toBe(first);
     expect(pasteable(at60, [first]).clips[0]).toBe(first);
     expect(pasteable(at60, [first], 0).clips[0]).toBe(first);
+  });
+
+  it('keeps a hidden area on what it hides in clips that were copied at another frame rate', () => {
+    const f = fixture();
+    const clip = makeClip('video', f.v1.id, { assetId: 'asset1', start: 0, duration: 90 });
+    const placed = applyEdits(f.p, [{ op: 'addClip', clip }]);
+    const { edits, effectId } = hideArea(placed, clip.id, 0, { area: { x: 0.2, y: 0.5, w: 0.1, h: 0.2 } });
+    // What is hidden goes along by a hundredth of the picture from one frame of the file to the next.
+    const way = (t: number): number => 0.2 + 0.3 * t;
+    const steps = Array.from({ length: 91 }, (_, n) => ({
+      t: n / 30,
+      x: way(n / 30),
+      y: 0.5,
+      size: 1,
+      turn: 0,
+      sure: true,
+    }));
+    const hidden = applyEdits(placed, edits);
+    const goal = { kind: 'area', id: clip.id, effectId: effectId! } as const;
+    const followed = applyEdits(hidden, followPath(hidden, clip.id, steps, goal, 0).edits);
+    const at24 = applyEdits(followed, [{ op: 'settings', patch: { fpsNum: 24, fpsDen: 1 } }]);
+    const { clips } = pasteable(at24, [followed.clips[clip.id]], 30);
+    const [fx] = clips[0].effects;
+    for (let n = 0; n < clips[0].duration; n++) {
+      const shown = Math.floor((n / 24 + 0.002) * 30) / 30;
+      const x = animated(clips[0], fxPath(fx.id, 'x'), n, fx.params.x as number);
+      expect(Math.abs(x - way(shown)), `frame ${n}`).toBeLessThan(0.002);
+    }
   });
 });
 

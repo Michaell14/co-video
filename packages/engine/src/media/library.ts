@@ -207,6 +207,14 @@ export class MediaLibrary {
     return this.patience.during(answer, () => this.asking.has(assetId)).catch(() => 'unreachable' as const);
   }
 
+  /**
+   * Where the file is, for whoever opens it for itself, in a worker for instance. Null when nobody
+   * knows. What is opened there is not held here, and nothing here ends it.
+   */
+  where(assetId: string): Promise<MediaLocation | null> {
+    return (async () => this.resolver(assetId))().catch(() => null);
+  }
+
   /** As `open`, for callers to whom every reason is the same: null when there is no media to be had. */
   get(assetId: string): Promise<OpenMedia | null> {
     return this.open(assetId).then(found);

@@ -7,6 +7,7 @@ import {
   adjacentNext,
   adjacentPrev,
   applyEdits,
+  areasKept,
   clamp,
   clipAt,
   clipAtFps,
@@ -653,6 +654,10 @@ export function pasteable(p: Project, items: Clip[], fps?: number): { clips: Cli
     const there =
       fps && isCompound(item) ? clipAtFps(item, { fpsNum: fps, fpsDen: 1 }, p.settings) : clipAtRate(item, k);
     const c = sameRate(k) ? item : { ...item, ...there };
+    if (c !== item) {
+      const from = { ...p, settings: { ...p.settings, fpsNum: fps!, fpsDen: 1 } };
+      c.keyframes = areasKept(from, item, c, p);
+    }
     const lut = c.grade?.lutId;
     clips.push(lut && !p.assets[lut] && c.grade ? { ...c, grade: { ...c.grade, lutId: null } } : c);
   }

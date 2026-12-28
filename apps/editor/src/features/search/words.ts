@@ -73,6 +73,8 @@ export const WORDS: Record<string, string> = {
   'fx:rgbSplit': '3d, colour split, glitch, offset, anaglyph',
   'fx:glitch': 'broken, error, digital, distortion, hacker, corrupt, static',
   'fx:pixelate': 'censor, hide face, mosaic, blur face, 8-bit, pixel, squares, blocks',
+  'fx:hideArea':
+    'hide a face, blur face, blur a face, pixelate, censor, number plate, licence plate, license plate, password, anonymous, black bar, cover, redact, mosaic',
   'fx:halftone': 'comic, newspaper, dots, print, pop art',
   'fx:edges': 'sketch, drawing, line art, cartoon, pencil, contour',
   'fx:emboss': 'relief, 3d, engraved, stamp',

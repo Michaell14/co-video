@@ -18,7 +18,7 @@ import { cutTransitionWindow } from './frame';
 import { canSound, heardTracks, soundWithin, within } from './mixdown';
 import {
   type OpResult,
-  cutEdges,
+  cutPiece,
   freeForFilmSound,
   insertClips,
   landingTrack,
@@ -717,8 +717,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         if (!unseen(t) && edgeThrough(c, beside.get(c.id) ?? {}, n0, until)) note(NOTE_EDGES);
         out.push({
           ...c,
-          ...retime(c, s, e, p),
-          ...cutEdges(c, s !== c.start, e !== clipEnd(c)),
+          ...cutPiece(c, s, e, p),
           // What it came in from, or went out into, does not come out with it.
           ...(c.start === n0 && beside.get(c.id)?.prev ? { transIn: null } : {}),
           ...(clipEnd(c) === until && beside.get(c.id)?.next ? { transOut: null } : {}),

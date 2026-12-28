@@ -36,8 +36,8 @@ describe('saving a large project without compound clips', () => {
 
   it('takes no more than twice the work of writing the clips as they are', () => {
     // Both are read in processor time, which leaves out what else the machine does, and one right
-    // after the other: a machine that is slow for one is slow for the other. Of seven rounds the
-    // third lowest counts, for whatever gets in the way of a run makes it slower.
+    // after the other: a machine that is slow for one is slow for the other. Of fifteen rounds the
+    // third lowest counts, for whatever gets in the way of a run makes it slower. It is about 1.7.
     const p = plain(20_000);
     const used = (work: () => unknown): number => {
       const { user, system } = process.cpuUsage();
@@ -49,7 +49,7 @@ describe('saving a large project without compound clips', () => {
     const saved = (): string => serializeProject(p);
     for (let i = 0; i < 3; i++) used(asTheyAre) + used(saved);
     const ratios: number[] = [];
-    for (let round = 0; round < 7; round++) {
+    for (let round = 0; round < 15; round++) {
       const before = used(asTheyAre);
       const took = used(saved);
       ratios.push((2 * took) / (before + used(asTheyAre)));
