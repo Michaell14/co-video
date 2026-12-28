@@ -38,6 +38,7 @@ import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
+import { lockedNotice } from '../../state/textCaptions';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
 import { ATTRIBUTES_FIRST, NO_GAP, NOTHING_COPIED, TOUCHES_NO_SOUND, TWO_CLIPS_FIRST } from '../../state/why';
 import type { MenuEntry } from '../../ui/core';
@@ -356,8 +357,16 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
       edit({
         label: 'Captions',
         items: [
-          { label: 'It begins here, at the playhead', onSelect: () => void cmd.captionBegins(c.id) },
-          { label: 'Tap along from this one', onSelect: () => void cmd.tapCaptions(c.id) },
+          {
+            label: 'It begins here, at the playhead',
+            off: lockedNotice(p, c.trackId),
+            onSelect: () => void cmd.captionBegins(c.id),
+          },
+          {
+            label: 'Tap along from this one',
+            off: lockedNotice(p, c.trackId),
+            onSelect: () => void cmd.tapCaptions(c.id),
+          },
           { label: 'Next one to check', off: whyNoCheck(p), onSelect: () => cmd.checkCaption() },
         ],
       }),

@@ -243,7 +243,7 @@ test('tapping along puts each caption where the space bar was pressed', async ({
   expect(await captions(page)).toEqual(made);
   await toast(page, 'The captions are as they were.').getByRole('button', { name: 'Go on tapping' }).click();
   await expect(line).toContainText(`1 of ${made.length - from}`);
-  await expect(line).toContainText('The film stands. The space bar goes on.');
+  await expect(line).toContainText('Paused. Press the space bar to go on.');
   await page.keyboard.press('Space');
   await expect.poll(() => playing(page)).toBe(true);
   await line.getByRole('button', { name: 'Cancel' }).click();
@@ -295,9 +295,29 @@ test('the keyboard alone makes captions, taps along and leaves them', async ({ p
   await page.keyboard.press('Control+z');
   await expect.poll(() => captions(page)).toEqual(made);
 
+  // A locked track is said at once, and not to somebody who has tapped for a while.
   await seek(page, 0);
-  await palette('tap along');
+  const lock = (locked: boolean): Promise<void> =>
+    inPage(
+      page,
+      (t, locked) => {
+        const { tracks } = t.session.store.get();
+        const { id } = (Object.values(tracks) as any[]).find((one) => one.name === 'Captions');
+        t.session.store.commit([{ op: 'updateTrack', id, patch: { locked } }]);
+      },
+      locked,
+    );
   const line = tapping(page);
+  await lock(true);
+  await palette('tap along');
+  await expect(toast(page, 'Captions is locked. Unlock it to move its captions.')).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await lock(false);
+
+  await palette('tap along');
+  await expect(line).toContainText('0 of 8');
+  await page.keyboard.press('Enter');
+  await expect(toast(page, 'No caption has been tapped yet.')).toBeVisible();
   await expect(line).toContainText('0 of 8');
   await heard(page, begins(0));
   await page.keyboard.press('Space');
@@ -306,6 +326,12 @@ test('the keyboard alone makes captions, taps along and leaves them', async ({ p
   await page.getByRole('combobox').press('Escape');
   await expect(page.getByRole('combobox')).toHaveCount(0);
   await expect(line).toContainText('1 of 8');
+  // Locked by somebody meanwhile: what was tapped is still there when it is open again.
+  await lock(true);
+  await page.keyboard.press('Enter');
+  await expect(toast(page, 'Captions is locked.')).toBeVisible();
+  await expect(line).toContainText('1 of 8');
+  await lock(false);
   await line.getByRole('button', { name: 'One back' }).focus();
   await page.keyboard.press('Enter');
   await expect(line).toContainText('0 of 8');

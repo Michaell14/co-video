@@ -181,11 +181,11 @@ function TapLine({ tapping }: { tapping: Tapping }) {
   const lead: ReactNode = !next
     ? 'That was the last one.'
     : ended
-      ? 'The film is over.'
+      ? 'The film has ended.'
       : !playing
         ? phone
-          ? 'The film stands. Go on with the button.'
-          : 'The film stands. The space bar goes on.'
+          ? 'Paused. Press the button to go on.'
+          : 'Paused. Press the space bar to go on.'
         : phone
           ? 'Press the button when you hear:'
           : 'Press the space bar when you hear:';
@@ -198,7 +198,7 @@ function TapLine({ tapping }: { tapping: Tapping }) {
             {presses.length} of {total}
           </span>
         </p>
-        <p className="capbar__next">{next ? oneLine(next) : 'Put the captions there, or go one back.'}</p>
+        <p className="capbar__next">{next ? oneLine(next) : 'Press Done to put the captions there.'}</p>
         <p className="capbar__last">{before?.text ? `Now: ${oneLine(before)}` : ' '}</p>
       </div>
       <div className="capbar__does">

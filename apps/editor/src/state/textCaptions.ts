@@ -316,7 +316,8 @@ function worded(c: Clip, line: CaptionLine): Pick<Clip, 'text'> | null {
   return text.words && { text: moveWords(text, (at) => Math.min(at, last)) };
 }
 
-const lockedNotice = (p: Project, trackId: ID): string | null => {
+/** Why the captions of a track cannot be moved, or null. */
+export const lockedNotice = (p: Project, trackId: ID): string | null => {
   const t = p.tracks[trackId];
   return t?.locked ? `${t.name || trackLabel(p, t)} is locked. Unlock it to move its captions.` : null;
 };

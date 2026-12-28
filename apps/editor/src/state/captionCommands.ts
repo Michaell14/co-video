@@ -33,6 +33,7 @@ import { isCaptionTrack } from './edits';
 import {
   captionsFromText,
   hearCaptions,
+  lockedNotice,
   moveCaption,
   pressedAt,
   tapAlong,
@@ -41,6 +42,7 @@ import {
   type CaptionsDone,
 } from './textCaptions';
 import { useUI } from './ui';
+import { NO_SOUND } from './why';
 import { work } from './working';
 
 const ui = () => useUI.getState();
@@ -230,7 +232,10 @@ export async function captionBegins(id?: ID): Promise<void> {
   let c: Clip | null = null;
   editing((_, p) => {
     c = meant(p, id);
-    if (!c) say(captionTracks(p).length ? CAPTION_FIRST : NO_CAPTIONS);
+    const why = c ? lockedNotice(p, c.trackId) : captionTracks(p).length ? CAPTION_FIRST : NO_CAPTIONS;
+    if (!why) return;
+    c = null;
+    say(why);
   });
   if (!c) return;
   const caption: Clip = c;
@@ -275,11 +280,16 @@ export async function tapCaptions(id?: ID): Promise<void> {
   let from: Clip | null = null;
   editing((_, p) => {
     from = tapsFrom(p, id);
-    if (!from) say(NO_CAPTIONS);
-    else if (ui().recording) say('Stop the voiceover first.');
+    // Said before somebody has tapped for minutes, and not at the end.
+    const why = from
+      ? (lockedNotice(p, from.trackId) ?? (ui().recording ? 'Stop the voiceover first.' : null))
+      : NO_CAPTIONS;
+    if (!why) return;
+    from = null;
+    say(why);
   });
   const first = from as Clip | null;
-  if (!first || ui().recording) return;
+  if (!first) return;
   const { trackId, start } = first;
   const tracks = voicesFor(s, trackId);
   // A press goes to where somebody begins to speak, if that is near. So the voice has to be known.
@@ -343,6 +353,14 @@ export function finishTapping(): void {
   const on = now();
   if (!on) return;
   const { s, tapping } = on;
+  // Somebody has locked the track meanwhile, or Enter came too soon. What was tapped is not lost for that.
+  const why = tapping.presses.length
+    ? lockedNotice(s.store.get(), bar().track!)
+    : 'No caption has been tapped yet.';
+  if (why) {
+    say(why);
+    return;
+  }
   s.player!.pause();
   const step = s.store.openStep();
   const got = tapping.along.finish(step);
@@ -386,5 +404,4 @@ export const isCaption = (p: Project, c: Clip): boolean =>
   (isCaptionTrack(p.tracks[c.trackId]) || c.trackId === bar().track);
 
 /** Why there is no voice to lay a text under, or null. */
-export const whyNoVoice = (p: Project): string | null =>
-  soundTracks(p).length ? null : 'There is no sound on the timeline yet.';
+export const whyNoVoice = (p: Project): string | null => (soundTracks(p).length ? null : NO_SOUND);
