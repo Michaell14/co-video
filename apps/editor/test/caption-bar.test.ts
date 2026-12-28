@@ -9,6 +9,7 @@ import {
   toCheck,
   useCaptionBar,
 } from '../src/state/captionBar';
+import { useUI } from '../src/state/ui';
 
 const open: AbortController[] = [];
 afterEach(() => open.splice(0).forEach((one) => one.abort()));
@@ -98,5 +99,23 @@ describe('the captions that are still to be checked', () => {
     useCaptionBar.setState({ mode: 'check' });
     other.closing.abort();
     expect(useCaptionBar.getState()).toMatchObject({ mode: null, track: null });
+  });
+
+  it('are gone through from the one that is selected, whether it is in doubt or not', () => {
+    const at = sitting();
+    const looksAt = (): ID | null => useCaptionBar.getState().at;
+    const { select, clearSelection } = useUI.getState();
+    useCaptionBar.setState({ mode: 'check', at: 'c2' });
+    select(['c3']);
+    expect(looksAt()).toBe('c3');
+    // Several are not one that is meant, none is no other one, and a picture is no caption.
+    select(['c1', 'c2']);
+    clearSelection();
+    select(['picture']);
+    expect(looksAt()).toBe('c3');
+    at.closing.abort();
+    select(['c1']);
+    expect(looksAt()).toBeNull();
+    clearSelection();
   });
 });

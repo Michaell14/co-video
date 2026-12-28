@@ -173,6 +173,13 @@ test('a pasted text becomes captions, and those that may be off are put right on
   await expect(line).toContainText(`${many} of ${many} to check`);
   await line.getByRole('button', { name: 'Next caption to check' }).click();
   await expect(line).toContainText(`1 of ${many} to check`);
+  // Whoever presses another on its lane means that one, and goes on from there.
+  await page.locator(`[data-clip="${made[1].id}"]`).click({ position: { x: 8, y: 30 } });
+  await expect(line).toContainText(made[1].text);
+  await expect(line).toContainText(`${many} to check`);
+  await line.getByRole('button', { name: 'Next caption to check' }).click();
+  await expect(line).toContainText(`1 of ${many} to check`);
+  await expect(line).toContainText(first.text);
   await line.getByRole('button', { name: 'It is right' }).click();
   await expect(marks).toHaveCount(many - 1);
   await expect(line).toContainText(`1 of ${many - 1} to check`);

@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { clipsOnTrack, type Clip, type ID, type OpenStep, type Project } from '@tandem/core';
 import type { Session } from '../session/session';
 import type { TapAlong } from './textCaptions';
+import { useUI } from './ui';
 
 /** Somebody who taps along, from the first press to Enter. */
 export interface Tapping {
@@ -88,10 +89,17 @@ export function sitWith(s: Session, track: ID, voices: readonly ID[]): void {
     if (s.store.looking() !== looking || !Object.hasOwn(s.store.get().tracks, track)) endSitting();
   });
   const offUndo = s.store.subscribeUndo(() => count(s));
+  // Whoever selects another of these captions means that one: the line is about it from then on.
+  const offSelection = useUI.subscribe(({ selection }, before) => {
+    if (selection === before.selection || selection.length !== 1) return;
+    const [at] = selection;
+    if (captionsOn(s.store.get(), track).some((c) => c.id === at)) useCaptionBar.setState({ at });
+  });
   s.closing.signal.addEventListener('abort', endSitting);
   leave = () => {
     off();
     offUndo();
+    offSelection();
     s.closing.signal.removeEventListener('abort', endSitting);
   };
   useCaptionBar.setState({ ...NOTHING, track, voices });
