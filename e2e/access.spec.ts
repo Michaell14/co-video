@@ -653,6 +653,10 @@ test.describe('the keyboard', () => {
     await page.keyboard.press('Enter');
     await expect(page.locator('.mixer__fx')).toBeFocused();
     await page.keyboard.press('Tab');
+    // The tip of the button comes a moment later, and the first Escape only puts that away.
+    await expect(page.locator('.tooltip')).toHaveText('Close');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tooltip')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(fx).toBeFocused();
 
