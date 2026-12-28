@@ -111,6 +111,9 @@ test('pauses are looked through, heard, left and taken out by hand', async ({ pa
   const marked = await painted(page, second.from, second.to);
   await lying(page, 's1').click({ position: middle, modifiers: ['Alt'] });
   await expect(rows(page).nth(1)).not.toBeChecked();
+  // What goes has a minus before how much shorter it makes the film, and what stays has none.
+  await expect(rows(page).nth(0)).toContainText(/−\d\.\d s$/);
+  await expect(rows(page).nth(1)).not.toContainText('−');
   await expect(found(page)).toHaveText(new RegExp(`^${all.length - 1} of ${all.length} pauses, `));
   await expect.poll(() => painted(page, second.from, second.to)).not.toBeCloseTo(marked, 0);
   await rows(page).nth(1).locator('.pauses__keep').click();
@@ -278,12 +281,15 @@ test('says what stays, what is locked, and that nobody speaks until a track is t
 
 test('listening can be stopped and begun again, and closing the panel ends it', async ({ page }) => {
   await interview(page, quietFile().file);
-  // Nobody hears anything for as long as this holds.
+  // Nobody hears anything until `hear` is called.
   await inPage(page, (t) => {
     const { speech } = t.session;
-    (window as any).ready = speech.ready.bind(speech);
-    speech.ready = (_: string[], signal: AbortSignal) =>
-      new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason), { once: true }));
+    const listen = speech.listen.bind(speech);
+    const until = new Promise<void>((go) => ((window as any).hear = go));
+    speech.listen = async (id: string, stopped: () => boolean) => {
+      await until;
+      return stopped() ? null : listen(id, stopped);
+    };
     t.cmd.removePauses();
   });
   const listening = panel(page).getByRole('progressbar');
@@ -306,10 +312,15 @@ test('listening can be stopped and begun again, and closing the panel ends it', 
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
   await expect(page.locator('.working')).toHaveCount(0);
-  await inPage(page, (t) => {
-    t.session.speech.ready = (window as any).ready;
-    t.cmd.removePauses();
-  });
+  // Given up it goes no further by itself, whatever is drawn anew meanwhile.
+  await inPage(page, (t) => t.cmd.removePauses());
+  await panel(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(button(page, 'Listen')).toBeVisible();
+  await page.evaluate(() => (window as any).hear());
+  await inPage(page, (t) => t.session.store.commit([{ op: 'updateClip', id: 'm', patch: { gain: 0.5 } }]));
+  await expect.poll(() => inPage(page, (t) => t.session.speech.running)).toBe(false);
+  expect(await inPage(page, (t) => t.session.speech.heard.size)).toBe(0);
+  await button(page, 'Listen').click();
   await expect(found(page)).toHaveText(/^\d+ pauses/);
 });
 

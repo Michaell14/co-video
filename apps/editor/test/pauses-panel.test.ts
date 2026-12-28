@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ASSET_DEFAULTS,
   makeClip,
@@ -55,6 +55,8 @@ interface Seat {
   s: Session;
   /** What was asked to be listened to, and how it ends. */
   asked: ID[][];
+  /** What was given up. */
+  left: ID[][];
   heard(): void;
 }
 
@@ -63,6 +65,7 @@ function seat(known = true): Seat {
   let spans: Spans | null = known ? TALK : null;
   let done = (): void => {};
   const asked: ID[][] = [];
+  const left: ID[][] = [];
   const s = {
     store: new ProjectStore(),
     review: new ReviewStore(),
@@ -70,7 +73,10 @@ function seat(known = true): Seat {
     getMeta: () => ({ role: 'editor' }),
     speech: {
       version: 0,
-      talk: () => spans,
+      talk: vi.fn(() => spans),
+      known: () => spans,
+      unheard: () => false,
+      leave: (ids: ID[]) => void left.push(ids),
       progress: () => 0.5,
       subscribe: () => () => {},
       ready: (ids: ID[], signal?: AbortSignal) => {
@@ -86,6 +92,7 @@ function seat(known = true): Seat {
   return {
     s: s as unknown as Session,
     asked,
+    left,
     heard: () => {
       spans = TALK;
       s.speech.version++;
@@ -165,27 +172,31 @@ describe('the pauses while the panel is open', () => {
 
 describe('listening for the panel', () => {
   it('begins once, and is given up with the panel', async () => {
-    const { s, asked } = seat(false);
+    const { s, asked, left } = seat(false);
     openPauses(s, TRACK);
     expect(pausePlan(s)).toBeNull();
+    // To look whether they are known makes nobody listen.
+    expect(s.speech.talk).not.toHaveBeenCalled();
     const first = listenForPauses(s);
     expect(await listenForPauses(s)).toBe(false);
     expect(asked).toEqual([['talk']]);
     expect(usePauses.getState().listening).toBe(true);
     closePauses();
     expect(await first).toBe(false);
+    expect(left).toEqual([['talk']]);
     // Closed is not given up: the next time it begins by itself.
     expect(usePauses.getState()).toMatchObject({ listening: false, stopped: false });
   });
 
   it('ends with the pauses known', async () => {
-    const { s, heard } = seat(false);
+    const { s, heard, left } = seat(false);
     openPauses(s, TRACK);
     const done = listenForPauses(s);
     await Promise.resolve();
     heard();
     expect(await done).toBe(true);
     expect(pausePlan(s)!.pauses).toHaveLength(2);
+    expect(left).toEqual([]);
     // Known, there is nothing to listen to.
     expect(await listenForPauses(s)).toBe(false);
   });

@@ -199,6 +199,19 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     }
   }
 
+  /**
+   * Somebody has given up waiting for these files, and they are not listened to any further. Whoever waits
+   * for one of them all the same is told, asks again, and it is begun anew.
+   */
+  leave(assetIds: readonly ID[]): void {
+    const first = this.first();
+    for (const id of assetIds) {
+      this.noisy.delete(id);
+      if (this.waiting.delete(id) && id === first) this.gone?.();
+    }
+    this.tell(true);
+  }
+
   /** The file has changed, or has arrived: what was found out about it holds no longer. */
   forget(assetId: ID): void {
     const first = this.waiting.values().next().value;

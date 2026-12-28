@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import {
   clipEnd,
   DEFAULT_PAUSES,
+  pauseFiles,
   type ID,
   type PausePlace,
   type PausePlan,
@@ -95,6 +96,13 @@ const sameAsked = (a: PausesPanel, b: PausesPanel): boolean =>
   a.keep === b.keep &&
   a.along === b.along;
 
+/**
+ * Whether all that has to be listened to has been. To ask for the plan would begin the listening, also
+ * when somebody has just stopped it.
+ */
+const isHeard = (s: Session, p: Project, place: PausePlace): boolean =>
+  pauseFiles(p, place).every((id) => s.speech.known(id) !== null || s.speech.unheard(id));
+
 /** The pauses as things stand; null while a file is being listened to, or with the panel closed. */
 export function pausePlan(s: Session): PausePlan | null {
   const asked = usePauses.getState();
@@ -103,7 +111,7 @@ export function pausePlan(s: Session): PausePlan | null {
   const p = s.store.get();
   const { version } = s.speech;
   if (!last || last.p !== p || last.version !== version || !sameAsked(last.asked, asked))
-    last = { p, version, asked, plan: pausesIn(s, request) };
+    last = { p, version, asked, plan: isHeard(s, p, request) ? pausesIn(s, request) : null };
   return last.plan;
 }
 
@@ -145,6 +153,7 @@ export async function listenForPauses(s: Session): Promise<boolean> {
     listening = null;
     usePauses.setState({ listening: false });
   }
+  if (!heard) s.speech.leave(pauseFiles(s.store.get(), place));
   if (usePauses.getState().place !== place) return false;
   if (heard && pausePlan(s)) return true;
   // Given up, or a file could not be read: it is not begun again by itself.
