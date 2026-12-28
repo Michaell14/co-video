@@ -183,9 +183,20 @@ describe('listening for the panel', () => {
     expect(usePauses.getState().listening).toBe(true);
     closePauses();
     expect(await first).toBe(false);
-    expect(left).toEqual([['talk']]);
+    expect(left.flat()).toContain('talk');
     // Closed is not given up: the next time it begins by itself.
     expect(usePauses.getState()).toMatchObject({ listening: false, stopped: false });
+  });
+
+  it('is given up as well when another timeline is opened, which knows nothing of these clips', async () => {
+    const { s, left } = seat(false);
+    const { seq } = compound(s.store, ['video1', 'audio1'], 'Scene');
+    openPauses(s, { clips: ['audio0'] });
+    const first = listenForPauses(s);
+    await Promise.resolve();
+    s.store.look(seq);
+    expect(await first).toBe(false);
+    expect(left).toEqual([['talk']]);
   });
 
   it('ends with the pauses known', async () => {

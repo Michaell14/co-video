@@ -139,6 +139,8 @@ export async function listenForPauses(s: Session): Promise<boolean> {
   const { place } = usePauses.getState();
   if (!place || listening || workNow() || pausePlan(s)) return false;
   usePauses.setState({ stopped: false, listening: true });
+  // Another timeline can be open by the end, which does not know these clips.
+  const files = pauseFiles(s.store.get(), place);
   const closed = new AbortController();
   listening = () => closed.abort();
   let heard: boolean | null = null;
@@ -153,7 +155,7 @@ export async function listenForPauses(s: Session): Promise<boolean> {
     listening = null;
     usePauses.setState({ listening: false });
   }
-  if (!heard) s.speech.leave(pauseFiles(s.store.get(), place));
+  if (!heard) s.speech.leave([...files, ...pauseFiles(s.store.get(), place)]);
   if (usePauses.getState().place !== place) return false;
   if (heard && pausePlan(s)) return true;
   // Given up, or a file could not be read: it is not begun again by itself.

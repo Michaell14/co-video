@@ -1134,7 +1134,10 @@ export const cmd = {
     const text = replacedNotice(before, lost);
     if (text) cmd.sayWithUndo(text);
   },
-  /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. `about` as of a toast. */
+  /**
+   * Say what the edit that was just made did, with a button that takes it back: that edit, or nothing.
+   * `about` is what only the last word counts on, as for `toast`.
+   */
   sayWithUndo(text: string, kind: 'info' | 'success' = 'info', about?: string): void {
     const s = session();
     if (!s) return;

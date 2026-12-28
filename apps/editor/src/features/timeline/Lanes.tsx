@@ -2443,7 +2443,6 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
 
-  /** Take a press, and note what it holds. Someone who may only look can press things too, to go there. */
   /**
    * The pause under the pointer, while pauses are looked through. An end of a clip and its fades can still
    * be dragged; the tap of a finger drags nothing, and what a finger holds is no press.
@@ -2455,6 +2454,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     const clip = under(e);
     return clip && pauseAt(session, clip.id, toFrame(e.clientX));
   };
+  /** Take a press, and note what it holds. Someone who may only look can press things too, to go there. */
   const begin = (e: Pressed) => {
     const pause = pauseUnder(e);
     if (pause) {
