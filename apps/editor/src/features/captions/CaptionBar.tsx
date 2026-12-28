@@ -130,8 +130,13 @@ const KEYS: Record<string, () => void> = {
 function useTapKeys(line: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const does = (e: KeyboardEvent): (() => void) | null => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return null;
+      if (e.altKey || e.shiftKey || e.isComposing) return null;
       if (isTyping(e.target) || useUI.getState().dialog || layerOpen()) return null;
+      // Undo means the last press while there is one. It would take the captions away that are being tapped.
+      if (e.ctrlKey || e.metaKey)
+        return e.key.toLowerCase() === 'z' && useCaptionBar.getState().tapping?.presses.length
+          ? tapBack
+          : null;
       // Enter on one of its own buttons presses that one.
       if (e.key === 'Enter' && e.target instanceof HTMLButtonElement && line.current?.contains(e.target))
         return null;

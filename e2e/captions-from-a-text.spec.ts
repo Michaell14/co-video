@@ -226,6 +226,12 @@ test('tapping along puts each caption where the space bar was pressed', async ({
   await expect(line).toContainText(`2 of ${made.length - from}`);
   await page.keyboard.press('Backspace');
   await expect(line).toContainText(`1 of ${made.length - from}`);
+  // Undo means the press as well, and not the captions.
+  await page.keyboard.press('Space');
+  await expect(line).toContainText(`2 of ${made.length - from}`);
+  await page.keyboard.press('Control+z');
+  await expect(line).toContainText(`1 of ${made.length - from}`);
+  expect(await captions(page)).toEqual(made);
   await heard(page, wait);
   await page.keyboard.press('Space');
   // Nothing has changed yet, and the space bar has not stopped the film.
