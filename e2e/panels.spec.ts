@@ -1490,7 +1490,8 @@ test.describe('colour', () => {
       .toBe(true);
     const rest = await page.evaluate(async () => {
       const { player } = (window as any).tandem.session;
-      const before = { reads: (window as any).reads.count, drawn: player.drawnFrames };
+      // A frame that was drawn since the question above is still to be read, and counts as well.
+      const before = { reads: (window as any).reads.count, drawn: (window as any).reads.drawn };
       await new Promise((done) => setTimeout(done, 1500));
       return { reads: (window as any).reads.count - before.reads, drawn: player.drawnFrames - before.drawn };
     });
