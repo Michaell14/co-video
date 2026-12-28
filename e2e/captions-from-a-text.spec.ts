@@ -385,6 +385,18 @@ test('captions that have their times out of a file keep them when one is moved',
   expect(problems(errors)).toEqual([]);
 });
 
+test('a text that is read from the right is read from the right in the line as well', async ({ page }) => {
+  await localProject(page);
+  await lay(page);
+  await fromText(page, 'مرحبا بكم في مطبخي. اليوم نخبز خبزا بسيطا جدا.');
+  await expect(toast(page, /^Added \d+ captions/)).toBeVisible();
+  await inPage(page, (t) => void t.cmd.tapCaptions());
+  const line = tapping(page);
+  await expect(line.getByText(/[\u0600-\u06ff]/)).toHaveCSS('direction', 'rtl');
+  // The line around it is not.
+  await expect(line.locator('p').first()).toHaveCSS('direction', 'ltr');
+});
+
 test('others see the captions come, and may take them away while somebody taps along', async ({
   browser,
 }) => {

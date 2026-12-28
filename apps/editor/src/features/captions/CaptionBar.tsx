@@ -33,7 +33,8 @@ export function CaptionBar() {
   return mode === 'tap' && tapping ? <TapLine tapping={tapping} /> : null;
 }
 
-const oneLine = (c: Clip): string => c.text!.content.trim().replace(/\s+/g, ' ');
+/** The words of a caption in one line, read from the side their own language is read from. */
+const Said = ({ c }: { c: Clip }) => <bdi>{c.text!.content.trim().replace(/\s+/g, ' ')}</bdi>;
 
 // ──────────────────────────────────────────────────────────── one by one ──
 
@@ -67,7 +68,7 @@ function CheckLine() {
           <span role="status">{left}</span>
           {many && <span> · With so many it is quicker to tap along.</span>}
         </p>
-        <p className="capbar__caption">{c?.text ? oneLine(c) : ' '}</p>
+        <p className="capbar__caption">{c?.text ? <Said c={c} /> : ' '}</p>
       </div>
       <div className="capbar__does">
         <IconButton
@@ -198,8 +199,16 @@ function TapLine({ tapping }: { tapping: Tapping }) {
             {presses.length} of {total}
           </span>
         </p>
-        <p className="capbar__next">{next ? oneLine(next) : 'Press Done to put the captions there.'}</p>
-        <p className="capbar__last">{before?.text ? `Now: ${oneLine(before)}` : ' '}</p>
+        <p className="capbar__next">{next ? <Said c={next} /> : 'Press Done to put the captions there.'}</p>
+        <p className="capbar__last">
+          {before?.text ? (
+            <>
+              Now: <Said c={before} />
+            </>
+          ) : (
+            ' '
+          )}
+        </p>
       </div>
       <div className="capbar__does">
         <Button
