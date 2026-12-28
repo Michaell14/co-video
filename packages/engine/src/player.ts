@@ -78,8 +78,8 @@ export interface PlayerState {
   loop: boolean;
   /** What is marked for editing and for the export, in frames. Playing passes it, unless `loop` is on. */
   range: MarkedRange | null;
-  /** What is played instead of the timeline: the marked range, or a moment around the playhead. */
-  within: 'range' | 'around' | null;
+  /** What is played instead of the timeline: the marked range, a moment around the playhead, or a way from one frame to another. */
+  within: 'range' | 'around' | 'way' | null;
   quality: PreviewQuality;
   muted: boolean;
   volume: number;
@@ -151,7 +151,7 @@ export class Player {
    * A stretch that is played once, and the frame the playhead stands on after it. With `back` that
    * is where it stood before, and it goes back there also when playing is stopped in between.
    */
-  private passage: { start: number; end: number; rest: number; back: boolean } | null = null;
+  private passage: { start: number; end: number; rest: number; back: boolean; once?: true } | null = null;
   /** Everything that lives on the graphics context; rebuilt when the context comes back after a loss. */
   private stage: { compositor: Compositor; sources: SourceManager };
   private lost = false;
@@ -680,7 +680,21 @@ export class Player {
     if (end > start) this.playWithin('around', { start, end, rest: first, back: true });
   }
 
-  private playWithin(within: 'range' | 'around', passage: NonNullable<Player['passage']>): void {
+  /**
+   * Play from one frame to a later one and stop on that, also while Loop is on: what a move looks like
+   * that was made just now, for whoever made it.
+   */
+  playWay(from: number, to: number): void {
+    const start = Math.max(timelineStart(this.project), Math.floor(from));
+    const rest = Math.min(sequenceEnd(this.project) - 1, Math.floor(to));
+    if (this.disposed || rest <= start) return;
+    this.playWithin('way', { start, end: rest + 1, rest, back: false, once: true });
+  }
+
+  private playWithin(
+    within: NonNullable<PlayerState['within']>,
+    passage: NonNullable<Player['passage']>,
+  ): void {
     this.endDrag();
     this.passage = passage;
     this.frame = passage.start;
@@ -1301,7 +1315,7 @@ export class Player {
       const forward = this.state.rate > 0;
       // As the picture counts below: a hair before the end is the frame after the last one already.
       if (forward ? this.frame + 1e-6 >= end : this.frame <= start) {
-        if (this.state.loop && end > start) {
+        if (this.state.loop && end > start && !this.passage?.once) {
           this.frame = forward ? start : end - 1;
           this.lastDrawn = -1;
           this.reanchor();

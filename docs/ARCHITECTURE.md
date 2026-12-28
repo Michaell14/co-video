@@ -1927,6 +1927,11 @@ the device still is not there when the recording runs, the picture does not wait
   that from there on it is the same drag as that of a mouse, with the same snapping and the same step
   of undo. Full screen is the picture alone on the page (`alone` in `state/ui.ts`), because an iPhone
   has no other.
+- **The frame of a zoom** (`features/viewer/ZoomFrame.tsx`, `state/zoomFrame.ts`) is of this person alone and
+  not in the project until “Zoom here”. It is drawn from `placeWithin`, which is where the zoom will go, and
+  not from where the pointer is. While it is there the handles of the clip are away and a press on the
+  picture is for the frame. It waits while the film plays or the playhead is beside the clip, and is over
+  when the clip is gone or another one is selected. What came of it is played once (`Player.playWay`).
 - **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
   one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,
   `data-comes`), and `useBar` (`ui/bar.ts`) goes up the stages until nothing runs over. It measures

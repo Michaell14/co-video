@@ -22,11 +22,12 @@ import {
   type RampShape,
 } from '@tandem/core';
 import { partsInWords } from '../../state/attributes';
-import { cmd, LOCKED_TRACK } from '../../state/commands';
+import { cmd, frame, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
 import { driftOf } from '../../state/inSync';
 import { commit } from '../../state/props';
+import { startZoom, zoomBack } from '../../state/seeCommands';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
@@ -39,6 +40,8 @@ import {
   TOUCHES_NO_SOUND,
   TWO_CLIPS_FIRST,
 } from '../../state/why';
+import { isAt, NOT_ON_THIS, NOT_ZOOMED } from '../../state/zoomFrame';
+import { nextZoom } from '../../state/zooms';
 import { wordEntries } from './captionMenu';
 import type { MenuEntry } from '../../ui/core';
 import { editEntry } from './access';
@@ -170,13 +173,33 @@ function speed(c: Clip): MenuEntry[] {
   ];
 }
 
-const fit = (c: Clip): MenuEntry[] =>
-  FIT_NAMES.map(({ value, label }) => ({
-    label,
-    radio: true,
-    checked: c.fit === value,
-    onSelect: () => cmd.fitSelected(value),
-  }));
+/**
+ * How the picture lies in the film: how it fits, and what is done to it from there. What comes in later
+ * about the picture of a clip goes in here.
+ */
+function pictureIn(p: Project, c: Clip): MenuEntry[] {
+  // It is about this clip, and about the frame that is on show.
+  const at = frame();
+  const elsewhere = !isAt(c, at) && NOT_ON_THIS;
+  const locked = p.tracks[c.trackId]?.locked && LOCKED_TRACK;
+  return [
+    { heading: 'Fit' },
+    ...FIT_NAMES.map(({ value, label }) => ({
+      label,
+      radio: true,
+      checked: c.fit === value,
+      onSelect: () => cmd.fitSelected(value),
+    })),
+    'separator',
+    { label: 'Zoom in…', wide: true, off: locked || elsewhere, onSelect: () => startZoom(c.id) },
+    {
+      label: 'Zoom back',
+      off: locked || elsewhere || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
+      onSelect: () => zoomBack(c.id),
+    },
+    { label: 'Mask…', onSelect: () => cmd.showRow('mask') },
+  ];
+}
 
 /** How loud a sound is, and whether it goes down for a voice: on the tracks of all selected sounds. */
 function sound(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
@@ -284,10 +307,11 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     timed &&
       (!bound || c.speed !== 1 || !!c.ramp || c.reverse) &&
       edit({ label: 'Speed', items: () => speed(c) }),
-    // What a compound clip shows has the size of the frame: it fits in every way there is.
+    // What a compound clip shows has the size of the frame: it fits in every way there is. What else
+    // there is for its picture stands in the inspector, as its menu has no row to spare.
     (c.type === 'video' || c.type === 'image') &&
       !isCompound(c) &&
-      edit({ label: 'Fit', items: () => fit(c) }),
+      edit({ label: 'Picture', items: () => pictureIn(p, c) }),
     !picture && edit({ label: 'Sound', items: () => sound(p, c, selection) }),
     picture &&
       edit({

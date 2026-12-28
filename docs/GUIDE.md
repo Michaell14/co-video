@@ -104,6 +104,13 @@ captions look right, and in long ones it can drift.
 Then right-click a caption and choose **Attributes**, **Text style only**. The words stay. The notice that
 comes offers to do the same to all captions.
 
+### When the picture should move
+
+**Zoom in on a detail.** Put the playhead where it is to begin and press **Zoom**, under the picture. A frame
+appears. Drag it onto what you want to see larger, pull a corner to make it smaller or larger, and press
+**Zoom here**. The film plays the way there once. Go to where it is to end and press the same button, which
+says **Zoom back** now. Far in, a picture gets soft: the frame says when.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

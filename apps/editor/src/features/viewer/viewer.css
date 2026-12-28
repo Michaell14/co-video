@@ -619,15 +619,15 @@ textarea.title-edit::selection {
 .transport[data-measuring] .vol__slider {
   position: absolute;
 }
-.transport[data-out~='1'] .transport__left:has(.badge) {
+.transport[data-out~='2'] .transport__left:has(.badge) {
   flex-direction: column;
   align-items: flex-start;
   gap: 0;
 }
-.transport[data-out~='1'] .transport__left:has(.badge) .tc {
+.transport[data-out~='2'] .transport__left:has(.badge) .tc {
   height: 20px;
 }
-.transport[data-out~='1'] .transport__left .badge {
+.transport[data-out~='2'] .transport__left .badge {
   margin-left: 6px;
 }
 .tc {

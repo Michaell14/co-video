@@ -249,8 +249,11 @@ export const WORDS: Record<string, string> = {
   'cmd:fit-all-cover': 'fill screen, black bars, remove bars, whole project, background, resize',
   'cmd:fit-all-blur':
     'blurred background, blur background, black bars, remove bars, whole project, background',
+  'cmd:zoom-place':
+    'punch in, zoom effect, close up, magnify, magnifying glass, enlarge, ken burns, pan and zoom, crop in, push in, focus on, make a part larger, screen recording',
+  'cmd:zoom-back': 'zoom out, punch out, pull out, end the zoom, whole picture again',
   'cmd:edit-size':
-    'scale, zoom, zoom in, bigger, larger, smaller, enlarge, shrink, resize, picture in picture, pip, split screen, side by side, pan and zoom, slow zoom, zoom effect',
+    'scale, bigger, larger, smaller, enlarge, shrink, resize, picture in picture, pip, split screen, side by side, slow zoom',
   'cmd:edit-rotation': 'turn, tilt, straighten, level, upside down, sideways, angle',
   'cmd:edit-position':
     'position, place, left, right, up, down, centre, x and y, offset, split screen, side by side',

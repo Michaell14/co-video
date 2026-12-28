@@ -242,6 +242,10 @@ at the same time.
   puts the playhead there. Several people can write in it, each in a line of their own or in the same one
 - **Words as they are spoken**: a title or the captions can show the word that is being said in a colour or
   in a box, or bring the words one by one. Without times of their own the words follow their length
+- **Zoom in on a place**: “Zoom” under the picture lays a frame over it. Put it on what you want to see
+  larger and press `Enter`: from the playhead on the picture goes there in as many seconds as you say, and
+  “Zoom back” ends it where you press it. The frame is drawn where the zoom really goes, says how many times
+  as large it will be and when that can look soft, and goes on over the cuts of a recording
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
@@ -828,8 +832,8 @@ Three ideas carry most of the weight:
 
 - Tested on Chromium only (see above).
 - On a phone Tandem is for watching, comments and plain cuts: select, move, trim, split, delete, add from
-  the library, undo. There is no colour, no mixer, no export and no handles on the picture there. The
-  original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
+  the library, undo. There is no colour, no mixer, no export, no zooming in on a place and no handles on
+  the picture there. The original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
   the size and the touch of a phone, not on a real phone.
 - The names, roles and keyboard behaviour of the interface are checked against Chromium's
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.

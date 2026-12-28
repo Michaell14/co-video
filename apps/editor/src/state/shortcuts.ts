@@ -9,6 +9,7 @@ import { refuseEdit } from './access';
 import { cmd } from './commands';
 import { holdKey } from './held';
 import { eventKeys } from './keys';
+import { SEE_COMMANDS } from './seeCommands';
 import { seenRate } from './seen';
 import { useUI } from './ui';
 
@@ -507,6 +508,7 @@ export const COMMANDS: Command[] = [
   },
   { id: 'keep-pitch', title: 'Keep pitch: on or off', group: 'Edit', run: () => cmd.setKeepPitch() },
 
+  ...SEE_COMMANDS,
   ...ROW_COMMANDS,
 
   // Timeline

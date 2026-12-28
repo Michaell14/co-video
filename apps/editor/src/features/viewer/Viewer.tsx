@@ -37,6 +37,7 @@ import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
 import { useSeenPlayer } from '../../state/seen';
 import { useUI } from '../../state/ui';
+import { useZoomFrame } from '../../state/zoomFrame';
 import { Kbd, cx, Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { inside, openedBy, timelineOf } from '../collab/place';
@@ -56,6 +57,7 @@ import { PairTitles, usePaired } from './Pair';
 import { ContextLost, MediaNotice } from './PictureNotice';
 import { SourceMonitor } from './SourceMonitor';
 import { Transport } from './Transport';
+import { ZoomBar, ZoomFrame } from './ZoomFrame';
 import './viewer.css';
 
 /** How far the rotation handle stands off the edge of the box, in CSS pixels. */
@@ -107,6 +109,8 @@ export function Viewer() {
     room: { x: 0, y: 0 },
   });
   const paired = usePaired(player, stageRef);
+  // While a place to zoom in on is chosen, a press on the picture is for that and for nothing in it.
+  const zooming = useZoomFrame((z) => z.open !== null);
   const phone = isPhone();
   const { playing } = usePlayerState(useSeenPlayer());
   useAwake(playing);
@@ -227,8 +231,9 @@ export function Viewer() {
           <MediaNotice player={player} />
           {!phone && (
             <>
-              <Gizmo scale={size.scale} room={size.room} />
+              {!zooming && <Gizmo scale={size.scale} room={size.room} />}
               <TitleEditor scale={size.scale} />
+              <ZoomFrame />
             </>
           )}
           <PeerCursors />
@@ -241,6 +246,7 @@ export function Viewer() {
       {!sourceAsset && <InsideChip />}
       <Trying />
       <SourceMonitor />
+      <ZoomBar />
       <Transport />
       {/* What is otherwise only to be seen, such as a mark that was set (see `say`). */}
       <div className="sr-only" role="status" ref={saidIn} />
