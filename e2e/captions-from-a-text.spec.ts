@@ -184,6 +184,9 @@ test('a pasted text becomes captions, and those that may be off are put right on
   await expect(marks).toHaveCount(many - 1);
   await expect(line).toContainText(`1 of ${many - 1} to check`);
   await expect(line).not.toContainText(first.text);
+  // In a narrow window it is no higher than its text and one row of buttons.
+  await page.setViewportSize({ width: 800, height: 500 });
+  await expect.poll(async () => (await line.boundingBox())!.height).toBeLessThan(90);
   await line.getByRole('button', { name: 'Close' }).click();
   await expect(line).toHaveCount(0);
   await expect(marks).toHaveCount(0);

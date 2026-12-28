@@ -151,6 +151,21 @@
 .capbar--tap .capbar__text {
   flex-basis: 100%;
 }
+/* Beside the text in a narrow window: under the buttons it would take a line of its own from the picture. */
+@media (max-width: 900px) {
+  .capbar--check {
+    position: relative;
+  }
+  .capbar--check .capbar__text {
+    flex-basis: 100%;
+    padding-right: 30px;
+  }
+  .capbar__close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
+}
 /* On a phone the picture is to be more than a stamp: one line of text and one of buttons. */
 [data-phone] .capbar {
   position: relative;
