@@ -37,7 +37,11 @@ export type ToCapture =
   | { begin: true }
   /** Something was deleted from the device, and there is more room than was known. */
   | { roomMade: true }
+  /** The page was told that this has gone. */
+  | { ended: CaptureKind }
   | { end: true }
+  /** Nothing more comes. What is still on its way is to be closed, and then it is `empty`. */
+  | { letGo: true }
   | { mend: string };
 
 export interface CaptureStart {
@@ -78,6 +82,8 @@ export type FromCapture =
   /** This has gone, or could not be written any further. What it gave until then is kept. */
   | { gone: CaptureKind; broke: boolean }
   | { over: { end: CaptureEnd; parts: CapturedPart[] } }
+  /** The worker has nothing of the browser's any more, and can be ended. */
+  | { empty: true }
   | { mending: number }
   | { failed: string };
 
@@ -156,7 +162,9 @@ abstract class Part {
   /** Nothing more comes, because it has gone, was ended or could not be written. */
   over = false;
   private reader: ReadableStreamDefaultReader<VideoFrame | AudioData> | null = null;
-  private reading: Promise<void> | null = null;
+  private taking: Promise<void> | null = null;
+  /** Done when everything that came was closed, and nothing more comes. */
+  empty: Promise<void> = Promise.resolve();
   protected first: () => void = () => {};
   /** It has given something. */
   readonly ready = new Promise<void>((r) => (this.first = r));
@@ -166,27 +174,37 @@ abstract class Part {
     protected readonly folder: FileSystemDirectoryHandle,
   ) {}
 
-  /** Read what comes until there is no more. `gone` is told when nobody had asked for that. */
+  /**
+   * Read what comes until there is no more. `gone` is told when nobody had asked for that. When it is over
+   * it is read on, and closed: what is left in a stream that is cancelled counts as in use for as long as
+   * the page is there, and with two such frames the browser gives no picture of that screen any more.
+   */
   read(pieces: ReadableStream<VideoFrame | AudioData>, gone: (err?: unknown) => void): void {
     const reader = (this.reader = pieces.getReader());
-    this.reading = (async () => {
-      let why: unknown;
-      try {
-        for (;;) {
-          const { value } = await reader.read();
-          if (!value) break;
-          const arrived = now();
-          await this.take(value, this.clock.at(value.timestamp / 1e6, arrived), arrived);
-        }
-      } catch (err) {
-        why = err;
-        void reader.cancel().catch(() => {});
-      }
+    const end = (err?: unknown): void => {
       this.first();
       if (this.over) return;
       this.over = true;
-      gone(why);
-    })();
+      gone(err);
+    };
+    this.empty = (async () => {
+      for (;;) {
+        const { value } = await reader.read();
+        if (!value) return end();
+        if (this.over) value.close();
+        else {
+          const arrived = now();
+          this.taking = this.take(value, this.clock.at(value.timestamp / 1e6, arrived), arrived);
+          await this.taking.catch(end);
+        }
+      }
+    })().catch(end);
+  }
+
+  /** Nothing more is to come. When there was an end to what comes already, this does nothing. */
+  async stop(): Promise<void> {
+    await pause(ON_ITS_WAY);
+    await this.reader?.cancel().catch(() => {});
   }
 
   get size(): number {
@@ -211,8 +229,7 @@ abstract class Part {
     this.until = at;
     if (!gone) await pause(ON_ITS_WAY);
     this.over = true;
-    await this.reader?.cancel().catch(() => {});
-    await this.reading;
+    await this.taking?.catch(() => {});
     try {
       const done = await this.close(gone || this.from === null ? null : at - this.from);
       return done && { ...done, kind: this.kind, file: this.name };
@@ -269,8 +286,10 @@ class VideoPart extends Part {
   private source: VideoSampleSource | null = null;
   private output: Output | null = null;
   private size2: { width: number; height: number } | null = null;
-  /** The frame that came last: it is seen until another one comes. */
-  private held: VideoFrame | null = null;
+  /** The size of the first frame that came, and with it the shape of the file. */
+  private shape = '';
+  /** The frame that came last, in a copy: it is seen until another one comes. */
+  private held: VideoSample | null = null;
   private came = 0;
   /** Where the last one that was written stands, in seconds of the file. */
   private last = -1;
@@ -292,14 +311,13 @@ class VideoPart extends Part {
     const way = await wayFor(width, height, this.frameRate);
     if (!way) throw new Error('This browser cannot write a film.');
     const { codec, hardware, bitrate, ...size } = way;
+    this.size2 = size;
+    this.shape = `${width}x${height}`;
     this.name = `${this.kind}.${codec === 'avc' ? 'mkv' : 'webm'}`;
     const paper = (this.paper = await openPaper(this.folder, this.name));
     this.source = new VideoSampleSource({
       ...{ codec, bitrate, keyFrameInterval: KEYS, latencyMode: 'realtime' },
       hardwareAcceleration: hardware ? 'prefer-hardware' : 'no-preference',
-      // A window that is made larger or smaller meanwhile, or another one: whole, into the first size.
-      sizeChangeBehavior: 'contain',
-      transform: size,
     });
     this.output = new Output({
       format: codec === 'avc' ? new MkvOutputFormat() : new WebMOutputFormat(),
@@ -307,18 +325,39 @@ class VideoPart extends Part {
     });
     this.output.addVideoTrack(this.source);
     await this.output.start();
-    this.size2 = size;
+  }
+
+  /**
+   * The picture of `frame`, in the size of the file. A browser gives a page only two frames of a screen at
+   * a time, and none more until one of them is closed. Now and then it loses one itself while it hands
+   * them to the worker (see `tidyUp` in `capture.ts`), and counts that as in use for long. If the last one
+   * were kept as well, no more would come, and the recording would stand still.
+   */
+  private async copied(frame: VideoFrame): Promise<VideoSample> {
+    const { displayWidth, displayHeight } = frame;
+    // A window that is made larger or smaller meanwhile, or another one: whole, into the first size.
+    const fit = `${displayWidth}x${displayHeight}` === this.shape ? 'fill' : 'contain';
+    const sample = new VideoSample(frame, { timestamp: 0 });
+    try {
+      return await sample.transform({ ...this.size2!, fit, alpha: 'discard' });
+    } finally {
+      sample.close();
+    }
   }
 
   protected async take(piece: VideoFrame | AudioData, at: number, arrived: number): Promise<void> {
     const frame = piece as VideoFrame;
-    if (at > this.until) return frame.close();
-    this.held?.close();
-    this.held = frame;
-    this.came = arrived;
-    if (!this.source) {
-      await this.open(frame);
-      this.first();
+    try {
+      if (at > this.until) return;
+      const opened = !this.source;
+      if (opened) await this.open(frame);
+      const copy = await this.copied(frame);
+      this.held?.close();
+      this.held = copy;
+      this.came = arrived;
+      if (opened) this.first();
+    } finally {
+      frame.close();
     }
     if (this.from === null || at < this.from) return;
     this.frames++;
@@ -331,17 +370,18 @@ class VideoPart extends Part {
 
   /** Write the frame that is held at `t` seconds of the file. The first one stands at its beginning. */
   private write(t: number): Promise<void> {
-    const frame = this.held?.clone();
+    const sample = this.held?.clone();
     this.line = this.line.then(async () => {
-      if (!frame) return;
+      if (!sample) return;
       const at = this.last < 0 ? 0 : t;
       try {
         if (this.last >= 0 && at < this.last + 0.002) return;
         this.last = at;
-        const sample = new VideoSample(frame, { timestamp: at, duration: 1 / this.frameRate });
-        await this.source!.add(sample).finally(() => sample.close());
+        sample.setTimestamp(at);
+        sample.setDuration(1 / this.frameRate);
+        await this.source!.add(sample);
       } finally {
-        frame.close();
+        sample.close();
       }
     });
     return this.line;
@@ -455,6 +495,8 @@ class SoundPart extends Part {
 export class CaptureWriter {
   private parts: Part[] = [];
   private readonly gone: Promise<CapturedPart | null>[] = [];
+  /** What had gone before it was known here. */
+  private readonly went = new Set<CaptureKind>();
   private began: number | null = null;
   private ending = false;
   private ticks: ReturnType<typeof setInterval> | null = null;
@@ -475,6 +517,7 @@ export class CaptureWriter {
           ? new VideoPart(kind, folder, frameRate)
           : new SoundPart(kind, folder);
       part.read(pieces, (err) => this.lost(part, err !== undefined));
+      if (this.went.has(kind)) void part.stop();
       // A camera that takes its time has no file yet when the recording begins, and would be in no note.
       void part.ready.then(() => (this.began === null ? undefined : this.note())).catch(() => {});
       return part;
@@ -543,6 +586,17 @@ export class CaptureWriter {
     // The browser may not have counted what was written just now, but it cannot be more than all of it.
     const free = quota - usage + written;
     this.free = this.free === null ? quota - usage : anew ? free : Math.min(this.free, free);
+  }
+
+  async ended(kind: CaptureKind): Promise<void> {
+    this.went.add(kind);
+    await this.parts.find((p) => p.kind === kind)?.stop();
+  }
+
+  /** The page has ended everything that is recorded. */
+  async letGo(): Promise<void> {
+    await Promise.all(this.parts.map((p) => p.empty));
+    this.tell({ empty: true });
   }
 
   private lost(part: Part, broke: boolean): void {

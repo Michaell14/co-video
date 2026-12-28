@@ -236,6 +236,52 @@ test('a window that changes its size is whole in the first size, and a screen th
   near(r.last[1], [255, 0, 0]);
 });
 
+test('a screen on which nothing has moved since it was shared is seen from the beginning', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    rec.share(640, 360, (g: CanvasRenderingContext2D) => {
+      g.fillStyle = '#0f0';
+      g.fillRect(0, 0, 640, 360);
+      return false;
+    });
+    await rec.wait(500);
+    const it = await lab.engine.Recording.open({ screen: true, microphone: true });
+    it.begin();
+    await rec.wait(2500);
+    const { files, said } = await rec.about(await it.stop());
+    const seen = files[0].kind === 'screen' && rec.dot(await rec.frame(files[0].asset, 1), 320, 180);
+    return { kinds: files.map((f: any) => f.kind), said, seen, seconds: files[0].asset.duration };
+  });
+  expect(r.kinds).toEqual(['screen', 'microphone']);
+  expect(r.said).toEqual([]);
+  expect(r.seconds).toBeGreaterThan(2.3);
+  expect(r.seen[0]).toBeLessThan(40);
+  expect(r.seen[1]).toBeGreaterThan(200);
+});
+
+test('a recording is no slide show because the browser has lost a frame of the screen before', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    // It gives a page two at a time. One that was never closed is one that never comes back.
+    const [track] = (await navigator.mediaDevices.getDisplayMedia({ video: true })).getVideoTracks();
+    const frames = new (window as any).MediaStreamTrackProcessor({ track }).readable.getReader();
+    (window as any).neverClosed = (await frames.read()).value;
+    track.stop();
+    await rec.wait(300);
+    const it = await lab.engine.Recording.open({ screen: true });
+    it.begin();
+    await rec.wait(3000);
+    return rec.about(await it.stop());
+  });
+  expect(r.files).toHaveLength(1);
+  // The made-up screen gives twenty a second. One that stands still is written once a second.
+  expect(r.files[0].asset.fps).toBeGreaterThan(10);
+});
+
 test('a camera that is pulled out ends its own file, and the end of the sharing ends the recording', async ({
   page,
 }) => {
@@ -302,6 +348,42 @@ test('a screen that is not shared any more before it was begun leaves nothing', 
   });
   expect(r.left).toEqual([]);
   expect(r.again).toEqual([]);
+});
+
+test('what goes while the browser is still asking for the rest is not recorded without a word', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    const { Recording } = lab.engine;
+    const devices = navigator.mediaDevices;
+    const real = devices.getUserMedia.bind(devices);
+    const { stream } = rec.share(320, 180, () => true);
+    // Somebody ends the sharing, and is asked for the microphone meanwhile.
+    devices.getUserMedia = async (c: any) => {
+      const got = await real(c);
+      stream.getVideoTracks()[0].stop();
+      return got;
+    };
+    const screen = await Recording.open({ screen: true, microphone: true }).then(
+      () => 'opened',
+      (e: Error) => e.message,
+    );
+    rec.share(320, 180, () => true);
+    devices.getUserMedia = async (c: any) => {
+      const got = await real(c);
+      got.getAudioTracks()[0].stop();
+      return got;
+    };
+    const it = await Recording.open({ screen: true, microphone: true });
+    const { missing, kinds } = it;
+    await it.cancel();
+    return { screen, missing, kinds, left: await lab.engine.leftBehind() };
+  });
+  expect(r.screen).toBe('The screen is not shared any more, so nothing was recorded.');
+  expect(r.missing).toEqual([{ kind: 'microphone', said: 'The microphone is not there any more.' }]);
+  expect(r.kinds).toEqual(['screen']);
+  expect(r.left).toEqual([]);
 });
 
 test('a browser that crashes costs seconds, and the rest is found again', async ({ page, context }) => {

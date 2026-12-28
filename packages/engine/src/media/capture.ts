@@ -128,6 +128,8 @@ function whyNot(kind: CaptureKind, err: unknown): string {
 const NO_SOUND =
   'The sound of the computer was not shared. Switch it on in the window where you choose what to share. Some computers offer it only for a browser tab.';
 
+const NOT_SHARED = 'The screen is not shared any more, so nothing was recorded.';
+
 const which = (asked: boolean | string): MediaTrackConstraints =>
   typeof asked === 'string' ? { deviceId: { exact: asked } } : {};
 
@@ -201,6 +203,8 @@ export class Recording {
   private asked = false;
   private closed = false;
   private awake: { release(): Promise<void> } | null = null;
+  /** Ends the wait for the worker, when there is nothing left to wait for. */
+  private giveUp: (why: CaptureRefused) => void = () => {};
   private ended!: (recorded: Recorded) => void;
   private readonly over = new Promise<Recorded>((r) => (this.ended = r));
 
@@ -264,19 +268,13 @@ export class Recording {
 
   /** Give what the browser gave to the worker, and wait until everything has something to show. */
   private async hand(ask: CaptureAsk): Promise<void> {
+    tidyUp();
     const worker = (this.worker = new Worker(new URL('./capture.worker.ts', import.meta.url), {
       type: 'module',
     }));
-    const parts = IN_ORDER.flatMap((kind) => {
-      const track = this.tracks.get(kind);
-      return track ? [{ kind, track }] : [];
-    }).map(({ kind, track }) => ({
-      kind,
-      frameRate: kind === 'screen' ? (ask.frameRate ?? 30) : 30,
-      pieces: new MediaStreamTrackProcessor!({ track, maxBufferSize: WAITING[kind] }).readable,
-    }));
-    this.live = parts.map(({ kind }) => kind);
+    this.live = IN_ORDER.filter((kind) => this.tracks.has(kind));
     await new Promise<void>((ready, broke) => {
+      this.giveUp = broke;
       worker.onerror = ({ message }) => {
         broke(new CaptureRefused('The recording could not be begun. Try again.'));
         console.warn('Recording:', message);
@@ -293,11 +291,30 @@ export class Recording {
           this.broke();
         } else this.hear(data);
       };
-      this.say(
-        { record: { id: this.id, parts } },
-        parts.map(({ pieces }) => pieces),
-      );
+      this.handOut(ask);
     });
+  }
+
+  /** Give the worker what comes of each track. */
+  private handOut(ask: CaptureAsk): void {
+    // The browser asks one thing after the other, and what it gave first can be gone when it has asked the last.
+    for (const kind of this.live)
+      if (this.tracks.get(kind)!.readyState === 'ended') this.hear({ gone: kind, broke: false });
+    if (this.closed) return;
+    const parts = this.live.map((kind) => ({
+      kind,
+      frameRate: kind === 'screen' ? (ask.frameRate ?? 30) : 30,
+      pieces: new MediaStreamTrackProcessor!({
+        ...{ track: this.tracks.get(kind)!, maxBufferSize: WAITING[kind] },
+      }).readable,
+    }));
+    // Its stream says so as well, except when it goes in the moment in which that is handed over.
+    for (const kind of this.live)
+      this.tracks.get(kind)!.addEventListener('ended', () => this.say({ ended: kind }));
+    this.say(
+      { record: { id: this.id, parts } },
+      parts.map(({ pieces }) => pieces),
+    );
   }
 
   private say(message: ToCapture, transfer: Transferable[] = []): void {
@@ -324,19 +341,16 @@ export class Recording {
 
   /** It was over before it was begun. */
   private nothing(): void {
-    const said = [
-      this.tracks.has('screen')
-        ? 'The screen is not shared any more, so nothing was recorded.'
-        : 'What was to be recorded is not there any more.',
-    ];
-    this.handOver({ id: this.id, files: [], seconds: 0, said });
+    const said = this.tracks.has('screen') ? NOT_SHARED : 'What was to be recorded is not there any more.';
+    this.giveUp(new CaptureRefused(said));
+    this.handOver({ id: this.id, files: [], seconds: 0, said: [said] });
     void this.cancel();
   }
 
   /** The worker broke. What it had written is on the device, and is mended like after a crash. */
   private broke(): void {
     if (this.closed || !this.begun) return;
-    this.release();
+    void this.release();
     void rescueRecording(this.id).then(
       (recorded) =>
         this.handOver({ ...recorded, said: ['The recording broke off.', ...recorded.said.slice(1)] }),
@@ -351,7 +365,7 @@ export class Recording {
   }
 
   private async finish(end: CaptureEnd, parts: CapturedPart[]): Promise<void> {
-    this.release();
+    void this.release();
     const why: Record<CaptureEnd, string | null> = {
       asked: null,
       unshared: 'The screen is not shared any more, so the recording has ended.',
@@ -363,7 +377,13 @@ export class Recording {
     const short = this.goneAt.map(
       ({ kind, seconds }) => `${CALLED[kind]} was there only for the first ${lasted(seconds)}.`,
     );
-    this.handOver({ ...recorded, said: [...(why[end] ? [why[end]] : []), ...short, ...recorded.said] });
+    const never = this.live
+      .filter((kind) => !parts.some((p) => p.kind === kind))
+      .map((kind) => `${CALLED[kind]} gave nothing, so it is missing.`);
+    this.handOver({
+      ...recorded,
+      said: [...(why[end] ? [why[end]] : []), ...short, ...never, ...recorded.said],
+    });
   }
 
   private handOver(recorded: Recorded): void {
@@ -412,9 +432,10 @@ export class Recording {
   /** Give it up and throw away what there is of it. */
   async cancel(): Promise<void> {
     this.asked = true;
-    this.release();
+    const gone = this.release();
     // Whoever has asked it to stop before is not to wait for ever.
     this.ended({ id: this.id, files: [], seconds: 0, said: ['Nothing was recorded.'] });
+    await gone;
     // Its files are let go of a moment after the worker has gone.
     for (let n = 0; n < 20 && (await captureFolder(this.id)); n++) {
       await forgetRecording(this.id);
@@ -422,14 +443,42 @@ export class Recording {
     }
   }
 
-  /** Give back the screen, the camera and the microphone: their lights go out. */
-  private release(): void {
+  /** Give back the screen, the camera and the microphone: their lights go out. Done when the worker has gone. */
+  private async release(): Promise<void> {
     this.closed = true;
     for (const track of [...this.tracks.values(), ...this.beside]) track.stop();
-    this.worker?.terminate();
-    this.worker = null;
     void this.awake?.release().catch(() => {});
     this.awake = null;
+    const { worker } = this;
+    this.worker = null;
+    if (worker) await ended(worker);
+  }
+}
+
+/** How long a worker that is stuck may take to let go of everything (ms). */
+const LET_GO = 1000;
+
+/** End the worker of a recording, once it has closed what the browser gave it (see `read` in `captureWriter.ts`). */
+async function ended(worker: Worker): Promise<void> {
+  await new Promise<void>((done) => {
+    worker.onmessage = ({ data }: MessageEvent<FromCapture>) => 'empty' in data && done();
+    worker.postMessage({ letGo: true } satisfies ToCapture);
+    setTimeout(done, LET_GO);
+  });
+  worker.terminate();
+}
+
+/**
+ * A frame that comes in the moment in which the browser hands a track over to the worker is lost, and counts
+ * as in use until the page is tidied up. One a recording can do without (see `copied` in `captureWriter.ts`),
+ * but with two from earlier ones the browser gives no picture of that screen any more. A page cannot ask to
+ * be tidied up: the browser does it when much memory was asked for, and that this is never used costs nothing.
+ */
+function tidyUp(): void {
+  try {
+    new ArrayBuffer(64 * 2 ** 20);
+  } catch {
+    // There is no memory for it, and then it is tidied up anyway.
   }
 }
 
