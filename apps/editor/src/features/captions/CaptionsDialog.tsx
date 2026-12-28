@@ -11,6 +11,7 @@ import { draftOf, keepDraft, type CaptionDraft } from '../../state/captionBar';
 import { hasTimes, whyNoVoice } from '../../state/captionCommands';
 import { cmd } from '../../state/commands';
 import { voiceTracks } from '../../state/textCaptions';
+import { whatIsOn } from '../../state/trackNames';
 import { whyNoEdit } from '../../state/why';
 import { useWork, whyNoWork } from '../../state/working';
 import { Button, Dialog, TextField } from '../../ui/core';
@@ -91,7 +92,7 @@ export function CaptionsDialog({ onClose }: { onClose: () => void }) {
                 {tracks.map(({ id }) => (
                   <Tick key={id} on={chosen.includes(id)} onPress={() => tick(id)}>
                     <span className="th__tag mono">{trackLabel(p, p.tracks[id])}</span>
-                    <span className="captions__name">{p.tracks[id].name}</span>
+                    <span className="captions__name">{whatIsOn(p, p.tracks[id])}</span>
                   </Tick>
                 ))}
               </fieldset>

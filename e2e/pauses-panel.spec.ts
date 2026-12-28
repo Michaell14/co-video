@@ -237,6 +237,9 @@ test('says what stays, what is locked, and that nobody speaks until a track is t
   await expect(speaks('Voice')).toBeChecked();
   await expect(speaks('Voice')).toHaveAccessibleDescription(/^The sound of a picture always counts/);
   await expect(speaks('Music')).not.toBeChecked();
+  // Hardly anybody names a track in a first film. What lies on it tells which one it is.
+  await inPage(page, (t) => t.session.store.commit([{ op: 'updateTrack', id: 'a2', patch: { name: '' } }]));
+  await expect(speaks('Song.wav')).toBeVisible();
   await speaks('Guest').click();
   await expect(speaks('Guest')).toBeChecked();
   await expect(button(page, 'Somebody speaks on A1 and A3')).toBeVisible();

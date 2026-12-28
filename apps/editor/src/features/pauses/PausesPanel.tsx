@@ -22,6 +22,7 @@ import { cmd } from '../../state/commands';
 import { listen, takePausesOut } from '../../state/hearCommands';
 import { lasting, noPause, some } from '../../state/pauses';
 import { closePauses, usePausePlan, usePauses } from '../../state/pausesPanel';
+import { whatIsOn } from '../../state/trackNames';
 import { whyNoEdit } from '../../state/why';
 import { useWork, useWorkHere, whyNoWork } from '../../state/working';
 import { Button, IconButton, offProps, Slider, tip } from '../../ui/core';
@@ -283,7 +284,7 @@ function SpeaksOn({ p }: { p: Project }) {
         >
           <span className="pauses__box">{on && <Check />}</span>
           <span className="th__tag mono">{label}</span>
-          <span className="pauses__name">{track.name}</span>
+          <span className="pauses__name">{whatIsOn(p, track)}</span>
         </button>
       ))}
     </Section>
