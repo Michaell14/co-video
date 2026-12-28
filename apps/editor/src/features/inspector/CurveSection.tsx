@@ -62,6 +62,15 @@ function write(at: readonly Stretch[], e: Easing, merge = false): void {
   );
 }
 
+/**
+ * Bring it into view where it is a row like the others. At the foot of the panel it is in view already,
+ * and a browser asked for it would take the panel to its end, where the section would be if it did not stick.
+ */
+export function showCurve(part: Element): void {
+  const section = part.closest('.kfcurve');
+  if (section && getComputedStyle(section).position !== 'sticky') part.scrollIntoView({ block: 'nearest' });
+}
+
 /** A handle that is held by the pointer, and the keyframes it was taken hold of for. */
 interface Held {
   handle: 0 | 1;
@@ -124,12 +133,14 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
       window.removeEventListener('keydown', onKey, true);
     };
   }, [held]);
-  // The keyframe itself can be taken away from under the hand, with its clip still there.
+  // The keyframe itself can be taken away from under the hand, with its clip still there. Where the
+  // clip is no longer selected the drag only ends.
   const lost = held !== null && !at.length;
   useEffect(() => {
     if (!lost) return;
+    if (held.at.some(({ id }) => clips.some((c) => c.id === id)))
+      toast('Somebody has removed this keyframe.');
     release();
-    toast('Somebody has removed this keyframe.');
   }, [lost]);
 
   if (!first) return null;
@@ -140,7 +151,8 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
   const time = (t: number) => formatTimecode(clip.start + t, settings);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !handles) return;
+    // One finger holds a handle at a time.
+    if (e.button !== 0 || !handles || held) return;
     const r = box.current!.getBoundingClientRect();
     e.currentTarget.setPointerCapture(e.pointerId);
     beginGesture();
@@ -191,7 +203,7 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
       // Unfolded in a low window it is the last of the rows, out of sight of where its name was pressed.
       onClick={(e) => {
         if ((e.target as Element).closest('.section__head'))
-          requestAnimationFrame(() => panel.current?.scrollIntoView({ block: 'nearest' }));
+          requestAnimationFrame(() => panel.current && showCurve(panel.current));
       }}
     >
       <Section

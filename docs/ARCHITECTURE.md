@@ -1188,6 +1188,19 @@ starts is the one the export meets at its first frame, 10-bit HDR included. An e
 cancelled until its file is finished. The abort signal is looked at once more after the muxer has
 finalised; only the closing of a picked file, reported as the phase `saving`, is past stopping.
 
+**A GIF is written by our own hands** (`packages/engine/src/gif`), for no browser writes one. The film
+is drawn as for any export, at 15 pictures a second and without sound, and the pictures go to a worker
+one at a time, so that no more than two are held. One set of 255 colours serves the whole film
+(`palette.ts`): 24 pictures spread over it are drawn first, to choose them from. What lies between two
+of the colours is made of both by a pattern that stands still (`dither.ts`), and a pixel that hardly
+changed stays as it was, so that a wall that stands still takes no room. The size the export dialog
+tells beforehand comes from a few short stretches that are made for it (`measureGif`). The limit of 30
+seconds, `GIF_SECONDS`, holds in the engine as well as in the dialog.
+
+**What a file can be** is one list, `CONTAINER_LABELS` and `SOUND_FILES` in `export.ts`. Whether this
+browser can make it is asked of the encoder, and the dialog says why not beside the format
+(`whyNoFormat` in `features/export/formats.ts`).
+
 ### Audio
 
 `AudioGraph` builds the same node graph on a live `AudioContext` and on an `OfflineAudioContext`.
@@ -1910,6 +1923,11 @@ the device still is not there when the recording runs, the picture does not wait
   nothing was found as typed.
   `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
   something that is gone.
+- **The curve between two keyframes** is the last section of the inspector and sticks to its foot
+  (`features/inspector/CurveSection.tsx`, with its arithmetic in `curve.ts`), so that nothing above it
+  moves when it comes. It is about the stretch the playhead stands in and has no selection of its own: a
+  press on a keyframe in the timeline goes there. While a handle is held it stays with the keyframes it
+  was taken hold of for.
 - **A row of the inspector has a name** (`state/rows.ts`), so the palette can lead to it: “volume”
   selects what is meant, unfolds the section and puts the keyboard into the number (`cmd.showRow`).
   A numeric row is marked with the property it sets (`data-row`), and needs no more than an entry

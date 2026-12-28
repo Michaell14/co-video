@@ -87,7 +87,9 @@ test.describe('the curve between two keyframes', () => {
     await expect(head(page)).toBeInViewport({ ratio: 1 });
     await expect(head(page)).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByRole('button', { name: 'Use for all' })).toHaveCount(0);
-    await head(page).click();
+    // Where it is seen: a click of the test's own would scroll the panel to where it is in the rows.
+    const name = (await head(page).boundingBox())!;
+    await page.mouse.click(name.x + 40, name.y + name.height / 2);
     await expect(graph(page)).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: 'Use for all' })).toBeVisible();
     await expect(graph(page)).toHaveAccessibleName('Curve from 00:00:00:10 to 00:00:01:10: Ease in-out');
@@ -102,6 +104,8 @@ test.describe('the curve between two keyframes', () => {
     const [toX, toY] = await place(page, 0.8, 0.5);
     await page.mouse.move(toX + 6, toY - 4, { steps: 4 });
     await page.mouse.up();
+    // The rows above it stay where they are all the while.
+    expect(await page.locator('.insp').evaluate((el) => el.scrollTop)).toBe(0);
     const drawn = [expect.closeTo(0.8, 1), expect.closeTo(0.5, 1), 0.58, 1];
     expect(await curves(page, id)).toEqual({
       x: [drawn, 'easeInOut', 'easeInOut'],
@@ -190,7 +194,8 @@ test.describe('the curve between two keyframes', () => {
     await page.keyboard.type('bezier');
     await expect(page.getByRole('option').first()).toContainText('Shape the curve between two keyframes');
     await page.keyboard.press('Enter');
-    // The panel unfolds with the keyboard in the graph.
+    // The panel unfolds with the keyboard in the graph, and is not scrolled for it.
+    expect(await page.locator('.insp').evaluate((el) => el.scrollTop)).toBe(0);
     await expect(handle(page, 'First')).toBeFocused();
     await expect(handle(page, 'First')).toHaveAttribute('aria-valuetext', '42% of the time, 0% of the way');
     const depth = await steps(page);
@@ -205,6 +210,21 @@ test.describe('the curve between two keyframes', () => {
     await expect(handle(page, 'Second')).toBeFocused();
     await page.keyboard.press('Shift+ArrowUp');
     expect((await curves(page, id)).x[0]).toEqual([0.44, 0.1, 0.58, 1.1]);
+
+    // Going back through the rows above it, none that has the keyboard is under it.
+    const covered = (): Promise<string | null> =>
+      page.evaluate(() => {
+        const at = document.activeElement!;
+        const curve = document.querySelector('.kfcurve')!;
+        if (!at.closest('.insp') || curve.contains(at)) return null;
+        const over = at.getBoundingClientRect().bottom - curve.getBoundingClientRect().top;
+        return over > 0.5 ? `${at.getAttribute('aria-label') ?? at.className} by ${over}` : null;
+      });
+    for (const key of ['Shift+Tab', 'Tab'])
+      for (let i = 0; i < 20; i++) {
+        await page.keyboard.press(key);
+        expect(await covered()).toBeNull();
+      }
 
     // By number.
     await number(page, 'Second handle, way').focus();
@@ -342,7 +362,8 @@ test.describe('the curve between two keyframes', () => {
     await expect(graph(page)).toBeInViewport({ ratio: 0.95 });
     const last = ready(page, 'Overshoot');
     const { width, height } = (await last.boundingBox())!;
-    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    // To the pixel: the box is told in fractions of one, from wherever the panel is scrolled to.
+    expect(Math.round(Math.min(width, height))).toBeGreaterThanOrEqual(44);
     await last.tap();
     expect((await curves(page, id)).x[0]).toEqual([0.34, 1.5, 0.64, 1]);
     // The graph is the last of the rows and goes with them.

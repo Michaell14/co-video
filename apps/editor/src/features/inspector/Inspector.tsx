@@ -160,7 +160,7 @@ import {
 } from './controls';
 import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
-import { CurveSection } from './CurveSection';
+import { CurveSection, showCurve } from './CurveSection';
 import { hasCurve } from './curve';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
@@ -303,8 +303,8 @@ function useAskedRow(): void {
       }
       useUI.getState().set({ revealRow: null });
       if (!found) return;
-      // The curve is at the foot of the panel already, over whatever the panel is scrolled to.
-      found.scrollIntoView({ block: row === 'curve' ? 'nearest' : 'center' });
+      if (row === 'curve') showCurve(found);
+      else found.scrollIntoView({ block: 'center' });
       const handle = found.querySelector<SVGElement>('[data-first]');
       if (handle && !handle.closest('[inert]')) {
         handle.focus();

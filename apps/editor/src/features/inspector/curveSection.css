@@ -17,12 +17,15 @@
 .kfcurve .section[data-collapsed='true'] .section__actions {
   display: none;
 }
-/* Whatever the keyboard goes to in the rows above comes to lie clear of it, and not underneath. */
-.insp:has(.kfcurve) {
-  scroll-padding-bottom: 33px;
+/*
+ * Whatever the keyboard goes to in the rows above comes to lie clear of it, and not underneath. The margin
+ * is theirs: a padding of the panel would count the curve itself as out of sight, and scroll for it.
+ */
+.rows:has(> .kfcurve) > .section :is(button, input, textarea, [tabindex='0']) {
+  scroll-margin-bottom: 33px;
 }
-.insp:has(.kfcurve__in) {
-  scroll-padding-bottom: 170px;
+.rows:has(.kfcurve__in) > .section :is(button, input, textarea, [tabindex='0']) {
+  scroll-margin-bottom: 170px;
 }
 /* The rows above it end where it begins: no second line under the last of them. */
 .section:has(+ .kfcurve) {
@@ -188,7 +191,7 @@
   .kfcurve:has(.kfcurve__in) {
     position: static;
   }
-  .insp:has(.kfcurve__in) {
-    scroll-padding-bottom: 0;
+  .rows:has(.kfcurve__in) > .section :is(button, input, textarea, [tabindex='0']) {
+    scroll-margin-bottom: 0;
   }
 }

@@ -2712,6 +2712,7 @@ test.describe('timeline: keyboard, drops and marks', () => {
     await guest.mouse.click(ruler.x + 700, ruler.y + 8, { button: 'right' });
     await expect(menuItem(guest, 'Add marker here')).toBeDisabled();
     expect(await entries()).toEqual([
+      'Copy as chapters',
       'Mark in',
       'Mark out',
       'Mark clip',
