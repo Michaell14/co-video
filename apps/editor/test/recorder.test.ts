@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaptureAsk, CaptureKind, CaptureNow, Recorded } from '@tandem/engine';
 import type { Session } from '../src/session/session';
+import { moves } from '../src/session/moves';
 import { begunIn } from '../src/state/recording';
 import {
   cancelRecording,
@@ -277,5 +278,11 @@ describe('where a recording was begun', () => {
       { ...whole, name: 3 },
     ])
       expect(begunIn({ beside: wrong })).toBeNull();
+  });
+
+  it('goes along with a project that has another id since it was shared', () => {
+    moves.leave('p', 'shared');
+    expect(begunIn({ beside: whole })).toEqual({ ...whole, project: 'shared' });
+    moves.forget('p');
   });
 });

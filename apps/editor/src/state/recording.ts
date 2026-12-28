@@ -26,6 +26,7 @@ import {
   type Recorded,
 } from '@tandem/engine';
 import { guardLeaving } from '../session/leaving';
+import { moves } from '../session/moves';
 import { makeRoom } from '../session/roomHere';
 import { mayNot, not, sentences, type Worked, type WorkHost } from './works';
 
@@ -48,6 +49,8 @@ export const NAMES: Record<CaptureKind, string> = {
   microphone: 'Microphone',
   computerSound: 'Computer sound',
 };
+
+const STAYS = 'The recording stays on this device.';
 
 /** What came of a recording. */
 export interface KeptRecording extends Worked {
@@ -98,12 +101,14 @@ async function taken(
     return { ...not(sentences(...recorded.said)), assets: [], stays: false };
   }
   const no = mayNot(s);
-  if (no || s.left) return stays(sentences(...recorded.said, no, 'The recording stays on this device.'));
+  // Whoever may only watch is not asked about it here, but in the next project that they may edit.
+  if (no) return stays(sentences(...recorded.said, no, STAYS, 'A project you may edit offers it to you.'));
+  if (s.left) return stays(sentences(...recorded.said, STAYS));
   const step = s.store.openStep();
   const files = named(s, recorded);
   const assets = await s.importFiles(files, { step });
   // Left while its files were read: what the project was given since then is not kept.
-  if (s.left) return stays(sentences(...recorded.said, 'The recording stays on this device.'));
+  if (s.left) return stays(sentences(...recorded.said, STAYS));
   const parts = recorded.files.flatMap(({ kind }, i): RecordedAsset[] => {
     const asset = assets.find((a) => a.name === files[i].name);
     return asset ? [{ kind, asset }] : [];
@@ -152,7 +157,7 @@ export interface BegunIn {
   frame: number;
 }
 
-/** Where a recording that was left behind was begun, as far as that is known. */
+/** Where a recording that was left behind was begun, as far as that is known. A project that was shared since has another id. */
 export function begunIn({ beside }: Pick<LeftBehind, 'beside'>): BegunIn | null {
   const { project, name, seq, frame } = (beside ?? {}) as Partial<Record<keyof BegunIn, unknown>>;
   return typeof project === 'string' &&
@@ -160,7 +165,7 @@ export function begunIn({ beside }: Pick<LeftBehind, 'beside'>): BegunIn | null 
     typeof seq === 'string' &&
     Number.isInteger(frame) &&
     (frame as number) >= 0
-    ? { project, name, seq, frame: frame as number }
+    ? { project: moves.to(project) ?? project, name, seq, frame: frame as number }
     : null;
 }
 
