@@ -117,8 +117,12 @@ export async function cutToTheBeat(every: number | 'nearest', ids?: readonly ID[
     first = await find(s, songToMark(s, clips)!.id);
     if (!first || currentSession() !== s) return;
     if (!first.done) {
-      say(first);
-      return;
+      if (!songUnder(s, clips)) {
+        say(first);
+        return;
+      }
+      // Somebody else has marked them meanwhile. That is their step, and the cuts are one of their own.
+      first = null;
     }
   }
   const cut = cutToBeat(s, { clips, every }, { merge: !!first });
