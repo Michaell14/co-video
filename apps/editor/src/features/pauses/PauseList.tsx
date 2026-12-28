@@ -90,7 +90,7 @@ export function PauseList({
   return (
     <>
       <p className="pauses__hint" id={`${id}-how`}>
-        Press a pause to hear it. Without its tick it stays.
+        Press to hear it, untick to keep it.
       </p>
       <div
         ref={list}
@@ -141,7 +141,11 @@ export function PauseList({
                 </span>
               </span>
               <span className="mono">{when}</span>
-              <span className="pauses__lasts mono">{lasts(pause, fps)} s</span>
+              {/* By how much the film gets shorter: less than the pause, as there stays room beside the words. */}
+              <span className="pauses__lasts mono">
+                {pause.kept ? '' : '−'}
+                {lasts(pause, fps)} s
+              </span>
             </div>
           );
         })}

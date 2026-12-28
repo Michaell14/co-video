@@ -35,7 +35,7 @@ import { PauseList } from './PauseList';
 import './pauses.css';
 
 /** What it does not do, where it is asked for, and why there can be fewer than one hears. */
-const FINDS = 'It finds silence, not “um” or what was said twice.';
+const FINDS = 'It finds silence, not “um” or repeats.';
 const FEW = 'With music or loud noise in the recording it finds little.';
 
 const nameOf = (p: Project, id: ID): string => p.tracks[id].name || trackLabel(p, p.tracks[id]);
@@ -261,7 +261,11 @@ function SpeaksOn({ p }: { p: Project }) {
   return (
     <Section
       id="pauses-speech"
-      title={`Somebody speaks on ${on.length > 3 ? `${on.length} tracks` : listed(on) || '…'}`}
+      title={
+        on.length
+          ? `Somebody speaks on ${on.length > 3 ? `${on.length} tracks` : listed(on)}`
+          : 'Tick the tracks somebody speaks on'
+      }
       defaultCollapsed
     >
       {tracks.map(({ track, anyway, on, label }) => (
