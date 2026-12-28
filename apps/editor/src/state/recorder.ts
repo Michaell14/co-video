@@ -73,8 +73,10 @@ export function whyNoRecording(meta: SessionMeta): string | null {
 /** Ask what is to be recorded, or say why nothing can be. */
 export function openRecordDialog(s: Session): void {
   const why = whyNoRecording(s.getMeta());
-  if (why) toast(why, 'info', undefined, undefined, 'record');
-  else useUI.getState().set({ dialog: 'record' });
+  if (why) return void toast(why, 'info', undefined, undefined, 'record');
+  // Where the playhead is now, it says, and a film that plays on would have it somewhere else.
+  s.hush();
+  useUI.getState().set({ dialog: 'record' });
 }
 
 /**
@@ -124,7 +126,7 @@ async function countDown(mine: Run): Promise<void> {
   const { recording } = mine.open!;
   const known = recording.missing.length;
   for (let left = COUNT; left > 0; left--) {
-    setRecorder({ now: { step: 'counting', left } });
+    setRecorder({ now: { step: 'counting', left, kinds: recording.kinds } });
     await new Promise((r) => setTimeout(r, 1000));
     if (!current(mine) || recorderNow()?.step !== 'counting') return;
   }

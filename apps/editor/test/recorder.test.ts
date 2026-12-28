@@ -25,7 +25,8 @@ class Fake {
   roomMade = vi.fn();
   constructor(readonly ask: CaptureAsk) {}
   get kinds(): CaptureKind[] {
-    return (Object.keys(this.ask) as CaptureKind[]).filter((k) => this.ask[k]);
+    const all = ['screen', 'computerSound', 'camera', 'microphone'] as const;
+    return all.filter((k) => this.ask[k]);
   }
   picture = (): null => null;
   begin(): void {
@@ -113,9 +114,9 @@ describe('from the press on “Start” until it runs', () => {
     void startRecording(session, { screen: true });
     expect(recorderNow()).toEqual({ step: 'asking' });
     await settle();
-    expect(recorderNow()).toEqual({ step: 'counting', left: 3 });
+    expect(recorderNow()).toEqual({ step: 'counting', left: 3, kinds: ['screen'] });
     await vi.advanceTimersByTimeAsync(2500);
-    expect(recorderNow()).toEqual({ step: 'counting', left: 1 });
+    expect(recorderNow()).toEqual({ step: 'counting', left: 1, kinds: ['screen'] });
     expect(rec.begun).toBe(false);
     await vi.advanceTimersByTimeAsync(500);
     expect(rec.begun).toBe(true);

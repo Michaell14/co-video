@@ -99,7 +99,9 @@ export function RecordDialog({ onClose }: { onClose: () => void }) {
           {now.left}
         </strong>
         <p className="dialog__message" id={what}>
-          {wanted.map(({ name }, i) => (i ? name.toLowerCase() : name)).join(', ')}
+          {PARTS.filter(({ kind }) => now.kinds.includes(kind))
+            .map(({ name }, i) => (i ? name.toLowerCase() : name))
+            .join(', ')}
         </p>
       </div>
     );
@@ -127,7 +129,7 @@ export function RecordDialog({ onClose }: { onClose: () => void }) {
           Try again
         </Button>
         <Button variant="primary" onClick={recordWithout}>
-          Record without it
+          Record without {now.missing.length > 1 ? 'them' : 'it'}
         </Button>
       </>
     );

@@ -2,6 +2,7 @@
  * What there is to be shown of a recording of the screen, a camera or a sound while it is under way.
  * `recorder.ts` says so, which has the engine with it: this has not, so that every screen can go by it.
  */
+import type { CaptureKind } from '@tandem/engine';
 import { useSyncExternalStore } from 'react';
 
 export type RecorderNow =
@@ -9,7 +10,8 @@ export type RecorderNow =
   | { step: 'asking' }
   /** Not all of it can be had, and why. The rest waits for a word. */
   | { step: 'without'; missing: readonly string[] }
-  | { step: 'counting'; left: number }
+  /** `kinds` is what will be recorded: not what cannot be had, or went away meanwhile. */
+  | { step: 'counting'; left: number; kinds: readonly CaptureKind[] }
   | {
       step: 'running';
       /** Whole seconds since it was begun. */

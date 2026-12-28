@@ -191,6 +191,8 @@ test('what the browser refuses, or does not have, is said where it was pressed',
   await page.getByRole('button', { name: 'Record…' }).click();
   await press(page, 'Start');
   await press(page, 'Record without it');
+  // What it counts down to is what will be there, and no microphone is.
+  await expect(dialog(page).locator('.record-count .dialog__message')).toHaveText('Screen');
   await expect(bar(page)).toBeVisible({ timeout: 8000 });
   // No sound is recorded, so no level is shown.
   await expect(bar(page).locator('.recorder__level')).toHaveCount(0);
@@ -240,6 +242,49 @@ test('a camera that is pulled out is said until the end, and the button of the b
   await expect(toast(page, 'The screen is not shared any more, so nothing was recorded.')).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.locator('.lib__bar').getByRole('button', { name: NAME })).toBeEnabled();
+});
+
+test('it lies where the playhead was when it was asked for, and the next one has its pictures too', async ({
+  page,
+}) => {
+  await newProject(page);
+  await page.evaluate(() => (window as any).tandem.cmd.loadSample());
+  await expect.poll(async () => (await project(page)).starts.length).toBe(5);
+  const at = () => page.evaluate(() => Math.round((window as any).tandem.session.player.getFrame()));
+  const lies = () =>
+    page.evaluate(() => {
+      const { assets, clips } = (window as any).tandem.session.store.get();
+      return (Object.values(clips) as any[])
+        .filter((c) => assets[c.assetId]?.name.startsWith('Screen'))
+        .map((c) => [c.start, assets[c.assetId].fps]);
+    });
+  const record = async (n: number, meanwhile = async () => {}) => {
+    await press(page, 'Start');
+    await expect(bar(page).getByRole('timer')).toHaveText('0:01', { timeout: 20_000 });
+    await meanwhile();
+    await page.waitForTimeout(3000);
+    await bar(page).getByRole('button', { name: 'Stop' }).click();
+    await expect.poll(async () => (await lies()).length, { timeout: 30_000 }).toBe(n);
+    await expect(page.locator('.lib__bar').getByRole('button', { name: NAME })).toBeEnabled();
+  };
+  const playing = () => page.evaluate(() => (window as any).tandem.session.player.getState().playing);
+  const play = page.locator('.transport').getByRole('button', { name: /^Play/ });
+  // Asked for while the film plays, which then waits: the film would go on for seconds under the countdown.
+  await play.click();
+  await page.waitForTimeout(500);
+  await page.locator('.lib__bar').getByRole('button', { name: NAME }).click();
+  await expect(dialog(page)).toBeVisible();
+  expect(await playing()).toBe(false);
+  const frame = await at();
+  expect(frame).toBeGreaterThan(0);
+  // A computer that plays the film as well is behind with the frames of the screen as it ends.
+  await record(1, () => play.click());
+  expect((await lies())[0][0]).toBe(frame);
+  await page.evaluate(() => (window as any).tandem.session.player.pause());
+  await page.locator('.lib__bar').getByRole('button', { name: NAME }).click();
+  await record(2);
+  // The made-up screen gives twenty frames a second. One that stands still is written once a second.
+  for (const [, fps] of await lies()) expect(fps).toBeGreaterThan(5);
 });
 
 test('leaving the project ends it, and it is in the project afterwards', async ({ page }) => {
