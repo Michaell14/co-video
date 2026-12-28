@@ -4,7 +4,7 @@
  */
 import { useEffect } from 'react';
 import { Square } from 'lucide-react';
-import { useRecorder } from '../../state/recorderNow';
+import { useRecorder, type RecorderNow } from '../../state/recorderNow';
 import { Button } from '../../ui/core';
 import { Picture } from './Picture';
 import './record.css';
@@ -25,11 +25,18 @@ function sayInTitle(what: string | null): void {
   document.title = what === null ? bare : `${what} · ${bare}`;
 }
 
-/** The countdown and the time, in the title of the page. */
+/**
+ * How it stands, in the title of the page. A browser that is to share a tab or a window goes there at once,
+ * and whoever is there would think that they are being recorded while a question waits here.
+ */
+const titleOf = (now: RecorderNow | null): string | null => {
+  if (now?.step === 'without') return 'Not recording yet';
+  if (now?.step === 'counting') return `${now.left}…`;
+  return now?.step === 'running' ? `● ${clock(now.seconds)}` : null;
+};
+
 export function RecorderTitle() {
-  const { now } = useRecorder();
-  const says =
-    now?.step === 'counting' ? `${now.left}…` : now?.step === 'running' ? `● ${clock(now.seconds)}` : null;
+  const says = titleOf(useRecorder().now);
   useEffect(() => {
     if (says === null) return;
     sayInTitle(says);
@@ -72,7 +79,10 @@ export function RecorderBar() {
           Stop
         </Button>
       </div>
-      {now.note && <p className="recorder__note">{now.note}</p>}
+      {/* There from the beginning, or what comes into it would not be read out. */}
+      <p className="recorder__note" role="status">
+        {now.note}
+      </p>
     </section>
   );
 }

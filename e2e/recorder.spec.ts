@@ -178,6 +178,8 @@ test('what the browser refuses, or does not have, is said where it was pressed',
   });
   await press(page, 'Start');
   await expect(dialog(page).getByRole('alert')).toHaveText(/^No microphone was found\./);
+  // The browser may have gone to what is shared, from where only the title is seen.
+  expect(await page.title()).toBe('Not recording yet · Untitled project — Tandem');
   await page.evaluate(() => ((window as any).refuse = null));
   await press(page, 'Try again');
   await expect(dialog(page).getByRole('timer')).toBeVisible();

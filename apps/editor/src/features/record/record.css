@@ -89,6 +89,9 @@
   margin: 0;
   color: var(--fg-2);
 }
+.recorder__note:empty {
+  position: absolute;
+}
 .recorder__camera,
 .recorder__alone {
   background: var(--bg-3);
