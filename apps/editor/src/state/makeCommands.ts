@@ -1,5 +1,10 @@
-/** The commands that make something of the film besides the film: its sound, a GIF, its chapters. */
+/**
+ * The commands that make something of the film besides the film, its sound, a GIF, its chapters, and
+ * the way to the projects that were deleted.
+ */
+import { navigate } from '../App';
 import { chaptersOf, copyChapters } from '../features/export/chapters';
+import { askForDeletedProjects } from '../features/home/deletion';
 import { toast } from '../ui/core';
 import { currentSession } from '../session/hooks';
 import type { Command } from './shortcuts';
@@ -31,6 +36,15 @@ export const MAKE_COMMANDS: Command[] = [
     title: 'Export as a GIF…',
     group: 'File',
     run: () => useUI.getState().set({ dialog: 'export', exportCard: 'gif' }),
+  },
+  {
+    id: 'deleted-projects',
+    title: 'Deleted projects',
+    group: 'File',
+    run: () => {
+      askForDeletedProjects();
+      navigate(null);
+    },
   },
   { id: 'copy-chapters', title: 'Copy as chapters', group: 'Markers', run: copyAllChapters },
   {

@@ -299,6 +299,9 @@ export const WORDS: Record<string, string> = {
   'cmd:redo': 'forward, again, repeat',
   'cmd:sample': 'demo, example, try, test video',
 
+  'cmd:deleted-projects':
+    'bin, recycle bin, trash, wastebasket, undelete, restore project, recover, lost project, delete project',
+
   // ── what is made of the film besides the film
   'cmd:export-audio':
     'mp3, m4a, aac, wav, opus, sound alone, sound only, podcast, audio file, music file, save sound',

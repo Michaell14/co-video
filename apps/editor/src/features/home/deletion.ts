@@ -24,6 +24,18 @@ export function askToDeleteForEveryone(projectId: string | null): void {
 /** The project the home screen is to ask about, if choosing it inside the editor led there. */
 export const askedToDelete = (): string | null => asked;
 
+let bin = false;
+
+/**
+ * Have the home screen show the projects that were deleted, the next time it opens: what the command
+ * inside the editor does, before going there.
+ */
+export function askForDeletedProjects(on = true): void {
+  bin = on;
+}
+
+export const askedForDeletedProjects = (): boolean => bin;
+
 const UNCHANGED = 'Nothing was changed on this device.';
 
 /**

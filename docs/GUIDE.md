@@ -381,6 +381,16 @@ The address in the command window is another kind of key. It lets a browser stor
 computer. It is for your own browser, so do not send it to anyone. If you did, start sharing once
 with `--new-key` ([how to add an option](#options)): the old one then ends.
 
+### Bring back a project you deleted
+
+A project that you never shared is not gone when you delete it. Press **Back to projects** and go to the
+foot of the page. **Deleted projects** keeps it for 30 days. Press **Bring back**, and it is among your
+projects again with everything in it. **Delete for good…** empties its place on your disk at once.
+
+- When your computer runs out of room, the oldest of them are deleted for good first. A notice says
+  which.
+- A shared project does not go there. What you delete of it is deleted at once.
+
 ### Make room on the disk
 
 A shared project is on your disk twice: in the browser, and in `.tandem`. **Delete for everyone…** in

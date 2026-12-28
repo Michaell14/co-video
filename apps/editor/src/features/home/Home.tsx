@@ -34,7 +34,7 @@ import { ownServer } from '../../session/ownServer';
 import { answers, publishPlace, whereabouts, type PlaceState } from '../../session/place';
 import { getUser, registry, setUser, typedName, type ProjectEntry } from '../../session/registry';
 import { atStart, nameServer, type ServerName } from '../../session/serverName';
-import { createProject, deleteLocalProject } from '../../session/projects';
+import { bringBack, createProject, deleteLocalProject } from '../../session/projects';
 import { confirm } from '../../ui/confirm';
 import {
   Button,
@@ -57,6 +57,7 @@ import { handFocus, usingKeyboard } from '../../ui/layers';
 import { FirstVisit, GuideButton } from '../guide/FirstVisit';
 import { useOnboarding } from '../guide/onboarding';
 import { JoinDialog } from '../share/JoinDialog';
+import { DeletedProjects } from './DeletedProjects';
 import { askedToDelete, askToDeleteForEveryone, ownsProject } from './deletion';
 import {
   afterDeletedFromServer,
@@ -65,6 +66,7 @@ import {
   projectFromFile,
   renameProject,
 } from './manage';
+import { timeAgo } from './timeAgo';
 import { accessNotice } from '../../state/access';
 import './home.css';
 
@@ -106,15 +108,6 @@ function afterCard(card: HTMLElement): () => HTMLElement | null {
     const left = grid?.isConnected ? Array.from(grid.querySelectorAll<HTMLElement>('.pcard__open')) : [];
     return left[Math.min(at, left.length - 1)] ?? document.querySelector<HTMLElement>('.starter');
   };
-}
-
-function timeAgo(t: number): string {
-  const s = Math.max(1, Math.round((Date.now() - t) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)} d ago`;
-  return new Date(t).toLocaleDateString();
 }
 
 export function Home() {
@@ -270,7 +263,8 @@ export function Home() {
             <p className="callout callout--warn home__notice" role="alert">
               <TriangleAlert />
               This browser has no room left to save the project list. Projects and links added in this tab are
-              lost when it closes: delete a project you no longer need.
+              lost when it closes: delete projects you no longer need, and then for good under “Deleted
+              projects”.
             </p>
           )}
           {sorted.length === 0 ? (
@@ -287,6 +281,7 @@ export function Home() {
             </div>
           )}
         </section>
+        <DeletedProjects />
       </main>
 
       {custom && (
@@ -405,12 +400,26 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
     }
   };
 
+  // A project that is only here goes into the bin, and nothing has to be asked: it can be brought back.
+  const throwAway = () => {
+    // The menu closes first and gives the keyboard back to the card, which then hands it on.
+    flushSync(() => {});
+    if (card.current) handFocus(card.current, afterCard(card.current));
+    registry.putIntoBin(p.id);
+    toast(
+      `“${p.name}” is in “Deleted projects” now.`,
+      'info',
+      { label: 'Undo', run: () => void bringBack(p.id) },
+      undefined,
+      `bin.${p.id}`,
+      (end) => registry.subscribe(() => !registry.binned(p.id) && end()),
+    );
+  };
+
   const remove = async () => {
     const sure = await confirm({
       title: `Delete “${p.name}” from this device?`,
-      message: p.token
-        ? `The project and the media stored for it on this device are deleted. The shared copy on ${server.short} stays, but this device forgets its link to it: you need a share link to open it again.`
-        : 'The project and its media are deleted from this device. It exists nowhere else, so this cannot be undone.',
+      message: `The project and the media stored for it on this device are deleted. The shared copy on ${server.short} stays, but this device forgets its link to it: you need a share link to open it again.`,
       confirmLabel: 'Delete project',
       danger: true,
     });
@@ -454,7 +463,9 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
     { label: 'Rename…', off: !mayRename && accessNotice(p.role!), onSelect: () => setRenaming(true) },
     { label: 'Duplicate', off: busy && 'It is being duplicated.', onSelect: () => void duplicate() },
     'separator',
-    { label: 'Delete from this device…', danger: true, onSelect: () => void remove() },
+    p.token
+      ? { label: 'Delete from this device…', danger: true, onSelect: () => void remove() }
+      : { label: 'Delete', danger: true, onSelect: throwAway },
     // Offered to whoever holds the owner's link. The server asks for it again when it is used.
     ownsProject(p) && {
       label: 'Delete for everyone…',

@@ -80,13 +80,20 @@ const databases = (page: Page, id: string): Promise<string[]> =>
     id,
   );
 
-/** Delete the only project there is, on the projects page of this tab, by the entry of its menu. */
-async function deleteAtHome(home: Page, entry = /^Delete/): Promise<void> {
+/**
+ * Delete the only project there is for good, on the projects page of this tab: a shared one by the entry
+ * of its menu, one that is only here from the bin that it goes to first (e2e/bin.spec.ts).
+ */
+async function deleteAtHome(home: Page, entry?: RegExp): Promise<void> {
   await home
     .locator('.pcard')
     .getByRole('button', { name: /^Options for/ })
     .click();
-  await home.getByRole('menuitem', { name: entry }).click();
+  await home.getByRole('menuitem', { name: entry ?? 'Delete' }).click();
+  if (!entry) {
+    await home.getByRole('button', { name: /^Deleted projects/ }).click();
+    await home.locator('.bin__row').getByRole('button', { name: 'Delete for good…' }).click();
+  }
   await home
     .getByRole('dialog')
     .getByRole('button', { name: /^Delete/ })

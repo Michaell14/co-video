@@ -317,9 +317,10 @@ at the same time.
   sample for sample, in the same place
 - Projects save to a portable `.tandem` file. Opening one makes a new project, from the home screen
   or the editor; replacing the open project with one is a separate command that asks first
-- The home screen renames, duplicates and deletes the projects on your device. The owner of a
-  shared project can also delete it for everyone there: the server then holds nothing of it and
-  every link to it stops working
+- The home screen renames, duplicates and deletes the projects on your device. One that is only on
+  this device goes to “Deleted projects” at the foot of the home screen: for 30 days you can bring it
+  back whole, or delete it for good. The owner of a shared project can also delete it for everyone
+  there: the server then holds nothing of it and every link to it stops working
 - Search by the words you have: “slow motion”, “black bars”, “brighter” or “blur face” find what
   does it, in the library, the command palette, the shortcuts and the typefaces, with a slip of the
   hand in them too
@@ -532,6 +533,8 @@ at the same time.
   One with a part that cannot be read, because the disk or the card has a bad place, goes on being used
   here. After the third attempt at the same place it is no longer copied nor uploaded: a notice says so
   and offers to replace the file or to try again, and the others see on whose computer it is stuck
+- Deleted projects take up room until they go. When something you make does not fit on the device any
+  more, the oldest of them are deleted for good to let it, no more than it takes, and a notice names them
 - A duplicated project, or one opened from a project file, brings its media along as far as the device
   has room, and says how many files did not fit
 - Closing or reloading the page asks first while something is not saved, or is being imported,
@@ -1067,7 +1070,8 @@ Three ideas carry most of the weight:
 - Whose comment is whose is kept by the editor, not by the server, which knows roles and not
   people: anyone with a comment link and a client of their own can rewrite or delete other people's
   comments.
-- Deleting is final. The owner of a shared project can delete it for everyone from its card on the
+- Deleting a shared project is final, and “Deleted projects” never holds one, neither one you share nor
+  one somebody shared with you. The owner of a shared project can delete it for everyone from its card on the
   home screen or from the editor's menu (“Delete for everyone…”; from the editor the project is left
   first and its card asks): the server then holds nothing of it, every link to it stops working, and
   people who had it open keep what was on their device as a local project that is no longer shared.

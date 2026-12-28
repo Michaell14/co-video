@@ -11,6 +11,7 @@
  * The databases are laid out as y-indexeddb lays them out, which wrote them before this did.
  */
 import * as Y from 'yjs';
+import { makeRoom } from './roomHere';
 
 /**
  * Whether everything in a document is stored. `saving` is a write that takes long enough to be worth
@@ -62,6 +63,8 @@ export class DocStorage {
   private behind = false;
   /** It is being stored as a whole right now. What is there until then can be nothing at all. */
   private catchingUp = false;
+  /** The device is full, and something else on it is being given up for this. */
+  private makingRoom = false;
   private wait = RETRY_MS;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private slow: ReturnType<typeof setTimeout> | null = null;
@@ -293,7 +296,7 @@ export class DocStorage {
     if (origin === this) return;
     // Until the database has been read, and while it does not take anything, the whole document is
     // what there is to store.
-    if (!this.read || this.failed || !this.db) {
+    if (!this.read || this.failed || this.makingRoom || !this.db) {
       if (this.behind) return;
       this.behind = true;
       this.tell();
@@ -427,6 +430,31 @@ export class DocStorage {
 
   private fail(err: unknown): void {
     if (this.closed) return;
+    // What is in the bin goes before anything that is done now is left out.
+    if (isNoRoom(err) && !this.makingRoom) {
+      this.makingRoom = true;
+      if (this.read) this.behind = true;
+      this.catchingUp = true;
+      this.tell();
+      void makeRoom().then((made) => {
+        this.makingRoom = false;
+        if (this.closed) return;
+        if (made) this.again();
+        else this.refused(err);
+      });
+      return;
+    }
+    if (!this.makingRoom) this.refused(err);
+  }
+
+  /** Take up again what did not work out. */
+  private again(): void {
+    if (!this.db) this.open();
+    else if (this.read) this.storeWhole();
+    else this.fetch(this.db, () => {});
+  }
+
+  private refused(err: unknown): void {
     if (!this.failed) console.warn('[storage] the project could not be stored', this.name, err);
     this.failed = true;
     this.catchingUp = false;
@@ -438,9 +466,7 @@ export class DocStorage {
     if (this.retry) return;
     this.retry = setTimeout(() => {
       this.retry = null;
-      if (!this.db) this.open();
-      else if (this.read) this.storeWhole();
-      else this.fetch(this.db, () => {});
+      this.again();
     }, this.wait);
     this.wait = Math.min(RETRY_MOST_MS, this.wait * 1.6);
   }

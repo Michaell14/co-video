@@ -26,6 +26,24 @@ export async function hasRoomFor(bytes: number): Promise<boolean> {
   return quota - usage - bytes >= keptFree(quota);
 }
 
+/** What is given up when this device is full: the projects in the bin, see `projects.ts`. */
+let giveUp: (missing: number) => Promise<boolean> = () => Promise.resolve(false);
+
+export function whenFull(fn: (missing: number) => Promise<boolean>): void {
+  giveUp = fn;
+}
+
+/**
+ * Something that is only here found no room: have something given up for it. `missing` is how many bytes
+ * it lacked, as far as that is known. Returns whether anything was given up, and it is worth trying
+ * again. Not to be asked for copies of what a server has: those are not worth a project.
+ */
+export const makeRoom = (missing = 0): Promise<boolean> =>
+  giveUp(Math.max(0, missing)).catch((err: unknown) => {
+    console.warn('[storage] could not make room', err);
+    return false;
+  });
+
 /**
  * Which of the files that are `wanted` here, the most urgent first, are to be copied so that those
  * of the project come to no more than `most`. `isHere` says which of them are here or on their way.

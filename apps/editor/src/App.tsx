@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { mayLeave } from './features/editor/leaveProject';
 import { GuideLayer } from './features/guide/Guide';
-import { askToDeleteForEveryone } from './features/home/deletion';
+import { askForDeletedProjects, askToDeleteForEveryone } from './features/home/deletion';
 import { Home } from './features/home/Home';
 import { ConnectScreen } from './features/share/ConnectScreen';
 import { SharedScreen, UntestedBrowser, useInTheWay } from './features/share/screens';
@@ -50,8 +50,9 @@ export function App() {
         if (asking === ask) asking = null;
         if (ask.signal.aborted) return;
         if (!leave) {
-          // Whoever stays has not gone there to delete the project either.
+          // Whoever stays has not gone there to delete the project either, or to look for one.
           askToDeleteForEveryone(null);
+          askForDeletedProjects(false);
           return;
         }
         history.pushState(null, '', there || '#/');

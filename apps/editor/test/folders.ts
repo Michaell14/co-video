@@ -140,7 +140,8 @@ export class Folder {
   };
 
   entries = async function* (this: Folder) {
-    yield* Array.from(this.files.keys(), (name) => [name, { kind: 'file' }] as const);
+    const handle = (name: string) => ({ kind: 'file', getFile: async () => this.files.get(name)! });
+    yield* Array.from(this.files.keys(), (name) => [name, handle(name)] as const);
   };
   keys = async function* (this: Folder) {
     yield* this.files.keys();

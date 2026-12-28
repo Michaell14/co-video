@@ -12,7 +12,7 @@ import { errorIn, homeServer, isRefusal, type Server } from './api';
 import { guardLeaving } from './leaving';
 import { oneAtATime, openInOtherTabs } from './moves';
 import { Pace } from './pace';
-import { COPY_MAX, LOOK_EVERY_BYTES, hasRoomFor } from './roomHere';
+import { COPY_MAX, LOOK_EVERY_BYTES, hasRoomFor, makeRoom } from './roomHere';
 import { bytesOf, isReadable, PartUnread, streamOf } from './steady';
 import type { TabNews } from './tabs';
 
@@ -224,6 +224,10 @@ async function dropUnfinished(dir: FileSystemDirectoryHandle, name: string): Pro
   }
 }
 
+/**
+ * Write an imported file to the device. Where that has no room for it, what is in the bin goes first,
+ * as long as there is something and all of it together would be enough.
+ */
 async function saveToDevice(
   dir: Promise<FileSystemDirectoryHandle | null>,
   assetId: string,
@@ -231,12 +235,40 @@ async function saveToDevice(
   signal: AbortSignal,
   written: (bytes: number) => void,
 ): Promise<SaveResult> {
+  for (;;) {
+    let there = 0;
+    const count = (bytes: number): void => {
+      there += bytes;
+      written(bytes);
+    };
+    let missing = 0;
+    const full = (bytes: number): void => void (missing = bytes);
+    const result = await writeToDevice(dir, assetId, file, signal, count, full);
+    if (result !== 'no-space' || signal.aborted) return result;
+    if (!(await makeRoom(missing || file.size - there)) || signal.aborted) return result;
+    // From the beginning.
+    written(-there);
+  }
+}
+
+/** One attempt. `full` is told how many bytes were missing, where the browser said so beforehand. */
+async function writeToDevice(
+  dir: Promise<FileSystemDirectoryHandle | null>,
+  assetId: string,
+  file: File,
+  signal: AbortSignal,
+  written: (bytes: number) => void,
+  full: (missing: number) => void,
+): Promise<SaveResult> {
   const target = await dir;
   if (signal.aborted) return 'failed';
   if (!target) return (await isReadable(file)) ? 'failed' : 'unreadable';
   try {
     const { quota, usage } = await navigator.storage.estimate();
-    if (quota !== undefined && usage !== undefined && file.size > quota - usage) return 'no-space';
+    if (quota !== undefined && usage !== undefined && file.size > quota - usage) {
+      full(file.size - (quota - usage));
+      return 'no-space';
+    }
     const handle = await target.getFileHandle(assetId, { create: true });
     // The stream writes to a temporary file that replaces the real one on close, and piping
     // aborts it when anything goes wrong: a failed copy never leaves a truncated file behind.
@@ -1175,6 +1207,21 @@ export async function deleteProjectMedia(projectId: string): Promise<void> {
   } catch {
     /* nothing stored */
   }
+}
+
+/** How much room the media of a project takes on this device, previews among it. */
+export async function projectMediaSize(projectId: string): Promise<number> {
+  let size = 0;
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await (await root.getDirectoryHandle('tandem')).getDirectoryHandle(projectId);
+    const entries = (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries();
+    for await (const [, handle] of entries)
+      if (handle.kind === 'file') size += (await (handle as FileSystemFileHandle).getFile()).size;
+  } catch {
+    // Nothing is stored, or it is just being deleted.
+  }
+  return size;
 }
 
 /**

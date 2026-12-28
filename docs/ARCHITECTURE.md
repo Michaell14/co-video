@@ -2326,6 +2326,24 @@ that. What comes from another tab is not an undo step of this one. Where it take
 selected here, or puts another project in its place, that is told as this person's own doing
 (`Session.isFromTab`). A project on a server does not do any of this, since its tabs meet there.
 
+**The bin.** A project that is only on this device, one without a token, is not deleted when somebody
+deletes it: its entry on the list gets `binnedAt` (`registry.putIntoBin`), and everything else stays
+where it is, under the same id. So bringing it back moves nothing and can lose nothing, and a link the
+server refused is still set aside for it. `registry.get`, `list` and `snapshot` leave such entries out,
+and every screen goes by those. Whether files may be deleted is asked of `registry.has`, which knows
+both: a note of an earlier deletion or move never takes a project out of the bin. `session/bin.ts` says
+what goes: 30 days after the deletion, or after the last change if a clock was wrong in between, the
+entry is only marked (`dueAt`), and it is deleted at a start of the editor a day after that at the
+earliest. So nobody who comes back after a long while finds it gone, and no clock that is wrong once
+deletes anything. Two starts at the same moment, or a start and somebody who presses “Bring back”, are
+kept apart by the lock `tandem.open.<id>`, and a project that any tab has open stays. When a write finds
+no room, `makeRoom` (`session/roomHere.ts`) deletes what was deleted first, as much as is missing and
+nothing where all of the bin would not be enough, and the write is tried again. The copies of what a
+server has do not ask for that. An open tab whose project goes to the bin stores its last changes there
+and shows where the project is (`Session.isBinned`), and so does the address of such a project: it
+does not come back by itself. A project with a token is never binned, and an entry in the bin that gets
+one is on the list again.
+
 **Deleting a project that is open.** `deleteLocalProject` takes the project off the list, leaves a
 note (`session/deletions.ts`) and deletes the files once it gets the lock `tandem.open.<id>` alone.
 A tab that has the project open sees it leave the list and asks whether to keep it

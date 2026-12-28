@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { FakeDisk } from './disk';
+import { FakeLocks } from './locks';
 import { standInPage, type FakePage } from './strangers';
 
 const KEY = 'tandem.moved.v1';
@@ -26,30 +27,6 @@ function words(id: string, kind = 'project'): string[] {
   const doc = new Y.Doc();
   for (const update of disk.updates(`tandem:${id}:${kind}`)) Y.applyUpdate(doc, update);
   return Array.from(doc.getMap('words').keys()).sort();
-}
-
-/** The browser's locks, as far as they are used here: shared ones and one that waits for them to go. */
-class FakeLocks {
-  private readonly held = new Map<string, number>();
-  private readonly waiting = new Map<string, (() => void)[]>();
-
-  request = async (
-    name: string,
-    { mode, ifAvailable }: { mode: 'shared' | 'exclusive'; ifAvailable?: boolean },
-    fn: (lock: object | null) => unknown,
-  ): Promise<unknown> => {
-    if (mode === 'exclusive' && this.held.get(name)) {
-      if (ifAvailable) return fn(null);
-      await new Promise<void>((go) => this.waiting.set(name, [...(this.waiting.get(name) ?? []), go]));
-    }
-    this.held.set(name, (this.held.get(name) ?? 0) + 1);
-    try {
-      return await fn({});
-    } finally {
-      this.held.set(name, this.held.get(name)! - 1);
-      if (!this.held.get(name)) for (const go of this.waiting.get(name)?.splice(0) ?? []) go();
-    }
-  };
 }
 
 async function load(locks: unknown = new FakeLocks()) {

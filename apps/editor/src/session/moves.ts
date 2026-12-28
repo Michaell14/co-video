@@ -104,6 +104,12 @@ const lockOf = (id: string): string => OPEN + id;
  */
 export const holdOpen = (id: string): (() => void) => hold(lockOf(id));
 
+/** Run `fn` with a project held open, once nobody is deleting it any more: see `onceClosed`. */
+export async function whileOpen<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return fn();
+  return navigator.locks.request(lockOf(id), { mode: 'shared' }, fn);
+}
+
 function hold(name: string): () => void {
   if (typeof navigator === 'undefined' || !navigator.locks) return () => {};
   let release = (): void => {};

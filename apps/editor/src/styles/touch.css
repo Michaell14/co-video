@@ -73,8 +73,8 @@
   min-height: 44px;
 }
 
-/* Fields and buttons in the panels and dialogs are as high as a finger is broad. */
-[data-phone] :is(.dock__body, .dialog, .guiderow) :is(.field, .select, .btn, .seg__item) {
+/* Fields and buttons in the panels, dialogs and screens that say something are as high as a finger is broad. */
+[data-phone] :is(.dock__body, .dialog, .guiderow, .splash) :is(.field, .select, .btn, .seg__item) {
   min-height: 36px;
 }
 [data-phone] .slider {
