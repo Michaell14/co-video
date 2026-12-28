@@ -120,6 +120,7 @@ import {
   tip,
   toast,
 } from '../../ui/core';
+import { bringFocus } from '../../ui/focus';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { spokenValue } from '../../ui/spoken';
 import { panPlace } from '../audio/pan';
@@ -299,7 +300,9 @@ function useAskedRow(): void {
       const others = [found, found.closest('.section__body')].flatMap((el) => [
         ...(el?.querySelectorAll<HTMLElement>('button, [tabindex="0"]') ?? []),
       ]);
-      (why ?? others.find((el) => !el.closest('[inert]')))?.focus();
+      // Of a row that is one stop, that is the one that is chosen in it, and the arrows go on from there.
+      const to = why ?? others.find((el) => el.tabIndex >= 0 && !el.closest('[inert]'));
+      if (to) bringFocus(to);
     };
     waiting = requestAnimationFrame(look);
     return () => cancelAnimationFrame(waiting);

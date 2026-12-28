@@ -31,6 +31,11 @@ const isTitle = (c: Clip): boolean => c.type === 'text' && !!c.text;
 /** The rows by the property they show, which is also what the panel marks them with (`data-row`). */
 export const ROWS = {
   font: { section: 'text', has: isTitle, without: 'Select a title or a caption to change its letters.' },
+  words: {
+    section: 'text',
+    has: isTitle,
+    without: 'Select a title or a caption to choose how its words are shown.',
+  },
   scaleX: {
     section: 'transform',
     has: placed,

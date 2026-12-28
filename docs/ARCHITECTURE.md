@@ -1084,6 +1084,11 @@ everybody as it is made. The switch “All captions” (`state/allCaptions.ts`) 
 `captionsBeside` the one that is selected. It lives for the visit and is not in the project, because it is about
 what somebody is doing and not about the film.
 
+The row “Words” (`WordsRow.tsx`) shows the four ways in the letters and the colours of the title, on its own
+box or on what the letters can be read on (`groundOf`). While any of the titles has no times it says that the
+words follow their length: nothing in Tandem listens, and no text may promise it. The menu of a title has the
+same four (`features/timeline/captionMenu.ts`).
+
 ### Colour
 
 The working encoding is display-referred gamma (the sRGB curve, extended above 1.0), with Rec.709

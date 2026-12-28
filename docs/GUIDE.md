@@ -90,6 +90,11 @@ captions** is on. Choose a font, a size or a colour there, and all of them chang
 the outline, the shadow and the box. To move them up or down, drag one in the picture: the others go along.
 Turn the switch off when only this one is to be different.
 
+**Let the words light up.** Under “Text”, the row **Words** has four samples. In **Light up** the word that is
+being said has another colour, in **Boxed** it stands in a box, and in **One by one** each word comes when it
+is said. The time of a word is worked out from its length: Tandem does not listen to the voice. Short
+captions look right, and in long ones it can drift.
+
 **Take the look of a title you have.** Right-click the title and choose **Attributes**, **Copy attributes**.
 Then right-click a caption and choose **Attributes**, **Text style only**. The words stay. The notice that
 comes offers to do the same to all captions.

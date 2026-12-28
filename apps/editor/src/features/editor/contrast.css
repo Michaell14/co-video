@@ -30,9 +30,14 @@
   .th,
   .th__letter,
   .crumb,
+  .words__way,
   .line {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
+  }
+  /* These show a colour, which is what they are for. */
+  .words__sample {
+    forced-color-adjust: none;
   }
   .strip[data-muted='true'] .strip__main {
     opacity: 1;

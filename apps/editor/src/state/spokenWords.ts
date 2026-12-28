@@ -84,11 +84,12 @@ const isTimed = (t: TextProps): boolean => !!t.words?.length;
 const LETTERS = ['#ffd60a', '#38bdf8'];
 const BOXES = ['#6d28d9', '#ffd60a'];
 
-/** How bright a colour is, 0…1, and how far two are apart. */
-const light = (color: string): number => {
+/** How bright a colour is, 0…1. */
+export const brightness = (color: string): number => {
   const [r, g, b] = hexToRgb(color);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+/** How far two colours are apart. */
 const apart = (a: string, b: string): number => {
   const [x, y] = [hexToRgb(a), hexToRgb(b)];
   return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
@@ -99,8 +100,20 @@ const apart = (a: string, b: string): number => {
  * light letters and a bright one under dark letters, because in a box the letters keep their colour.
  */
 export function wordColor(style: SpokenStyle, letters: string): string {
-  if (style === 'box') return light(letters) > 0.35 ? BOXES[0] : BOXES[1];
+  if (style === 'box') return brightness(letters) > 0.35 ? BOXES[0] : BOXES[1];
   return apart(LETTERS[0], letters) > 0.35 ? LETTERS[0] : LETTERS[1];
+}
+
+/** The colour the letters of a title begin with. */
+export const lettersOf = (t: TextProps): string =>
+  (t.gradient.enabled ? t.gradient.from : t.color).slice(0, 7);
+
+/** What a sample of a title stands on: its own box, if that says what it is, or something it can be read on. */
+export function groundOf(t: TextProps): string {
+  const letters = brightness(lettersOf(t));
+  const reads = (ground: string): boolean => Math.abs(brightness(ground) - letters) > 0.3;
+  if (t.bg.enabled && t.bg.opacity > 0.4 && reads(t.bg.color)) return t.bg.color;
+  return letters > 0.35 ? '#0b0d12' : '#e8eaee';
 }
 
 const isProposed = (color: string): boolean => [...LETTERS, ...BOXES].includes(color.toLowerCase());

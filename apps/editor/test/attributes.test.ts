@@ -429,6 +429,20 @@ describe('the style of a title', () => {
     expect(both.text!.grow).toBe('up');
   });
 
+  it('moves the keyframes of its place with it, also where others are pasted beside them', () => {
+    const blur = makeEffect('gaussianBlur');
+    const from = title(
+      'Copied',
+      { grow: 'up', size: 0.2, lineHeight: 2 },
+      { effects: [blur], keyframes: { [`fx:${blur.id}:amount`]: key([0, 0], [30, 1]) } },
+    );
+    const to = title('Mine', {}, { y: 0.1, keyframes: { y: key([0, 0.1], [30, 0.3]) } });
+    const patch = patchOf(to, copiedAttributes([from], 30)!, ['text', 'effects', 'keyframes'])!;
+    expect(Object.keys(patch.keyframes!)).toHaveLength(2);
+    expect(patch.keyframes!.y[0].v).toBeCloseTo(patch.y!, 6);
+    expect(patch.y).not.toBe(0.1);
+  });
+
   it('takes its animation along in seconds, and no longer than the title is', () => {
     const comes = title('Copied', {
       animIn: { ...DEFAULT_TEXT.animIn, duration: 30 },

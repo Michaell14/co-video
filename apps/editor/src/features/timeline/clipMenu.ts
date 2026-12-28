@@ -39,6 +39,7 @@ import {
   TOUCHES_NO_SOUND,
   TWO_CLIPS_FIRST,
 } from '../../state/why';
+import { wordEntries } from './captionMenu';
 import type { MenuEntry } from '../../ui/core';
 import { editEntry } from './access';
 import type { Lane } from './layout';
@@ -279,6 +280,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     // Going in changes nothing, so anyone can.
     compound && { label: 'Open', keys: 'enter', onSelect: () => cmd.openCompound(compound.id) },
     c.type === 'text' && edit({ label: 'Edit text', keys: 'enter', onSelect: () => cmd.editText(c.id) }),
+    c.type === 'text' && edit({ label: 'Words', items: () => wordEntries(p, c, selection) }),
     timed &&
       (!bound || c.speed !== 1 || !!c.ramp || c.reverse) &&
       edit({ label: 'Speed', items: () => speed(c) }),

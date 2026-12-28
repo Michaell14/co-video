@@ -21,6 +21,7 @@ import { asFont, noMatch } from '../search/things';
 import { AllCaptionsSwitch, sectionFor, type Along } from './AllCaptions';
 import { NumberField, Row, Section } from './controls';
 import { useLiveSelect } from './live';
+import { WordsRow } from './WordsRow';
 import { chosen, ColorSetting, NumberSetting, part, shared, SwitchSetting, type Shared } from './several';
 
 const fontOption = (f: FontChoice): SelectOption<string> => ({
@@ -146,6 +147,10 @@ export function TextSections({ one, along }: { one: Clip | null; along: Along })
           label="Colour"
           of={of((t) => t.color.slice(0, 7))}
           onChange={(color) => set({ color }, true)}
+        />
+        <WordsRow
+          clips={clips}
+          onColor={(color) => set((t) => (t.spoken.style === 'together' ? {} : { spoken: { color } }), true)}
         />
         <NumberSetting
           label="Line height"

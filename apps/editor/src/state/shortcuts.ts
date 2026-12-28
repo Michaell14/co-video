@@ -163,6 +163,12 @@ const ROW_COMMANDS: Command[] = [
     run: () => cmd.showRow('font'),
   },
   {
+    id: 'edit-words',
+    title: 'Show the words as they are spoken',
+    group: 'Picture',
+    run: () => cmd.showRow('words'),
+  },
+  {
     id: 'edit-size',
     title: 'Change the size of the selected clips',
     group: 'Picture',
