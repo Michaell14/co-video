@@ -194,6 +194,17 @@ describe('the commands', () => {
     expect(lengths(store.get())).toEqual({});
   });
 
+  it('is let go of by Delete when it has been taken back, and nothing is deleted in its place', () => {
+    const { store } = stage();
+    ui().set({ selection: ['v2', 's2'] });
+    cmd.addDefaultTransition();
+    store.undo();
+    const before = store.get();
+    cmd.delete();
+    expect(store.get()).toBe(before);
+    expect(ui().selectedTransition).toBeNull();
+  });
+
   it('leaves the sound alone that is locked, has a crossfade, or is cut elsewhere', () => {
     const dissolve = (p: Project): Record<ID, number> => {
       const { store } = stage(p);

@@ -51,6 +51,7 @@ import {
   type ShapeNews,
   type ShapeOffer,
 } from './shape';
+import { selectedThere } from './selected';
 import { useUI, type LibraryTab } from './ui';
 
 /** What the commands here have of those they stand among. */
@@ -246,7 +247,7 @@ export function pictureCommands(shared: Shared) {
      */
     fitSelected(fit: FitMode): void {
       editing((s, p) => {
-        const { selection } = ui();
+        const selection = selectedThere(p, ui().selection);
         const under = selection.length ? null : lookTargets(p, [], shared.frame());
         const chosen = (under?.clips ?? selection)
           .map((id) => p.clips[id])

@@ -196,6 +196,7 @@ import { say } from './said';
 import { sayDone } from './sayDone';
 import { placedBeside, soundTrackFor } from './soundAlone';
 import { openFile, seenPlayer, type OpenFile } from './seen';
+import { selectedThere, transitionThere } from './selected';
 import {
   addPointChange,
   durationEdits,
@@ -1343,7 +1344,8 @@ export const cmd = {
       }
     }
     if (to !== null) goTo(to);
-    else if (!ui().selection.length) toast('Select a clip to step through its keyframes.', 'info');
+    else if (!selectedThere(p, ui().selection).length)
+      toast('Select a clip to step through its keyframes.', 'info');
   },
   /** The picture that is seen, the film's or that of the open file, on the whole screen and back. */
   toggleFullScreen: toggleFull,
@@ -1606,12 +1608,13 @@ export const cmd = {
     editing((s, p) => {
       const tr = ui().selectedTransition;
       if (tr) {
-        cmd.removeTransition(tr.clipId, tr.side);
+        // As with a gap: one that is gone by now is let go of, and nothing is deleted in its place.
+        if (transitionThere(p, tr)) cmd.removeTransition(tr.clipId, tr.side);
+        else ui().set({ selectedTransition: null });
         return;
       }
       const point = ui().selectedPoint;
       if (point) {
-        // As with a gap: one that is gone by now is let go of, and nothing is deleted in its place.
         if (heldPoint(p, point)) cmd.removeVolumePoint(point.trackId, point.t);
         else ui().set({ selectedPoint: null });
         return;

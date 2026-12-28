@@ -82,6 +82,7 @@ import {
   withLaneHeight,
   type SeqLevel,
 } from '../../state/ui';
+import { anySelected } from '../../state/selected';
 import { useIsWorkOutside } from '../../state/working';
 import { BOTTOM_ALREADY, clipFirst, lastTrack, NO_RANGE, TOP_ALREADY, whyNoEdit } from '../../state/why';
 import { leftOut, useBar } from '../../ui/bar';
@@ -505,7 +506,7 @@ const Toolbar = memo(function Toolbar() {
   const gap = useProject((p) => gapBefore(p, held) !== null);
   const point = useUI((s) => s.selectedPoint);
   const pointed = useProject((p) => heldPoint(p, point) !== null);
-  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap || pointed;
+  const hasSel = useAnySelected() || gap || pointed;
   const set = useUI((s) => s.set);
   // A tool that edits is put down when the access to edit goes: it would do nothing in the lanes.
   useEffect(() => {
@@ -757,7 +758,7 @@ const TouchBar = memo(function TouchBar() {
   const set = useUI((s) => s.set);
   const held = useUI((s) => s.selectedGap);
   const gap = useProject((p) => gapBefore(p, held) !== null);
-  const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap;
+  const hasSel = useAnySelected() || gap;
   const bar = useRef<HTMLDivElement>(null);
   const selecting = useIsSelecting();
   const none = refused ?? (!hasSel && clipFirst());
@@ -894,6 +895,13 @@ function RangeBar({
       {range.out !== null && <i data-range="out" />}
     </div>
   );
+}
+
+/** Whether there is a clip or a transition that a button would act on. */
+function useAnySelected(): boolean {
+  const selection = useUI((s) => s.selection);
+  const selectedTransition = useUI((s) => s.selectedTransition);
+  return useProject((p) => anySelected(p, { selection, selectedTransition }));
 }
 
 /** What a marker says when somebody rests on it: a name and a note, each read from its own side. */
