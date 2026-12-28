@@ -119,6 +119,8 @@ test.describe('with one caption selected', () => {
     await select(page, [ids[0]]);
     await page.getByLabel('Text content').focus();
     await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Show all captions as a list' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(all(page)).toBeFocused();
     await page.keyboard.press('Space');
     await expect(all(page)).not.toBeChecked();
