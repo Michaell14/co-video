@@ -134,7 +134,16 @@ const PICTURE_COMMANDS: Command[] = [
   { id: 'look-none', title: 'Remove the look', group: 'Picture', run: () => cmd.applyLook(null) },
 ];
 
-/** What goes by what is said in the clips. */
+/** How long the clips last that are cut to the beat. Of a song that has three beats in a bar, four are a bar. */
+const CUTS_TO_BEAT: readonly (readonly [string, number | 'nearest'])[] = [
+  ['every beat', 1],
+  ['every 2 beats', 2],
+  ['every 4 beats', 4],
+  ['every 8 beats', 8],
+  ['nearest beat', 'nearest'],
+];
+
+/** What goes by what is heard in the clips. */
 const HEAR_COMMANDS: Command[] = [
   {
     id: 'clear-voice',
@@ -144,6 +153,43 @@ const HEAR_COMMANDS: Command[] = [
   },
   { id: 'pauses', title: 'Remove pauses…', group: 'Audio', run: () => cmd.removePauses() },
   { id: 'line-up', title: 'Line up by sound', group: 'Audio', run: () => void cmd.lineUp() },
+  { id: 'beats', title: 'Mark the beats', group: 'Audio', run: () => void cmd.markBeats() },
+  {
+    id: 'beats-double',
+    title: 'Beats: twice as many',
+    group: 'Audio',
+    run: () => cmd.putBeatsRight('double'),
+  },
+  {
+    id: 'beats-half',
+    title: 'Beats: half as many',
+    group: 'Audio',
+    run: () => cmd.putBeatsRight('half'),
+  },
+  {
+    id: 'beats-other',
+    title: 'Beats: move by half a beat',
+    group: 'Audio',
+    run: () => cmd.putBeatsRight('other'),
+  },
+  {
+    id: 'beats-bar',
+    title: 'Beats: a bar begins at the playhead',
+    group: 'Audio',
+    run: () => cmd.putBeatsRight('bar'),
+  },
+  {
+    id: 'beats-none',
+    title: 'Beats: remove them',
+    group: 'Audio',
+    run: () => cmd.putBeatsRight('none'),
+  },
+  ...CUTS_TO_BEAT.map(([name, every]): Command => ({
+    id: `to-beat-${every}`,
+    title: `Time the cuts to the beat: ${name}`,
+    group: 'Edit',
+    run: () => void cmd.cutToBeat(every),
+  })),
 ];
 
 /** What is done to the sound of a whole track, or of all of them. It comes after what is done to a clip. */

@@ -376,6 +376,10 @@ at the same time.
 - **Line up by sound**: select the clips of two cameras, or of a camera and a recorder, and Tandem finds what
   both have heard and moves them to where they belong together. It says which files it is not sure of and leaves
   those where they are, and it offers to match the speed of devices whose clocks run apart
+- **Beats**: Tandem finds the beats of a song and draws them on its clip as thin lines, a stronger one where a
+  bar begins. What is moved, trimmed or split snaps to them. **Cut to the beat** has the selected pictures last
+  one beat, two, four or eight, or end on the beat that is nearest. Half or twice as many beats, those in
+  between, and where a bar begins are put right with one press. A song without a steady beat has none
 - **A track's volume can change over time**: the diamond beside its fader makes a volume point at
   the playhead, and “Show the volume line of this track” in the menu of the track draws the points
   as a line across the lane, to be dragged there. The fader moves along while it plays, for a hand to

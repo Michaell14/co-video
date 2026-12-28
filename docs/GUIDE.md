@@ -96,6 +96,18 @@ them: click the first, then the second with `Shift` held. Right-click one of the
 **Line up by sound**. Tandem moves them to where they are heard together and links them. If the two have not
 heard the same thing, nothing moves and Tandem says so.
 
+### Cut to music
+
+Put a song under your pictures. Select the pictures: click the first, then the last with `Shift` held.
+Right-click one of them, choose **Cut to the beat**, and how long each of them is to last. Tandem listens to
+the song first, then moves the cuts. What it found stays on the song as thin lines, and from then on whatever
+you move or trim snaps to them.
+
+If the lines are too fast or too slow, right-click the song, choose **Beats**, and then **Half as many** or
+**Twice as many**. If they lie between the beats you hear, choose **Move by half a beat**. A stronger line is
+where a bar begins. If that is wrong, put the playhead on the right beat and choose **A bar begins at the
+playhead**.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

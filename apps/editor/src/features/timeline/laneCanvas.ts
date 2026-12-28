@@ -2,6 +2,7 @@
 import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
 import type { PauseMarks } from '../../state/pausesPanel';
+import { drawBeats } from './beatMarks';
 import { canvasTheme, type CanvasTheme } from './canvasTheme';
 import { emptyStretches, soundColumns, tilePicture, type Stretch } from './compoundLook';
 import { drawBars, lacksMedia, type BarMarks } from './laneBars';
@@ -110,6 +111,7 @@ export function drawLane(
       );
       if (ducking?.dips.length && bodyH >= 6)
         drawDips(ctx, clip, ducking, { x0, visL, visR, top, bodyH, fps, ppf }, theme);
+      drawBeats(ctx, project, clip, { x0, visL, visR, top, bodyH, ppf }, theme);
       if (levels && bodyH >= LEVEL_MIN_H) drawLevel(ctx, heard, { x0, visL, visR, top, bodyH, ppf }, theme);
     } else if (clip.seqId != null) {
       if (bodyH > 8)

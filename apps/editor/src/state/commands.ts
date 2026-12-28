@@ -174,6 +174,8 @@ import { captionsGone } from './captionRipple';
 import { placeCues, stackCaptions } from './captions';
 import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
+import * as beat from './beatCommands';
+import type { BeatChange } from './beats';
 import * as hear from './hearCommands';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
@@ -3019,6 +3021,10 @@ export const cmd = {
   toggleClearVoice: (ids?: readonly ID[]): void => hear.toggleClearVoice(ids),
   removePauses: (place?: PausePlace): void => hear.removePauses(place),
   lineUp: (ids?: readonly ID[]): Promise<void> => hear.lineUp(ids),
+  // What goes by the beat of the music is in `beatCommands.ts`.
+  markBeats: (id?: ID): Promise<void> => beat.markTheBeats(id),
+  putBeatsRight: (to: BeatChange['to'], id?: ID): void => beat.putBeatsRight(to, id),
+  cutToBeat: (every: number | 'nearest', ids?: readonly ID[]): Promise<void> => beat.cutToTheBeat(every, ids),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

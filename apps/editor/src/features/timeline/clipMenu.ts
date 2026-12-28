@@ -24,6 +24,8 @@ import {
 } from '@tandem/core';
 import { currentSession } from '../../session/hooks';
 import { partsInWords } from '../../state/attributes';
+import { isSong } from '../../state/beats';
+import { beatEntry, cutEntries, markEntry, mayCutToBeat, whyNoCutToBeat } from '../../state/beatCommands';
 import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
@@ -212,6 +214,8 @@ function sound(p: Project, c: Clip, selection: readonly ID[], edit: Edit): MenuE
       checked: duck.every(({ on }) => on),
       onSelect: () => cmd.toggleDucking(music),
     },
+    // For the sound of a camera and for a voice this is far off. A song has it in the menu itself.
+    session && c.type === 'audio' && !c.freeze && !isSong(p, c) && markEntry(c),
   ];
 }
 
@@ -277,6 +281,8 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
   // Cameras whose sound is in no clip of its own can be lined up by it all the same.
   const session = currentSession();
   const lines = !!session && mayLineUp(p, selection) && !canLineUp(session, selection);
+  // Two people placed it and another one at one moment. Then that is what its menu is for.
+  const apart = overlappingClips(p).has(id);
   const unlink: MenuEntry = { label: 'Unlink', keys: 'mod+shift+g', onSelect: cmd.unlink };
   const make: MenuEntry = {
     label: 'Make compound clip',
@@ -334,6 +340,17 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     !picture &&
       !!c.transIn &&
       edit({ label: 'Remove crossfade', onSelect: () => cmd.removeCrossfades([...selection, id]) }),
+    // What goes by the beat is only there for a song, and for pictures with music under them.
+    isSong(p, c) && edit(beatEntry(p, c)),
+    picture &&
+      !apart &&
+      !!session &&
+      mayCutToBeat(session, selection) &&
+      edit({
+        label: 'Cut to the beat',
+        off: whyNoCutToBeat(session, selection),
+        items: () => cutEntries(session, selection),
+      }),
     edit(compound ? { label: 'Compound clip', items: () => compoundClip(p, compound) } : make),
     'separator',
     edit({
@@ -364,8 +381,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
               },
         ),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
-    overlappingClips(p).has(id) &&
-      edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
+    apart && edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
     'separator',
     { label: 'Find and mark', wide: true, items: () => find(p, c) },
     edit({ label: 'Label', items: () => labels(c) }),

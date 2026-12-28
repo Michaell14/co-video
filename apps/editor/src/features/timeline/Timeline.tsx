@@ -112,6 +112,7 @@ import { usePlace } from '../editor/places';
 import { asTheyCame } from '../library/pool';
 import { isPhone } from '../share/device';
 import { editEntry, useCanEdit, useWhyNoEdit } from './access';
+import { beatNear } from './beatMarks';
 import { canvasTheme } from './canvasTheme';
 import { clipMenu } from './clipMenu';
 import { shownThrough } from './compoundLook';
@@ -986,8 +987,9 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       const pts = [...editPoints(project), ...Object.values(project.markers).map((m) => m.frame)].sort(
         (a, b) => a - b,
       );
-      const s = snapTo(f, pts, 6 / useUI.getState().ppf);
-      if (s !== null) f = s;
+      const { ppf } = useUI.getState();
+      // Somebody who scrubs along a song looks for more than its beats: those reach less far.
+      f = snapTo(f, pts, 6 / ppf) ?? beatNear(project, [f], ppf, undefined, 4)?.line ?? f;
     }
     return f;
   };

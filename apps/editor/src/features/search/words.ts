@@ -208,6 +208,19 @@ export const WORDS: Record<string, string> = {
     'silence, silences, remove silence, cut silence, trim silence, silent parts, silence detection, auto cut, dead air, gaps in speech, breathing, breaths, jump cut, jump cuts, tighten, shorten talking, faster interview, podcast, talking head, strip silence',
   'cmd:line-up':
     'sync, synchronise, synch, sync audio, sync cameras, sync sound, match sound, multicam, multi camera, second camera, two cameras, external microphone, external sound, external recorder, recorder, lavalier, clapperboard, clap, slate, waveform, align, merge clips, double system, out of sync',
+  'cmd:beats':
+    'beat, find the beat, beat detection, detect beats, beat markers, beat marks, beat sync, bpm, tempo, rhythm, music, song, downbeat, metronome',
+  'cmd:beats-double': 'too few beats, double the beats, faster beat',
+  'cmd:beats-half': 'too many beats, halve the beats, slower beat',
+  'cmd:beats-other': 'offbeat, off beat, beats too early, beats too late, shift the beats, beats are wrong',
+  'cmd:beats-bar': 'downbeat, first beat, one, beats are wrong',
+  'cmd:beats-none': 'delete beats, clear beats, hide beats',
+  'cmd:to-beat-1': 'music, rhythm, montage, fast cuts',
+  'cmd:to-beat-2': 'music, rhythm, montage',
+  'cmd:to-beat-4':
+    'cut to music, edit to music, sync to music, match to music, on the beat, beat sync, auto beat, music video, montage, slideshow, slide show, photos to music, rhythm, bar',
+  'cmd:to-beat-8': 'music, rhythm, montage, slow cuts, bars',
+  'cmd:to-beat-nearest': 'music, rhythm, move cuts onto the beat, snap to beat, align to beat, quantise',
   'cmd:duck':
     'lower the music, music too loud, background music, duck, ducking, auto duck, sidechain, side chain, quieter, volume, voice, speech, talk',
   'cmd:loudness':

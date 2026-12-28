@@ -143,6 +143,7 @@ import {
 } from '../library/fault';
 import { filesLoad, lengthOf } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
+import { beatNear } from './beatMarks';
 import {
   chipsOf,
   chipsThatFit,
@@ -794,11 +795,12 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     r.seen = el.scrollTop;
   }, [lanes, opened]);
 
-  /** The frame the blade cuts at for a pointer at frame `f`: the playhead, when that is close by. */
+  /** The frame the blade cuts at for a pointer at frame `f`: the playhead, when that is close by, else a beat. */
   const cutFrame = (f: number): number => {
     const at = Math.round(f);
     const ph = playhead();
-    return ui().snapping && Math.abs(at - ph) * ui().ppf < 8 ? ph : at;
+    if (!ui().snapping) return at;
+    return Math.abs(at - ph) * ui().ppf < 8 ? ph : (beatNear(store(), [at], ui().ppf)?.line ?? at);
   };
 
   /**
@@ -835,14 +837,20 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
    * Snap `edges` (already offset by the raw delta) to nearby cut points and to the playhead at
    * `head`. Returns the correction. `lands` is where something that is dropped begins: a cut between
    * two clips there, or the beginning of a shot, comes before everything else that is near, because
-   * that is where it goes in between them.
+   * that is where it goes in between them. Where nothing of that is near, `onBeat`, the edges somebody
+   * would put on a beat, go to those of the music, but not to those of `still`, which move along.
    */
   const snap = (
     p: Project,
     moving: ReadonlySet<ID>,
     edges: number[],
     disabled: boolean,
-    { head = playhead(), lands }: { head?: number; lands?: Lands } = {},
+    {
+      head = playhead(),
+      lands,
+      onBeat = edges,
+      still = moving,
+    }: { head?: number; lands?: Lands; onBeat?: number[]; still?: ReadonlySet<ID> } = {},
   ): { adjust: number; line: number | null } => {
     if (!ui().snapping || disabled) return { adjust: 0, line: null };
     const threshold = 8 / ui().ppf;
@@ -854,7 +862,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       const s = snapTo(e, pts, threshold);
       if (s !== null && (!best || Math.abs(s - e) < Math.abs(best.adjust))) best = { adjust: s - e, line: s };
     }
-    return best ?? { adjust: 0, line: null };
+    return best ?? beatNear(p, onBeat, ui().ppf, still) ?? { adjust: 0, line: null };
   };
 
   /**
@@ -1080,7 +1088,11 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       clips.flatMap((c) => [c.start + delta, clipEnd(c) + delta]),
       e.shiftKey,
       // Sound alone goes in between nothing, but it changes places with others on its own track.
-      { lands: onto === anchor.trackId || ui().rippleMode || !areSoundAlone(p, clips) ? lands : undefined },
+      {
+        lands: onto === anchor.trackId || ui().rippleMode || !areSoundAlone(p, clips) ? lands : undefined,
+        // What is put on a beat is where a shot begins. With its end too there would be no place in between.
+        onBeat: [leads + delta],
+      },
     );
     delta = Math.max(Math.round(delta + s.adjust), -minStart);
 
@@ -1439,6 +1451,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         // is where the playhead stood before the drag, not where the last move put it.
         const s = snap(p, new Set(d.ids), [edgeFrame + delta], e.shiftKey || d.ripple, {
           head: d.restore,
+          // A song that is trimmed keeps its beats where they are.
+          still: new Set(),
         });
         d.delta = clamp(Math.round(delta + s.adjust), range.min, range.max);
         const trimmed = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
@@ -1473,7 +1487,9 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         for (const id of d.ids)
           for (const other of [adjacentPrev(p, p.clips[id]), adjacentNext(p, p.clips[id])])
             if (other) moving.add(other.id);
-        const s = snap(p, moving, [own.start + by, clipEnd(own) + by], e.shiftKey);
+        const s = snap(p, moving, [own.start + by, clipEnd(own) + by], e.shiftKey, {
+          onBeat: [own.start + by],
+        });
         d.delta = clamp(Math.round(by + s.adjust), range.min, range.max);
         setPreview(slideClips(p, d.ids, d.delta), s.line);
         tellTrim(d, e, { how: 'slide' }, range, (pv) => neighboursPair(pv, d.ids));
@@ -2167,7 +2183,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     const first = !Object.keys(p.clips).length && !Object.keys(p.markers).length;
     let frame = first ? timelineStart(p) : Math.max(0, Math.round(toFrame(x)));
     const snapped = (edges: number[], lands?: Lands) =>
-      first ? { adjust: 0, line: frame } : snap(p, new Set(), edges, false, { lands });
+      first ? { adjust: 0, line: frame } : snap(p, new Set(), edges, false, { lands, onBeat: [frame] });
     /** The lane under the pointer, when it is one of `kind` that something can be dropped on. */
     const target = (kind: Lane['track']['kind']): ID | undefined =>
       lane?.track.kind === kind && !lane.track.locked ? lane.track.id : undefined;

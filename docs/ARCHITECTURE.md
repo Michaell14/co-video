@@ -1590,7 +1590,9 @@ right without listening again, `clipBeats` (`beatPlan.ts`) gives them as frames 
 speed, ramp and reverse, and `planToBeat` moves the cuts between clips onto them: every so many beats
 counted from where the bars begin, or each cut to the nearest beat. Pictures get any length, films what
 their files have. The music stays, and what follows on the track, linked sounds and titles go along.
-`state/beats.ts` of the editor makes steps of all that.
+`state/beats.ts` of the editor makes steps of all that, and `beatCommands.ts` the commands and the menus. The
+lines on a lane are painted by its canvas (`beatMarks.ts`), and what snaps goes by the same list: a beat that
+has no line at this zoom is nothing to snap to, and a cut, a marker or the playhead within reach comes first.
 
 **Captions from a text.** Nobody recognises words here: a text that somebody has is laid along what is said.
 `readScript` (`captionText.ts` in the core) breaks it into words, in languages with and without spaces, and

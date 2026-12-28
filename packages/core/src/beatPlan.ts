@@ -83,6 +83,10 @@ export interface BeatPlan {
   refused: string | null;
 }
 
+/** Said where all is well but that nobody has had the beats of the music marked, or there is none. */
+export const NO_BEATS_UNDER =
+  'No beats are marked in the music under these clips. Mark the beats of the song first.';
+
 /** A partner that ends this much away from its picture, in seconds, is not of the same cut. */
 const TOGETHER = 2;
 
@@ -142,8 +146,7 @@ export function planToBeat(p: Project, request: BeatRequest, leave: ReadonlySet<
       request.every === 'nearest' ? null : countedBeats(inFile, Math.max(1, Math.round(request.every)));
     return heardIn(p, song).map(({ frame, number }) => ({ frame, wanted: !says || says[number] }));
   });
-  if (!beats.length)
-    return none('No beats are marked in the music under these clips. Mark the beats of the song first.');
+  if (!beats.length) return none(NO_BEATS_UNDER);
   const steps = beats.slice(1).map((b, i) => b.frame - beats[i].frame);
   const step = steps.sort((a, b) => a - b)[steps.length >> 1] ?? 1;
   const gap = request.every === 'nearest' ? step : step * request.every;

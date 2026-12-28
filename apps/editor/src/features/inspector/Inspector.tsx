@@ -163,6 +163,7 @@ import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
+import { BeatsRow } from './BeatsRow';
 import { ClearVoiceRow } from './ClearVoiceRow';
 import { LinkedSoundSection } from './LinkedSoundSection';
 import { usePauses } from '../../state/pausesPanel';
@@ -1388,6 +1389,7 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
       </Row>
       <ClearVoiceRow clips={clips} />
       <PausesButton ids={ids} />
+      <BeatsRow clips={clips} />
       <SpeechRow clips={clips} />
       {/* Loudness is measured of a file, and a compound clip has none. */}
       {!clips.some(isCompound) && (

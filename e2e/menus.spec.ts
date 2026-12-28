@@ -129,6 +129,18 @@ test('every menu stands whole in a small window, and so does every one it leads 
   await menuOf(page, 'alone');
   await lookThrough(page, 'three clips');
 
+  // With music under a picture, whose beats are known, there is one entry more, and one that leads on for the music.
+  const { tone } = (await root(page)).clips;
+  await commit(page, [
+    { op: 'updateClip', id: 'tone', patch: { start: 0, duration: 140 } },
+    { op: 'updateAsset', id: tone.assetId!, patch: { beats: { at: [200, 700, 1200, 1700], ones: [0] } } },
+  ]);
+  await select(page, []);
+  for (const id of ['film', 'tone']) {
+    expect(await labels(await menuOf(page, id))).toContain(id === 'film' ? 'Cut to the beat' : 'Beats');
+    await lookThrough(page, `${id} with music`);
+  }
+
   // The longest there is: a compound clip whose sound has come away from it, lying over another clip.
   const made = await group(page, ['film', 'heard'], 'Scene');
   const { trackId } = (await root(page)).clips[made.pic];

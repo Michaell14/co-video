@@ -14,6 +14,7 @@ import {
 import type { Tapped } from '@tandem/engine';
 import type { Session } from '../src/session/session';
 import {
+  beatChoices,
   beatFrames,
   beatsOfFile,
   changeBeats,
@@ -22,6 +23,7 @@ import {
   markBeats,
   songToMark,
   songUnder,
+  theMusic,
   type BeatHost,
 } from '../src/state/beats';
 import { CAPTION_TRACK } from '../src/state/edits';
@@ -110,6 +112,15 @@ const at = (s: BeatHost, id: ID): number[] => {
 };
 
 describe('marking the beats of a song', () => {
+  it('does not listen a second time to a song it knows', async () => {
+    const s = seat('editor', null);
+    found = async () => ({ beats: BEATS });
+    await markBeats(s, 'music');
+    s.store.undo();
+    expect((await markBeats(s, 'music')).said).toBe('Marked 100 beats: 120 beats a minute.');
+    expect(listened).toHaveLength(1);
+  });
+
   it('listens once, keeps them with the file for everybody, and one undo takes them away', async () => {
     const s = seat('editor', null);
     found = async () => ({ beats: BEATS });
@@ -272,5 +283,35 @@ describe('cutting to the beat', () => {
     expect(songToMark(bare, ['one', 'two'])?.id).toBe('music');
     bare.store.commit([{ op: 'updateTrack', id: 'a1', patch: { speech: true } }]);
     expect(songToMark(bare, ['one', 'two'])).toBeNull();
+  });
+
+  it('takes no voice for music, and nothing that is not heard', () => {
+    const bare = seat('editor', null);
+    const music = () => songToMark(bare, ['one', 'two'])?.id ?? null;
+    expect(theMusic(bare.store.get())?.id).toBe('music');
+    bare.store.commit([{ op: 'updateClip', id: 'music', patch: { linkId: 'shot' } }]);
+    expect([music(), theMusic(bare.store.get())]).toEqual([null, null]);
+    bare.store.commit([{ op: 'updateClip', id: 'music', patch: { linkId: null } }]);
+    bare.store.commit([{ op: 'updateTrack', id: 'a1', patch: { muted: true } }]);
+    expect(music()).toBeNull();
+  });
+
+  it('offers as many beats as the bars of the song have', () => {
+    const p = seat().store.get();
+    expect(beatChoices(p, p.clips.music)).toEqual([1, 2, 4, 8]);
+    const waltz = { at: BEATS.at, ones: Array.from({ length: 33 }, (_, k) => 3 * k) };
+    const three = seat('editor', waltz).store.get();
+    expect(beatChoices(three, three.clips.music)).toEqual([1, 3, 6]);
+    expect(beatChoices(p, null)).toEqual([1, 2, 4, 8]);
+  });
+
+  it('is one step with the beats that were marked for it', async () => {
+    const s = seat('editor', null);
+    found = async () => ({ beats: BEATS });
+    await markBeats(s, 'music');
+    expect(cutToBeat(s, { clips: ['one'], every: 4 }, { merge: true }).done).toBe(true);
+    s.store.undo();
+    expect(at(s, 'one')).toEqual([0, 100]);
+    expect(beatsOfFile(s, 'music')).toBeNull();
   });
 });
