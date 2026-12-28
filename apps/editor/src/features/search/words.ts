@@ -183,7 +183,7 @@ export const WORDS: Record<string, string> = {
   'cmd:voiceover': 'microphone, narration, voice, speak, sound recording, dub',
   'cmd:default-transition': 'fade, crossfade, dissolve, blend',
   'cmd:enable': 'hide, mute clip, show, turn off, deactivate',
-  'cmd:unlink': 'separate audio, detach audio, split sound from picture, remove sound',
+  'cmd:unlink': 'separate audio, detach audio, extract audio, split sound from picture, remove sound',
   'cmd:link': 'join picture and sound, attach, group',
   'cmd:linked-selection': 'j cut, l cut, split edit, picture without its sound, sound without its picture',
   'cmd:snapping': 'magnet, stick, align, snap',
@@ -191,7 +191,7 @@ export const WORDS: Record<string, string> = {
   'cmd:prev-keyframe': 'animation, animate',
   'cmd:next-keyframe': 'animation, animate',
   'cmd:edit-curve':
-    'bezier, graph editor, curves, easing, ease in, ease out, smooth movement, interpolation, handles, overshoot, bounce',
+    'bezier, graph editor, curves, easing, ease in, ease out, smooth movement, interpolation, handles, spline, overshoot, bounce',
   'cmd:mark-in': 'start of range, set start, in point, set in point, trim start',
   'cmd:mark-out': 'end of range, set end, out point, set out point, trim end',
   'cmd:play-range': 'play selection, marked range, play range, preview range, only this part',
@@ -300,7 +300,7 @@ export const WORDS: Record<string, string> = {
   'cmd:sample': 'demo, example, try, test video',
 
   'cmd:record':
-    'recording, screencast, webcam, microphone, system audio, desktop audio, capture, tutorial, talking head, reaction',
+    'recording, screencast, webcam, microphone, system audio, desktop audio, capture, tutorial, talking head, reaction, selfie, facecam, film myself',
   'cmd:stop-recording': 'end, finish',
   'cmd:deleted-projects':
     'bin, recycle bin, trash, wastebasket, undelete, restore project, recover, lost project, delete project',
