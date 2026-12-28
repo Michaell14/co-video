@@ -201,6 +201,18 @@ describe('lining clips up by their sound', () => {
     );
   });
 
+  it('does not say what is heard in others that nobody could listen to', () => {
+    const [cam, mic] = [
+      { id: 'cam.mp4', why: 'missing' as const, maybe: null },
+      { id: 'mic.wav', why: 'strange' as const, maybe: null },
+    ];
+    const s = seat();
+    expect(lineUpIn(s, { clips: CLIPS, heard: heard([], [cam, mic]) })).toMatchObject({
+      done: false,
+      said: '“cam.mp4” could not be read, so it has not moved. There is nothing else to line “mic.wav” up with.',
+    });
+  });
+
   it('takes one guess that goes by another, whichever of them it is told first', () => {
     // The first second of cam2 is second 5 of cam, and the first of cam is second 20 of the recorder.
     const cam: Aligned['unsure'][number] = {

@@ -167,7 +167,9 @@ export function lineUpIn(s: LineUpHost, request: LineUpRequest): LinedUp {
 /** Seconds as somebody says them who lines things up: `45 ms`, or `6.5 seconds`. */
 const lasting = (seconds: number): string => {
   const s = Math.abs(seconds);
-  return s < 0.9995 ? `${Math.round(1000 * s)} ms` : `${s.toFixed(1).replace('.0', '')} seconds`;
+  if (s < 0.9995) return `${Math.round(1000 * s)} ms`;
+  const long = s.toFixed(1).replace('.0', '');
+  return `${long} ${long === '1' ? 'second' : 'seconds'}`;
 };
 
 /** A place on the timeline: `1:04`, or `1:02:04`. */
@@ -177,6 +179,10 @@ function place(p: Project, frame: number): string {
   const two = (n: number): string => String(n).padStart(2, '0');
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
+
+/** Whether a file that has no place could be listened to, and was held against the others. */
+const wasCompared = ({ why }: Aligned['unsure'][number]): boolean =>
+  why !== 'missing' && why !== 'silent' && why !== 'short';
 
 /** What was done, and what was not. */
 function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpRequest, room: number): string {
@@ -229,8 +235,15 @@ function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpReq
     else said.push(`Only a part of ${name} is heard in the others, so it has not moved.`);
   }
   const names = listed(strange.map(file));
+  // Where the others are not here or have no sound, nothing is known of what is heard in them.
+  const alone = !heard.groups.length && heard.unsure.filter(wasCompared).length === 1;
   if (strange.length > 1 && !heard.groups.length)
     said.push(`${names} have not heard the same thing, so nothing has moved.`);
-  else if (strange.length) said.push(`What is heard in ${names} is not heard in the others.`);
+  else if (strange.length)
+    said.push(
+      alone
+        ? `There is nothing else to line ${names} up with.`
+        : `What is heard in ${names} is not heard in the others.`,
+    );
   return said.join(' ') || 'There is nothing to line up here.';
 }
