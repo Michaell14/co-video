@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ASSET_DEFAULTS,
+  DEFAULT_PAUSES,
   makeClip,
   makeTrack,
   ProjectStore,
@@ -9,6 +10,7 @@ import {
   type ID,
   type Spans,
 } from '@tandem/core';
+import { listen } from '../src/state/hearCommands';
 import { firstAfter } from '../src/features/timeline/pauseMarks';
 import type { Session } from '../src/session/session';
 import {
@@ -20,7 +22,13 @@ import {
   usePauses,
 } from '../src/state/pausesPanel';
 import { useUI } from '../src/state/ui';
+import { toast } from '../src/ui/core';
 import { compound } from './compound-stage';
+
+vi.mock('../src/ui/core', async (original) => ({
+  ...(await original<typeof import('../src/ui/core')>()),
+  toast: vi.fn(),
+}));
 
 /** Somebody who talks in the seconds 0 to 2, 4 to 6 and 9 to 12 of a file. */
 const TALK: Spans = [
@@ -197,6 +205,22 @@ describe('listening for the panel', () => {
     s.store.look(seq);
     expect(await first).toBe(false);
     expect(left).toEqual([['talk']]);
+  });
+
+  it('says what came of it where the panel is not on the screen by then', async () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    vi.mocked(toast).mockClear();
+    const { s, heard } = seat(false);
+    // The first shot ends a second after its last word.
+    openPauses(s, { clips: ['audio0'] });
+    usePauses.setState({ shortest: 1.5 });
+    const done = listen(s);
+    await Promise.resolve();
+    heard();
+    await done;
+    vi.unstubAllGlobals();
+    usePauses.setState({ shortest: DEFAULT_PAUSES.shortest });
+    expect(vi.mocked(toast).mock.lastCall![0]).toBe('No pause here is longer than 1.5 seconds.');
   });
 
   it('ends with the pauses known', async () => {
