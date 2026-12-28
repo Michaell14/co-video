@@ -19,6 +19,7 @@ import {
   addCompoundToTimeline,
   changeFrameRate,
   duplicateSequence,
+  hideArea,
   makeClip,
   makeCompound,
   makeEffect,
@@ -35,6 +36,7 @@ import {
   tracksOf,
   viewOf,
   withLook,
+  withoutMask,
 } from '../src';
 import type { Edit, Grade, ID, Keyframe, Project, TextProps, Track, TrackDuck } from '../src';
 import { type Rnd, int, pick, randomProject, resetIds, seeded } from './compound-random';
@@ -100,10 +102,33 @@ function ofLooks(doc: Y.Doc): string[] {
   return out;
 }
 
+/** What a document holds that code from before layout 5 shows without covering what it covers. */
+function ofMoving(doc: Y.Doc): string[] {
+  const out: string[] = [];
+  const isHidden = (e: unknown): boolean => (e as { type?: unknown } | null)?.type === 'hideArea';
+  doc.getMap('clips').forEach((clip, id) => {
+    if (!(clip instanceof Y.Map)) return;
+    const { effects, keyframes, text } = clip.toJSON();
+    if (text?.words || (text?.spoken?.style ?? 'together') !== 'together') out.push(`the words of ${id}`);
+    if (clip.get('text.words') || (clip.get('text.spoken.style') ?? 'together') !== 'together')
+      out.push(`what is set of the words of ${id}`);
+    if (Object.keys(keyframes ?? {}).some((path) => path.startsWith('mask:'))) out.push(`the mask of ${id}`);
+    if (Array.isArray(effects) && effects.some(isHidden)) out.push(`what is hidden in ${id}`);
+    for (const [key, value] of clip.entries())
+      if (value && (key.startsWith('kf.mask:') || (key.startsWith('fx.') && isHidden(value))))
+        out.push(`${key} of ${id}`);
+  });
+  return out;
+}
+
 /** What `doc` holds that takes a higher layout to read than `says`, the one it says it is of. */
 function unsaid(doc: Y.Doc, inside: ReadonlySet<ID>, says: unknown): string[] {
   const reads = (layout: number): boolean => typeof says === 'number' && says >= layout;
-  return [...(reads(SETTINGS_SCHEMA) ? [] : ofLayout(doc, inside)), ...(reads(4) ? [] : ofLooks(doc))];
+  return [
+    ...(reads(SETTINGS_SCHEMA) ? [] : ofLayout(doc, inside)),
+    ...(reads(4) ? [] : ofLooks(doc)),
+    ...(reads(5) ? [] : ofMoving(doc)),
+  ];
 }
 
 /** The changes made to a project, in the order they were made, and by whom. */
@@ -740,6 +765,112 @@ describe('a receiver of something that takes the layout after that of own keys',
       expect(holdReceivers(history)).toBeGreaterThan(0);
     }
   });
+});
+
+const LINE = [
+  { t: 0, v: 0.2, e: 'linear' as const },
+  { t: 9, v: 0.8, e: 'linear' as const },
+];
+/** A mask on v2a, which every build reads. */
+const masked: Edit = { op: 'updateClip', id: 'v2a', patch: { mask: { ...DEFAULT_MASK } } };
+/** Has the mask of v2a move, beside whatever keyframes there are. */
+const moving = (s: ProjectStore): void =>
+  s.commit([
+    {
+      op: 'updateClip',
+      id: 'v2a',
+      patch: { keyframes: { ...s.get().clips.v2a.keyframes, 'mask:x': LINE } },
+    },
+  ]);
+const hiding = (s: ProjectStore): void => s.commit(hideArea(s.get(), 'v2a', 110).edits);
+
+/** The ways something comes to be written that takes layout 5. */
+const MOVING: Record<string, (s: ProjectStore, other: ProjectStore, seq: ID) => void> = {
+  'having a mask move': (s) => {
+    s.commit([masked]);
+    moving(s);
+  },
+  'having a mask move on a clip with a keyframe of somebody else': (s, other) => {
+    other.commit([masked, { op: 'updateClip', id: 'v2a', patch: { keyframes: { opacity: LINE } } }]);
+    sync(s, other);
+    moving(s);
+  },
+  'having one move, taking that back and doing it again': (s) => {
+    s.commit([masked]);
+    moving(s);
+    s.undo();
+    s.redo();
+  },
+  'taking a mask off that moves, and taking that back': (s, other) => {
+    other.commit([masked]);
+    moving(other);
+    sync(s, other);
+    s.commit([{ op: 'updateClip', id: 'v2a', patch: withoutMask(s.get().clips.v2a) }]);
+    s.undo();
+  },
+  'pasting a clip with a mask that moves into a compound clip': (s, _, seq) => {
+    s.look(seq);
+    const clip = { ...s.get().clips.v1a, mask: DEFAULT_MASK, keyframes: { 'mask:y': LINE } };
+    s.commit(pasteClips(s.get(), [clip], 300).edits);
+  },
+  'hiding an area': (s) => hiding(s),
+  'hiding an area on a clip that has a look': (s, other) => {
+    look(other, 'goldenHour');
+    sync(s, other);
+    hiding(s);
+  },
+  'hiding an area on a clip that has an effect with keys of its own': (s, other) => {
+    other.commit([{ op: 'updateClip', id: 'v2a', patch: { effects: [makeEffect('gaussianBlur')!] } }]);
+    sync(s, other);
+    hiding(s);
+  },
+  'splitting a clip in which somebody else has hidden an area': (s, other) => {
+    hiding(other);
+    sync(s, other);
+    s.commit(splitClips(s.get(), ['v2a'], 110).edits);
+  },
+  'having the words of a title light up': (s) => {
+    title(s, {});
+    retitle(s, { spoken: { style: 'light', color: '#ffd60a' } });
+  },
+  'having them light up on a title that is new': (s) =>
+    title(s, { grow: 'up', spoken: { style: 'one', color: '#ffffff' } }),
+  'saying when each word of a title of somebody else is spoken': (s, other) => {
+    title(other, {});
+    sync(s, other);
+    retitle(s, { words: [[0, 'Your']] });
+  },
+  'opening a project file with a hidden area': (s) => {
+    const p = s.root();
+    const v2a = { ...p.clips.v2a, effects: [makeEffect('hideArea')!] };
+    s.replaceAll(parseProjectFile(serializeProject({ ...p, clips: { ...p.clips, v2a } }))!);
+  },
+};
+
+describe('a receiver of a mask that moves, an area that is hidden or words that light up', () => {
+  for (const [way, work] of Object.entries(MOVING)) {
+    it(`has nothing of it before it knows that it does: ${way}`, () => {
+      // With somebody in the project who has said 4 already, on whose number the higher one is put.
+      for (const [one, two] of [
+        [20, 40],
+        [40, 20],
+      ]) {
+        const { author, history } = laidOut();
+        const maker = next(author, 30, history);
+        const seq = group(maker);
+        maker.commit([{ op: 'updateClip', id: 'v1a', patch: { fit: 'blur' } }]);
+        expect(schemaOf(maker.doc)).toBe(4);
+        const s = next(maker, one, history);
+        work(s, next(maker, two, history), seq);
+        expect(ofMoving(s.doc).length).toBeGreaterThan(0);
+        expect(schemaOf(s.doc)).toBe(5);
+        expect(holdReceivers(history)).toBeGreaterThan(0);
+        const version = fork(author, 60);
+        version.replaceAll(fork(s, 50).root());
+        expect(schemaOf(version.doc)).toBe(5);
+      }
+    });
+  }
 });
 
 describe('the number of the layout', () => {

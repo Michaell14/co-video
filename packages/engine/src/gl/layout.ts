@@ -90,9 +90,12 @@ export function layoutLayer(
   };
 }
 
-/** `L` as it is drawn between its entrance and its exit: without the animation it comes and goes with. */
+/**
+ * `L` as it is drawn between its entrance and its exit: without the animation it comes and goes with,
+ * and with all of its words, none of them apart from the others.
+ */
 export function layerAtRest(L: ClipLayer): ClipLayer {
-  return L.anim === IDENTITY_ANIM ? L : { ...L, anim: IDENTITY_ANIM };
+  return L.anim === IDENTITY_ANIM && L.word === null ? L : { ...L, anim: IDENTITY_ANIM, word: null };
 }
 
 /** `layer` with the clip `id` at rest (see `layerAtRest`), on either side of a transition too. */

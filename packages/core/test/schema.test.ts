@@ -12,6 +12,7 @@ import {
   DEFAULT_EQ,
   DEFAULT_GRADE,
   DEFAULT_MASK,
+  DEFAULT_STEADY,
   DEFAULT_SETTINGS,
   DEFAULT_SHAPE,
   DEFAULT_TEXT,
@@ -125,6 +126,17 @@ describe('the layout a value takes', () => {
     expect(asks('clips', 'text.content', 'Hello', { text: { ...DEFAULT_TEXT, grow: 'up' } })).toBe(3);
   });
 
+  it('is 5 for a title whose words are shown as they are spoken, and for one that has times for them', () => {
+    const spoken = { style: 'box', color: '#ff0000' };
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, spoken })).toBe(5);
+    expect(asks('clips', 'text', { ...DEFAULT_TEXT, grow: 'up', words: [[0, 'Hello']] })).toBe(5);
+    expect(asks('clips', 'text.spoken.style', 'one')).toBe(5);
+    expect(asks('clips', 'text.words', [[0, 'Hello']])).toBe(5);
+    expect(asks('clips', 'text.spoken.style', 'together')).toBe(3);
+    expect(asks('clips', 'text.spoken.color', '#ff0000')).toBe(3);
+    expect(asks('clips', 'text.words', null)).toBe(3);
+  });
+
   it('is 4 for a transition on a sound, and not for one on a picture or for none', () => {
     const fade = makeTransition('dissolve', 6);
     for (const key of ['transIn', 'transOut']) {
@@ -168,6 +180,41 @@ describe('the layout a value takes', () => {
     }
   });
 
+  it('is 5 for a mask that moves, and not for keyframes of anything else', () => {
+    expect(SCHEMA_VERSION).toBe(5);
+    const kfs = [{ t: 0, v: 0.2, e: 'linear' }];
+    for (const key of ['x', 'y', 'w', 'h', 'rotation']) {
+      expect(asks('clips', 'keyframes', { opacity: kfs, [`mask:${key}`]: kfs }), key).toBe(5);
+      expect(asks('clips', `kf.mask:${key}`, kfs), key).toBe(5);
+      // Keyframes that were taken away again.
+      expect(asks('clips', 'keyframes', { [`mask:${key}`]: [] }), key).toBe(1);
+      expect(asks('clips', `kf.mask:${key}`, null), key).toBe(3);
+    }
+    expect(asks('clips', 'keyframes', { opacity: kfs, 'fx:a:x': kfs, 'mask:feather': kfs })).toBe(1);
+    expect(asks('clips', 'kf.fx:a:x', kfs)).toBe(3);
+    // A mask that stays where it is was there from the start.
+    expect(asks('clips', 'mask', DEFAULT_MASK)).toBe(1);
+  });
+
+  it('is 5 for an area that is hidden, whatever else the clip has', () => {
+    const hidden = makeEffect('hideArea')!;
+    const blur = makeEffect('gaussianBlur')!;
+    for (const effects of [[hidden], [blur, hidden], [LOOK, hidden], [hidden, LOOK]])
+      expect(asks('clips', 'effects', effects)).toBe(5);
+    expect(asks('clips', `fx.${hidden.id}`, hidden)).toBe(5);
+    expect(asks('clips', `fx.${hidden.id}`, null)).toBe(3);
+  });
+
+  it('is 5 for a clip whose shaking is taken out, and not while that is switched off', () => {
+    const steady = { ...DEFAULT_STEADY, path: 'AgAA' };
+    expect(asks('clips', 'steady', steady)).toBe(5);
+    expect(asks('clips', 'steady', { ...steady, enabled: false })).toBe(1);
+    expect(asks('clips', 'steady', null)).toBe(1);
+    expect(asks('clips', 'steady.enabled', true)).toBe(5);
+    expect(asks('clips', 'steady.enabled', false)).toBe(3);
+    expect(asks('clips', 'steady.strength', 0.5)).toBe(5);
+  });
+
   it('is the first for what a file says of itself: until when it has a picture and a sound, and its age', () => {
     // A build that does not read it shows the last frame and plays silence there all the same.
     const ends = { videoEnds: 20, audioEnds: 21.5, recordedAt: 1, partUnread: true };
@@ -179,7 +226,21 @@ describe('the layout a value takes', () => {
   });
 
   it('is found for anything that can stand in a document', () => {
-    const odd = [undefined, null, 0, NaN, '', 'blur', true, [], [null], [LOOK, 7], {}, { type: 'look' }];
+    const odd: unknown[] = [
+      undefined,
+      null,
+      0,
+      NaN,
+      '',
+      'blur',
+      true,
+      [],
+      [null],
+      [LOOK, 7],
+      {},
+      { type: 'look' },
+    ];
+    odd.push({ type: 'hideArea' }, [{ type: 'hideArea' }], { 'mask:x': [0] }, { 'mask:x': 1 });
     const keys = [
       'fit',
       'effects',
@@ -189,6 +250,9 @@ describe('the layout a value takes', () => {
       'fx.look',
       'fx.',
       'fx.a.params.',
+      'keyframes',
+      'kf.',
+      'kf.mask:x',
       'transIn',
       'seqId',
       'trackId',
@@ -259,6 +323,19 @@ describe('the layout a project takes', () => {
       after(blurred, { op: 'updateClip', id: 'v1a', patch: { clearVoice: 60 } }),
     );
     expect([1, 2, 4, 5].map((reads) => opens(clear, reads))).toEqual([false, false, false, true]);
+    // A build that shows all of that and lets no mask move is out there as well.
+    const line = [
+      { t: 0, v: 0.2, e: 'linear' as const },
+      { t: 9, v: 0.8, e: 'linear' as const },
+    ];
+    const patch = { mask: { ...DEFAULT_MASK }, keyframes: { 'mask:x': line } };
+    const moving = after({ op: 'updateClip', id: 'v1a', patch });
+    const moves = serializeProject(moving);
+    expect([1, 2, 4, 5].map((reads) => opens(moves, reads))).toEqual([false, false, false, true]);
+    expect(parseProjectFile(moves)).toEqual(moving);
+    expect(
+      opens(serializeProject(after({ op: 'updateClip', id: 'v1a', patch: { mask: patch.mask } })), 1),
+    ).toBe(true);
     // And this build does the same with what comes after it.
     const later = text.replace('"schema":4', `"schema":${FILE_SCHEMA + 1}`);
     expect(parseProjectFile(later)).toBeNull();

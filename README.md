@@ -333,7 +333,7 @@ at the same time.
 - **20 looks** — finished styles from everyday to vintage and black and white, shown on your own
   picture, with one strength. Rest on one to try it on in the viewer, press to keep it, and give it
   to all clips with one press more. It lies over your grade and leaves that as it is
-- **50 GPU effects** — blurs, glow, sharpen, clarity, chroma and luma keys, film grain, VHS, CRT,
+- **51 GPU effects** — blurs, glow, sharpen, clarity, chroma and luma keys, film grain, VHS, CRT,
   glitch, halftone, lens distortion, kaleidoscope, drop shadow, outline and more
 - **25 transitions** — dissolves, wipes, pushes, cross zoom, whip pan, film burn, glitch… Where a
   clip has too little of its file beyond the cut, its last or first frame is repeated; the timeline

@@ -41,6 +41,7 @@ import {
   DEFAULT_MASK,
   DEFAULT_SETTINGS,
   DEFAULT_SHAPE,
+  DEFAULT_STEADY,
   DEFAULT_TEXT,
   DEFAULT_TRACK_HEIGHT,
   FILE_SCHEMA,
@@ -54,8 +55,9 @@ import {
   mainSequence,
   starterTracks,
 } from './defaults';
-import { getEffectDef, type ParamDef } from './effects';
-import { conformEasing } from './keyframes';
+import { getEffectDef, isHiding, type ParamDef } from './effects';
+import { conformEasing, evalKeyframes } from './keyframes';
+import { areasKept } from './ops';
 import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
 import { clipEnd, inStep } from './query';
 import { conformRamp } from './ramp';
@@ -420,6 +422,14 @@ const sequenceId: Reader = (v) => {
     : undefined;
 };
 
+/** The words of a title with their frames. Which of them the text still has is seen when they are shown. */
+const readWords: Reader = (v) =>
+  Array.isArray(v)
+    ? conformList(v, (w) =>
+        Array.isArray(w) && w.length === 2 && isNum(w[0]) && typeof w[1] === 'string' ? w : undefined,
+      )
+    : undefined;
+
 const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
   assetId: strOrNull,
   ramp: conformRamp,
@@ -448,6 +458,7 @@ const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
   pan: balance,
   clearVoice: within(0, 100),
   mask: nullable(shaped(DEFAULT_MASK, { type: oneOf({ rect: true, ellipse: true }) })),
+  steady: nullable(shaped(DEFAULT_STEADY, { strength: within(0, 1), zoom: within(1, 2) })),
   keyframes: readKeyframes,
   transIn: readTransition,
   transOut: readTransition,
@@ -474,6 +485,11 @@ const CLIP_READERS: Readers<typeof CLIP_DEFAULTS> = {
         opacity: fraction,
       }),
       bg: shaped(DEFAULT_TEXT.bg, { color, opacity: fraction, padX: extent, padY: extent, radius: extent }),
+      spoken: shaped(DEFAULT_TEXT.spoken, {
+        style: oneOf({ together: true, light: true, box: true, one: true }),
+        color,
+      }),
+      words: nullable(readWords),
     }),
   ),
   shape: nullable(
@@ -1091,6 +1107,29 @@ function heldAtRate(key: string, value: unknown, k: number): { now: unknown; the
     return key === field ? whole : settingsOf(field, whole).get(key);
   };
   return { now: under(clip), then: under(clipAtRate(clip, k)) };
+}
+
+/**
+ * Whether the way of a hidden area `is` the one it `was`, at a frame rate `k` times that one. A change of
+ * rate sets such a way anew (`areasKept`), so its keyframes are others: what counts is that at every frame
+ * the area is where it was within a frame of that moment, give or take `most`.
+ */
+function sameWay(was: readonly Keyframe[], is: readonly Keyframe[], k: number, most: number): boolean {
+  if (was.length < 2 || is.length < 2) return false;
+  const room = 1 + 1 / k;
+  const first = Math.floor(Math.min(is[0].t, was[0].t * k));
+  const last = Math.ceil(Math.max(is[is.length - 1].t, was[was.length - 1].t * k));
+  for (let t = first; t <= last; t++) {
+    const v = evalKeyframes(is, t);
+    let [low, high] = [Infinity, -Infinity];
+    for (let u = t / k - room; u <= t / k + room + 1e-9; u += room / 4) {
+      const there = evalKeyframes(was, u);
+      low = Math.min(low, there);
+      high = Math.max(high, there);
+    }
+    if (v < low - most || v > high + most) return false;
+  }
+  return true;
 }
 
 /**
@@ -2373,7 +2412,16 @@ export class ProjectStore {
     if (map._item?.parent !== this.yClips) return false;
     if (isNested(fieldOf(key))) {
       const taken = heldAtRate(key, was, k);
-      return taken !== null && deepEqual(taken.then, heldAtRate(key, is, 1)?.now);
+      const now = heldAtRate(key, is, 1)?.now;
+      if (taken === null || deepEqual(taken.then, now)) return taken !== null;
+      const path = key.slice(key.indexOf('.') + 1);
+      const hidden = this.allClips.get(map._item.parentSub as ID)?.effects.filter(isHiding);
+      return (
+        !!hidden?.some((e) => path.startsWith(`fx:${e.id}:`)) &&
+        Array.isArray(taken.now) &&
+        Array.isArray(now) &&
+        sameWay(taken.now as Keyframe[], now as Keyframe[], k, path.endsWith(':turn') ? 1 : 0.009)
+      );
     }
     const holding = (value: unknown): Clip | null =>
       readClip('', { trackId: '', type: 'video', [key]: value });
@@ -2737,7 +2785,9 @@ export class ProjectStore {
         const stale = (key: string): boolean =>
           fields === true || fields.has(key) || (!!placed && PLACEMENT.has(key));
         const at = clipAtFps(placed ?? c, was, now);
-        writes.push(() => this.nestedAtRate(id, back, (key) => fields === true || fields.has(key)));
+        // Seen from its other end a clip that goes backwards needs a length that is right for its rate.
+        const areas = fields === true || !c.reverse ? this.areasAtRate(c, at, was) : null;
+        writes.push(() => this.nestedAtRate(id, back, (key) => fields === true || fields.has(key), areas));
         give(id, retimed(placed ?? c, back, at, stale));
         // The clip as the step gave it back, at the step's rate: what it did not put back stands
         // for what it had left there. Where somebody has set that since, the two of them have made
@@ -2781,12 +2831,18 @@ export class ProjectStore {
         const fields = written.clips.get(c.id);
         if (fields === true) continue;
         const unmoved: Partial<Clip> = clipAtRate(c, 1 / rest);
+        const areas = fields && c.reverse ? null : this.areasAtRate(c, clipAtRate(c, rest), left);
         writes.push(() =>
-          this.nestedAtRate(c.id, rest, (key, value) => {
-            if (fields?.has(key)) return false;
-            const before = heldAtRate(key, value, 1 / rest);
-            return before !== null && !deepEqual(before.now, before.then);
-          }),
+          this.nestedAtRate(
+            c.id,
+            rest,
+            (key, value) => {
+              if (fields?.has(key)) return false;
+              const before = heldAtRate(key, value, 1 / rest);
+              return before !== null && !deepEqual(before.now, before.then);
+            },
+            areas,
+          ),
         );
         const patch = retimed(
           c,
@@ -2972,7 +3028,7 @@ export class ProjectStore {
       if (k === 'id' || v === undefined) continue;
       if (skipDefaults && k in skipDefaults && deepEqual(skipDefaults[k], v)) continue;
       layout = Math.max(layout, this.layoutOf(map, k, v, field));
-      m.set(k, v);
+      m.set(k, k === 'text' ? titleWritten(v) : v);
     }
     this.sayLayout(layout);
     // Only now is anything of it in the document, behind what `sayLayout` has written.
@@ -3184,7 +3240,7 @@ export class ProjectStore {
     for (const [k, v] of Object.entries(patch)) {
       if (k === 'id' || v === undefined) continue;
       if (isNested(k)) {
-        if (retiming && map === this.yClips) this.takeAcross(id, k, retiming);
+        if (retiming && map === this.yClips) this.takeAcross(id, k, v, retiming);
         this.patchNested(map, m, k, v);
         continue;
       }
@@ -3203,6 +3259,7 @@ export class ProjectStore {
   private patchNested(map: Y.Map<Y.Map<unknown>>, m: ValueMap, field: string, value: unknown): void {
     const flat = m.toJSON();
     const read = FIELD_READERS[field] as Reader;
+    if (field === 'text') value = titleWritten(value);
     let writes = settingWrites(flat, field, value, read);
     for (const [key, v] of writes.set) this.sayLayout(this.layoutOf(map, key, v, (name) => m.get(name)));
     // Code from before there were own keys may be writing here too, and must not miss any of it.
@@ -3220,26 +3277,56 @@ export class ProjectStore {
    * would be left at the old rate: whoever takes back the length they gave the animation of a title
    * would get the one from before as a number of frames that was meant for other frames.
    */
-  private takeAcross(id: ID, field: string, { k, across }: Retiming): void {
+  private takeAcross(id: ID, field: string, value: unknown, { k, across }: Retiming): void {
     const name = `${field} ${id}`;
     if (across.has(name)) return;
     across.add(name);
-    this.nestedAtRate(id, k, (key) => fieldOf(key) === field);
+    // The way of a hidden area is set anew there. It is written once: an undo of whoever made it goes from
+    // their value to the one that stands in its place, and must not find another in between.
+    const areas = field === 'keyframes' ? (value as Clip['keyframes']) : null;
+    this.nestedAtRate(id, k, (key) => fieldOf(key) === field, areas);
+  }
+
+  /**
+   * The keyframes of the clip `c`, which is at the frame rate `from`, `at` the present one, with the areas
+   * hidden in it on their pictures. Null when nothing is hidden in it.
+   */
+  private areasAtRate(c: Clip, at: Partial<Clip>, from: Fps): Clip['keyframes'] | null {
+    if (!c.effects.some(isHiding)) return null;
+    const { project } = this;
+    const then = { ...project, settings: { ...project.settings, ...from } };
+    return areasKept(then, c, { ...c, ...at }, project);
   }
 
   /**
    * Take what the map of a clip holds inside nested values to a frame rate `k` times the one it is
    * at, each value under the key it stands under, also one that another lies over. `pick` says which.
+   * `areas` are the keyframes of the clip there: those of the areas hidden in it are taken from them.
    */
-  private nestedAtRate(id: ID, k: number, pick: (key: string, value: unknown) => boolean): void {
+  private nestedAtRate(
+    id: ID,
+    k: number,
+    pick: (key: string, value: unknown) => boolean,
+    areas: Clip['keyframes'] | null = null,
+  ): void {
     const m = this.yClips.get(id);
     if (!(m instanceof Y.Map)) return;
+    const hidden = areas ? (this.allClips.get(id)?.effects.filter(isHiding) ?? []) : [];
+    const area = (path: string): Keyframe[] | undefined =>
+      hidden.some((e) => path.startsWith(`fx:${e.id}:`)) ? areas?.[path] : undefined;
     for (const [key, value] of Object.entries(m.toJSON())) {
       if (value === null || !isNested(fieldOf(key)) || !pick(key, value)) continue;
       const held = heldAtRate(key, value, k);
-      if (!held || deepEqual(held.now, held.then)) continue;
+      if (!held) continue;
+      if (hidden.length && key === 'keyframes') {
+        const all = Object.entries(held.then as Clip['keyframes']);
+        const over = (path: string): boolean => m.has(`kf.${path}`);
+        held.then = Object.fromEntries(all.map(([path, kfs]) => [path, (!over(path) && area(path)) || kfs]));
+      } else if (hidden.length && fieldOf(key) === 'keyframes')
+        held.then = area(key.slice(key.indexOf('.') + 1)) ?? held.then;
+      if (deepEqual(held.now, held.then)) continue;
       this.sayLayout(this.layoutOf(this.yClips, key, held.then, (name) => m.get(name)));
-      m.set(key, held.then);
+      m.set(key, key === 'text' ? titleWritten(held.then) : held.then);
     }
   }
 
@@ -3624,8 +3711,8 @@ export function serializeProject(project: Project): string {
 }
 
 /**
- * The clips of a sequence as a file holds them, an ordinary clip without the field that says it
- * shows no sequence, and one whose sound is as it is in its file without the one for Clear voice.
+ * The clips of a sequence as a file holds them, an ordinary clip without the fields that say it
+ * shows no sequence, that nothing was done against its shaking, and that its sound is as in its file.
  *
  * Saving writes every clip of the project. The fields are not taken off the copy but set to undefined,
  * which JSON leaves out: V8 copies an object whole in one move, and one with a field left out
@@ -3635,9 +3722,25 @@ function clipsInFile(record: Readonly<Record<ID, Clip>>): Record<ID, object> {
   const clips: Record<ID, object> = {};
   for (const id of Object.keys(record)) {
     const clip = record[id];
-    clips[id] = { ...clip, seqId: clip.seqId ?? undefined, clearVoice: clip.clearVoice || undefined };
+    clips[id] = {
+      ...clip,
+      seqId: clip.seqId ?? undefined,
+      steady: clip.steady ?? undefined,
+      clearVoice: clip.clearVoice || undefined,
+      text: titleWritten(clip.text),
+    };
   }
   return clips;
+}
+
+/**
+ * A title as it is written to the document and to a file: as it always was, unless its words are shown
+ * as they are spoken. One that says nothing of them is read as having the neutral settings.
+ */
+function titleWritten(text: unknown): unknown {
+  if (!isObj(text) || text.words !== null || !deepEqual(text.spoken, DEFAULT_TEXT.spoken)) return text;
+  const { spoken: _, words: __, ...rest } = text;
+  return rest;
 }
 
 /** A track as a file holds it: without its sequence, and without what nobody has set (`TRACK_DEFAULTS`). */

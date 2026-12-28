@@ -214,6 +214,23 @@ export function frameOfMedia(clip: Clip, m: number, p: Project): number {
   return (m - clip.sourceIn) / sourcePerFrame(clip, p);
 }
 
+/**
+ * A frame of a file that begins this soon after a moment (seconds) is the one that is seen at it: times in
+ * a file and in a proxy of it are rounded by different measures. The engine reckons with the same.
+ */
+export const NEARLY = 0.002;
+
+/**
+ * The clip-local frame at which a clip begins to show the frame of its file that begins at `at` (seconds
+ * of the file). In slow motion that frame is seen for several of the clip's. Going backwards it is the
+ * last of them, which lies next to `at` as the first does going forwards.
+ */
+export function frameOfPicture(clip: Clip, at: number, p: Project): number {
+  const u = frameOfMedia(clip, at, p);
+  const from = Math.ceil(u - Math.min(0.5, u - frameOfMedia(clip, at - NEARLY, p)));
+  return clip.reverse ? clip.duration - 1 - from : from;
+}
+
 /** The stretch of media a clip covers, in seconds: from its in point to the end of its last frame. */
 export function sourceSpan(clip: Clip, p: Project): { in: number; out: number } {
   return { in: clip.sourceIn, out: mediaAt(clip, clip.duration, p) };

@@ -13,6 +13,7 @@ import {
   applyEasing,
   getEffectDef,
   LOOK_ID,
+  maskPath,
   type Clip,
   type Easing,
   type ID,
@@ -75,6 +76,11 @@ const PAIRS: Record<string, { group: string; one: string }> = {
   cropB: { group: 'Crop', one: 'Crop bottom' },
   volume: { group: 'Volume', one: 'Volume' },
   pan: { group: 'Pan', one: 'Pan' },
+  [maskPath('x')]: { group: 'Mask position', one: 'Mask X' },
+  [maskPath('y')]: { group: 'Mask position', one: 'Mask Y' },
+  [maskPath('w')]: { group: 'Mask size', one: 'Mask width' },
+  [maskPath('h')]: { group: 'Mask size', one: 'Mask height' },
+  [maskPath('rotation')]: { group: 'Mask rotation', one: 'Mask rotation' },
 };
 
 /** What a property is chosen under: position in both directions is one thing, a setting of an effect another. */

@@ -2371,6 +2371,11 @@ export class Session {
     return link;
   }
 
+  /** The project was left. What comes into it from now on is kept nowhere. */
+  get left(): boolean {
+    return this.destroyed;
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     // Known while the connection is there to say so. Of what is `unsaved` the person was asked.

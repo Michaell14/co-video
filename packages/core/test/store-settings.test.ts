@@ -9,6 +9,7 @@ import {
   DEFAULT_GRADE,
   DEFAULT_MASK,
   DEFAULT_SHAPE,
+  DEFAULT_STEADY,
   DEFAULT_TEXT,
   FLAT_CURVE,
   IDENTITY_CURVE,
@@ -674,9 +675,10 @@ describe('the keys of the settings', () => {
           'stroke.enabled stroke.color stroke.width ' +
           'shadow.enabled shadow.color shadow.blur shadow.x shadow.y shadow.opacity ' +
           'bg.enabled bg.color bg.opacity bg.padX bg.padY bg.radius ' +
-          'animIn.type animIn.duration animOut.type animOut.duration',
+          'animIn.type animIn.duration animOut.type animOut.duration spoken.style spoken.color words',
       ),
     );
+    expect(keys('steady', DEFAULT_STEADY)).toEqual(under('steady', 'enabled strength zoom path of'));
     expect(keys('mask', DEFAULT_MASK)).toEqual(under('mask', 'type x y w h rotation feather radius invert'));
     expect(keys('shape', DEFAULT_SHAPE)).toEqual(
       under(
@@ -1045,7 +1047,10 @@ describe('a project from before settings had keys of their own', () => {
   ) as { start: string; work: string; project: { clips: Record<ID, Clip>; tracks: Record<ID, Track> } };
   const bytes = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, 'base64'));
   // What a title says of itself only now, as it is for one that does not say it.
-  for (const c of Object.values(BEFORE.project.clips)) if (c.text) c.text = { ...DEFAULT_TEXT, ...c.text };
+  for (const c of Object.values(BEFORE.project.clips)) {
+    if (c.text) c.text = { ...DEFAULT_TEXT, ...c.text };
+    c.steady ??= null;
+  }
 
   it('reads as it did, and is not written to for being opened', () => {
     const s = open(9);

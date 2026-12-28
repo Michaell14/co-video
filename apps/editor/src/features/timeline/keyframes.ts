@@ -1,5 +1,5 @@
 /** Moving and removing keyframes on the timeline, where a clip shows all of its paths as one row of marks. */
-import { removeKeyframeAt, writeProp, type Clip, type Keyframe } from '@tandem/core';
+import { maskKeyOf, removeKeyframeAt, writeProp, type Clip, type Keyframe } from '@tandem/core';
 
 /**
  * Whether the clip has what the keyframes at `path` move. An effect that one person removes while
@@ -7,7 +7,9 @@ import { removeKeyframeAt, writeProp, type Clip, type Keyframe } from '@tandem/c
  * otherwise.
  */
 export const isAnimatable = (clip: Clip, path: string): boolean =>
-  !path.startsWith('fx:') || clip.effects.some((fx) => path.startsWith(`fx:${fx.id}:`));
+  maskKeyOf(path)
+    ? !!clip.mask
+    : !path.startsWith('fx:') || clip.effects.some((fx) => path.startsWith(`fx:${fx.id}:`));
 
 /** The times, in frames from the clip's start, at which the clip has a keyframe on any path. */
 export function keyframeTimes(clip: Clip): number[] {

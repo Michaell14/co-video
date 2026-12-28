@@ -4,7 +4,8 @@
  * Output is always produced at the current render resolution so type stays crisp at 8K and cheap at
  * quarter-res preview. Results are cached by a content key; the compositor uploads them as textures.
  */
-import type { Clip, ShapeProps, TextProps } from '@tandem/core';
+import { type Clip, type ShapeProps, type TextProps, wordsOf } from '@tandem/core';
+import { runsOf } from './bidi';
 
 type AnyCanvas = OffscreenCanvas | HTMLCanvasElement;
 type Ctx2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
@@ -79,6 +80,12 @@ export function titleFonts(texts: Iterable<TextProps>): Promise<void> | null {
   return Promise.all(loads).then(() => undefined);
 }
 
+/** A colour of the model as red, green, blue and how opaque it is, each from 0 to 1. */
+export function rgba(hex: string): [number, number, number, number] {
+  const part = (i: number): number => parseInt(hex.slice(i, i + 2), 16) / 255;
+  return [part(1) || 0, part(3) || 0, part(5) || 0, hex.length > 7 ? part(7) || 0 : 1];
+}
+
 function hexA(hex: string, alpha: number): string {
   let h = hex.replace('#', '');
   if (h.length === 3)
@@ -90,6 +97,21 @@ function hexA(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
+/** The points between which a gradient at `angle` degrees runs over a rectangle: `x0`, `y0`, `x1`, `y1`. */
+export function gradientLine(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  angle: number,
+): [number, number, number, number] {
+  const a = (angle * Math.PI) / 180;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const r = (Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h) / 2;
+  return [cx - Math.cos(a) * r, cy - Math.sin(a) * r, cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+}
+
 function gradientFor(
   ctx: Ctx2D,
   x: number,
@@ -98,16 +120,7 @@ function gradientFor(
   h: number,
   g: { from: string; to: string; angle: number },
 ) {
-  const a = (g.angle * Math.PI) / 180;
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  const r = (Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h) / 2;
-  const grad = ctx.createLinearGradient(
-    cx - Math.cos(a) * r,
-    cy - Math.sin(a) * r,
-    cx + Math.cos(a) * r,
-    cy + Math.sin(a) * r,
-  );
+  const grad = ctx.createLinearGradient(...gradientLine(x, y, w, h, g.angle));
   grad.addColorStop(0, g.from);
   grad.addColorStop(1, g.to);
   return grad;
@@ -278,6 +291,8 @@ const RIGHT_TO_LEFT =
 /** A line of a title, and how wide it is where what fits on it is decided. */
 interface SetLine {
   line: string;
+  /** Where it begins in the text. */
+  at: number;
   fit: number;
   /** It is of a paragraph that runs from right to left. */
   rtl: boolean;
@@ -310,6 +325,7 @@ function setLines(
   };
   const out: SetLine[] = [];
   const fits = (line: string): boolean => fitting(line) <= maxWidth;
+  let begins = 0;
   for (const para of text.split('\n')) {
     const rtl = RIGHT_TO_LEFT.test(para);
     const seams = seamsOf(para);
@@ -326,7 +342,8 @@ function setLines(
         last = at;
       }
       if (last) {
-        out.push({ line: withoutTrail(para.slice(from, last)), fit: fitting(para.slice(from, last)), rtl });
+        const line = withoutTrail(para.slice(from, last));
+        out.push({ line, at: begins + from, fit: fitting(para.slice(from, last)), rtl });
         from = last;
         continue;
       }
@@ -341,10 +358,11 @@ function setLines(
       // its line as well.
       const next = line === piece ? first : from + line.length;
       if (next === para.length) break;
-      out.push({ line, fit: measure(line), rtl });
+      out.push({ line, at: begins + from, fit: measure(line), rtl });
       from = next;
     }
-    out.push({ line: para.slice(from), fit: fitting(para.slice(from)), rtl });
+    out.push({ line: para.slice(from), at: begins + from, fit: fitting(para.slice(from)), rtl });
+    begins += para.length + 1;
   }
   return out;
 }
@@ -365,6 +383,8 @@ export interface TextLayout {
   /** The lines as they are drawn (in capitals where the title asks for that), and how wide each is. */
   lines: string[];
   widths: number[];
+  /** Where each of them begins in the text as it is drawn. */
+  starts: number[];
   /** Which of them run from right to left: those of a paragraph that begins with a letter that does. */
   rtl: boolean[];
   /** Where in the drawing the area lies that the lines are set in, and its size. */
@@ -388,6 +408,12 @@ function setType(ctx: Ctx2D, layout: Pick<TextLayout, 'font' | 'spacing'>): void
   if ('textRendering' in ctx) ctx.textRendering = 'geometricPrecision';
 }
 
+/** How far the box around a word reaches beyond it on either side, and how round it is, in em. */
+const BOX_PAD = 0.16;
+const BOX_ROUND = 0.2;
+/** Half the height of that box, in em. Lines that stand closer than that have boxes that meet. */
+const BOX_HALF = 0.6;
+
 /** The room around the lines of a title in its drawing, in pixels. */
 export interface TextMargin {
   /** From the edges of the drawing to the area the lines are set in. */
@@ -410,14 +436,21 @@ export function textMargin(t: TextProps, frameH: number): TextMargin {
     : 0;
   const bgPadX = t.bg.enabled ? t.bg.padX * px : 0;
   const bgPadY = t.bg.enabled ? t.bg.padY * px : 0;
+  // The box of a word fits into what is there for letters that hang over.
+  const boxed = t.spoken.style === 'box';
+  const wordX = boxed ? BOX_PAD * px : 0;
+  const wordY = boxed ? Math.max(0, BOX_HALF - t.lineHeight / 2) * px : 0;
   const overhang = px * 0.25;
   return {
     x: Math.ceil(Math.max(strokePad + overhang, bgPadX) + shadowPad),
     y: Math.ceil(Math.max(strokePad + overhang, bgPadY) + shadowPad),
-    edgeX: Math.max(strokePad, bgPadX),
-    edgeY: Math.max(strokePad, bgPadY),
+    edgeX: Math.max(strokePad, bgPadX, wordX),
+    edgeY: Math.max(strokePad, bgPadY, wordY),
   };
 }
+
+/** The text of a title as it is drawn: in capitals where the title asks for that. */
+const asDrawn = (t: TextProps): string => (t.uppercase ? t.content.toUpperCase() : t.content);
 
 /** Lay out the text of a title for a frame of the given size. Nothing is drawn. */
 export function layoutText(t: TextProps, frameW: number, frameH: number): TextLayout {
@@ -428,7 +461,7 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
   setType(probe, { font, spacing });
   const measure = (line: string): number => probe.measureText(line).width;
 
-  const content = t.uppercase ? t.content.toUpperCase() : t.content;
+  const content = asDrawn(t);
   const maxWidth = t.boxWidth ? t.boxWidth * frameW : null;
   const set = maxWidth ? setLines(content, maxWidth, measure, t.align) : null;
   const lines = set ? set.map((l) => l.line) : content.split('\n');
@@ -441,6 +474,14 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
     if (!set || !maxWidth || width <= maxWidth) return width;
     return set[i].fit <= maxWidth ? maxWidth : Math.max(maxWidth, measure(withoutTrail(line)));
   });
+  let begins = 0;
+  const starts = set
+    ? set.map((l) => l.at)
+    : lines.map((line) => {
+        const at = begins;
+        begins += line.length + 1;
+        return at;
+      });
   const textW = Math.max(1, maxWidth ?? 0, ...widths);
   const lineH = px * t.lineHeight;
   const textH = Math.max(lineH, lines.length * lineH);
@@ -454,6 +495,7 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
     lineHeight: lineH,
     lines,
     widths,
+    starts,
     rtl: set ? set.map((l) => l.rtl) : lines.map((line) => RIGHT_TO_LEFT.test(line)),
     x: padX,
     y: padY,
@@ -464,6 +506,152 @@ export function layoutText(t: TextProps, frameW: number, frameH: number): TextLa
   };
 }
 
+/** A part of a word of a title that stands on one line and is drawn in one direction. */
+export interface WordPart {
+  /** Which word it is of, by its number in `wordsOf`. */
+  word: number;
+  line: number;
+  text: string;
+  /** Where it stands in the line, by its characters, and in the drawing, in pixels. */
+  from: number;
+  to: number;
+  x: number;
+  width: number;
+  rtl: boolean;
+}
+
+/**
+ * The words of a title as they stand in its drawing, line by line and from left to right as they are
+ * seen. Together they are all there is to draw. A word is in several parts when a line had to be
+ * broken inside it, or when it has signs that are written in the other direction.
+ */
+export function layoutWords(t: TextProps, layout: TextLayout): WordPart[] {
+  const words = wordsOf(asDrawn(t));
+  const probe = makeCanvas(2, 2).getContext('2d') as Ctx2D;
+  setType(probe, layout);
+  const measure = (s: string, rtl: boolean): number => {
+    if (!s) return 0;
+    probe.direction = rtl ? 'rtl' : 'ltr';
+    return probe.measureText(s).width;
+  };
+  const out: WordPart[] = [];
+  let first = 0;
+  layout.lines.forEach((line, i) => {
+    const begins = layout.starts[i];
+    while (first < words.length && words[first].to <= begins) first++;
+    const runs = runsOf(line, layout.rtl[i]);
+    // Everything is measured with all of the line that comes before it, and in the direction the line is
+    // drawn in: a letter can stand closer to the space in front of it, and does not to one behind it.
+    const upTo = (at: number): number => measure(line.slice(0, at), layout.rtl[i]);
+    const widths = runs.map((run) => upTo(run.to) - upTo(run.from));
+    const left = layout.x + lineLeft(t, layout, i);
+    // A line that runs from right to left is drawn from its right end.
+    let x = layout.rtl[i] ? left + layout.widths[i] - widths.reduce((a, b) => a + b, 0) : left;
+    runs.forEach((run, r) => {
+      const parts: WordPart[] = [];
+      for (let w = first; w < words.length && words[w].from < begins + run.to; w++) {
+        const from = Math.max(run.from, words[w].from - begins);
+        const to = Math.min(run.to, words[w].to - begins);
+        if (to <= from) continue;
+        const text = line.slice(from, to);
+        const width = measure(text, run.rtl);
+        const before = upTo(to) - upTo(run.from) - width;
+        const at = run.rtl ? x + widths[r] - before - width : x + before;
+        parts.push({ word: w, line: i, text, from, to, x: at, width, rtl: run.rtl });
+      }
+      out.push(...(run.rtl ? parts.reverse() : parts));
+      x += widths[r];
+    });
+  });
+  return out;
+}
+
+/** An upright rectangle in a drawing: its left, upper, right and lower edge, in pixels. */
+export type Area = readonly [number, number, number, number];
+
+/** How a word that is being said is found in the drawing of its title. */
+export interface WordAreas {
+  /**
+   * Where its letters are, with whatever hangs over: one area for each part of the word, and which of
+   * the four colours its letters have in the drawing that says where they are (`LETTERS`). No other
+   * word of that colour comes into the area.
+   */
+  letters: { area: Area; colour: number }[];
+  /** The boxes that are put around it: one on each line it stands on. */
+  boxes: Area[];
+  /** How round these are at the corners, in pixels. */
+  round: number;
+}
+
+/** The colour of the letters of the word that stands at place `place` of line `line`: another than that of its neighbours. */
+const colourOf = (place: number, line: number): number => (place % 2) + 2 * (line % 2);
+
+/** The parts of one line, and for each the place its word has in the line. */
+function placesOn(parts: readonly WordPart[], line: number): { part: WordPart; place: number }[] {
+  const places = new Map<number, number>();
+  return parts
+    .filter((part) => part.line === line)
+    .map((part) => {
+      if (!places.has(part.word)) places.set(part.word, places.size);
+      return { part, place: places.get(part.word) as number };
+    });
+}
+
+/** Where the word `word` is in the drawing of the title `t` (see `WordAreas`). */
+export function areasOf(
+  t: TextProps,
+  layout: TextLayout,
+  parts: readonly WordPart[],
+  word: number,
+): WordAreas {
+  const { size: px, lineHeight, width, height } = layout;
+  const out: WordAreas = { letters: [], boxes: [], round: BOX_ROUND * px };
+  for (let line = 0; line < layout.lines.length; line++) {
+    const all = placesOn(parts, line);
+    const mine = all.filter(({ part }) => part.word === word);
+    if (!mine.length) continue;
+    const middle = layout.y + (line + 0.5) * lineHeight;
+    const from = Math.min(...mine.map(({ part }) => part.x));
+    const to = Math.max(...mine.map(({ part }) => part.x + part.width));
+    /** The nearest words on either side: how far off they are, and their middle. */
+    let [near, next] = [Infinity, Infinity];
+    let [left, right] = [0, width];
+    for (const { part } of all) {
+      if (part.word === word) continue;
+      const centre = part.x + part.width / 2;
+      if (centre < from) [near, left] = [Math.min(near, from - part.x - part.width), Math.max(left, centre)];
+      if (centre > to) [next, right] = [Math.min(next, part.x - to), Math.min(right, centre)];
+    }
+    out.letters.push({
+      area: [left, Math.max(0, middle - lineHeight), right, Math.min(height, middle + lineHeight)],
+      colour: colourOf(mine[0].place, line),
+    });
+    // Where words touch, as they do in a language without spaces, the box keeps closer to its own.
+    const pad = (gap: number): number => px * Math.min(BOX_PAD, Math.max(0.05, (gap / px) * 0.6));
+    out.boxes.push([from - pad(near), middle - BOX_HALF * px, to + pad(next), middle + BOX_HALF * px]);
+  }
+  return out;
+}
+
+/**
+ * What of a title whose words are shown as they are spoken goes into a drawing:
+ *
+ * - `whole`: all of it, as of any title, but each word drawn for itself.
+ * - `letters`: nothing but how much of every pixel the letters cover, those of a word in one of four
+ *   colours (see `LETTERS`): what it takes to give one word another colour.
+ * - `ink`: the letters with their outlines, and not what is under them: what is put on a box.
+ * - a number: what is there while the word of that number is being said, and that word in its colour.
+ */
+export type WordsDrawn = 'whole' | 'letters' | 'ink' | number;
+
+/**
+ * The colours of the letters in the drawing `letters`. In a texture with its alpha multiplied in, how
+ * much the letters of the first three cover is its red, green and blue, and those of the last, which
+ * is black, are what alpha has beyond the sum of the three. Letters that overlap, as they do in
+ * italics, are told apart that way in every pixel.
+ */
+const LETTERS = ['#f00', '#0f0', '#00f', '#000'];
+
 export interface Raster {
   canvas: AnyCanvas;
   /** Size of the drawing in frame pixels. The canvas is smaller when that would not fit a texture. */
@@ -472,10 +660,61 @@ export interface Raster {
 }
 
 /**
- * Draw a text block. `chars` (0…1) reveals a prefix of the characters for typewriter animations
- * while keeping the layout of the full text, so nothing jumps as letters appear.
+ * Draw the words of one line of a title, as far as its first `length` characters go, each where it
+ * stands in the whole line. All the outlines come first: that of a word is never on top of the word
+ * before it.
  */
-export function rasterizeText(t: TextProps, frameW: number, frameH: number, chars = 1): Raster {
+function drawWords(
+  ctx: Ctx2D,
+  t: TextProps,
+  { size: px, lineHeight, y }: TextLayout,
+  line: readonly { part: WordPart; place: number }[],
+  length: number,
+  fill: string | CanvasGradient,
+  words: WordsDrawn | null,
+): void {
+  const seen = line.filter(
+    ({ part }) => part.from < length && (typeof words !== 'number' || part.word <= words),
+  );
+  const draw = (part: WordPart, how: 'strokeText' | 'fillText'): void => {
+    ctx.direction = part.rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = part.rtl ? 'right' : 'left';
+    const text = part.to > length ? part.text.slice(0, length - part.from) : part.text;
+    ctx[how](text, part.x + (part.rtl ? part.width : 0), y + (part.line + 0.5) * lineHeight);
+  };
+  if (t.stroke.enabled && t.stroke.width > 0) {
+    ctx.strokeStyle = t.stroke.color;
+    ctx.lineWidth = t.stroke.width * px * 2;
+    // An outline takes away from the letters under it, those of the line above.
+    if (words === 'letters') ctx.globalCompositeOperation = 'destination-out';
+    for (const { part } of seen) draw(part, 'strokeText');
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  for (const { part, place } of seen) {
+    ctx.fillStyle =
+      words === 'letters' ? LETTERS[colourOf(place, part.line)] : part.word === words ? t.spoken.color : fill;
+    draw(part, 'fillText');
+  }
+}
+
+/** How far in from the left of the text a line of it begins, in pixels. */
+function lineLeft(t: TextProps, { textWidth, widths }: TextLayout, line: number): number {
+  const room = textWidth - widths[line];
+  return t.align === 'center' ? room / 2 : t.align === 'right' ? room : 0;
+}
+
+/**
+ * Draw a text block. `chars` (0…1) reveals a prefix of the characters for typewriter animations
+ * while keeping the layout of the full text, so nothing jumps as letters appear. `words` says what is
+ * drawn of a title whose words are shown as they are spoken, and is null for every other.
+ */
+export function rasterizeText(
+  t: TextProps,
+  frameW: number,
+  frameH: number,
+  chars = 1,
+  words: WordsDrawn | null = null,
+): Raster {
   const layout = layoutText(t, frameW, frameH);
   const { size: px, lines, widths, rtl, lineHeight: lineH, width: w, height: h } = layout;
   const { x: padX, y: padY, textWidth: textW, textHeight: textH } = layout;
@@ -487,7 +726,9 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
   const ctx = layer.getContext('2d') as Ctx2D;
   ctx.scale(layer.width / w, layer.height / h);
 
-  if (t.bg.enabled) {
+  /** Whether only what is on top is drawn, for the compositor to put together with the rest. */
+  const above = words === 'letters' || words === 'ink';
+  if (t.bg.enabled && !above) {
     ctx.fillStyle = hexA(t.bg.color, t.bg.opacity);
     const bx = padX - bgPadX;
     const by = padY - bgPadY;
@@ -508,6 +749,7 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
   let budget = chars >= 1 ? Infinity : Math.floor(Math.max(0, chars) * total + 1e-6);
 
   const fill = t.gradient.enabled ? gradientFor(ctx, padX, padY, textW, textH, t.gradient) : t.color;
+  const parts = words === null ? null : layoutWords(t, layout);
   lines.forEach((line, i) => {
     if (budget <= 0) return;
     let visible = line;
@@ -517,7 +759,11 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
       budget -= g.length;
     }
     const lw = widths[i];
-    const left = padX + (t.align === 'center' ? (textW - lw) / 2 : t.align === 'right' ? textW - lw : 0);
+    const left = padX + lineLeft(t, layout, i);
+    if (parts) {
+      drawWords(ctx, t, layout, placesOn(parts, i), visible.length, fill, words);
+      return;
+    }
     // The end of a sentence stands where it is read, and what is typed letter by letter begins there.
     ctx.direction = rtl[i] ? 'rtl' : 'ltr';
     ctx.textAlign = rtl[i] ? 'right' : 'left';
@@ -532,7 +778,7 @@ export function rasterizeText(t: TextProps, frameW: number, frameH: number, char
     ctx.fillText(visible, x, y);
   });
 
-  if (!t.shadow.enabled) return { canvas: layer, width: w, height: h };
+  if (!t.shadow.enabled || above) return { canvas: layer, width: w, height: h };
 
   const out = makeCanvas(layer.width, layer.height);
   const octx = out.getContext('2d') as Ctx2D;
@@ -648,13 +894,21 @@ export function rasterizeSolid(s: ShapeProps | null): Raster {
  */
 const written = new WeakMap<TextProps | ShapeProps, string>();
 /** What a title has that its drawing does not show. */
-const ELSEWHERE = new Set<string>(['animIn', 'animOut', 'grow', 'fitted'] satisfies (keyof TextProps)[]);
+const ELSEWHERE = new Set<string>([
+  'animIn',
+  'animOut',
+  'grow',
+  'fitted',
+  'spoken',
+  'words',
+] satisfies (keyof TextProps)[]);
 
 function describe(props: TextProps | ShapeProps): string {
   let json = written.get(props);
   if (json === undefined) {
     // How a title comes and goes, what of it stands at its place and what it was in another frame
-    // change where its pixels are put at the most, not the pixels.
+    // change where its pixels are put at the most, not the pixels. Which word is being said does, and
+    // is part of the key (`generatorKey`).
     json = JSON.stringify(props, (k, v) => (ELSEWHERE.has(k) ? undefined : v));
     written.set(props, json);
   }

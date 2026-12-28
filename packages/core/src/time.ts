@@ -1,4 +1,5 @@
 import { scaleKeyframes } from './keyframes';
+import { moveWords } from './spoken';
 import type { Clip, ProjectSettings } from './types';
 
 export interface Fps {
@@ -111,7 +112,7 @@ export function clipAtRate(c: Clip, k: number): Partial<Clip> {
     transOut: c.transOut ? { ...c.transOut, duration: Math.max(1, r(c.transOut.duration)) } : null,
     text: c.text
       ? {
-          ...c.text,
+          ...moveWords(c.text, r),
           animIn: { ...c.text.animIn, duration: r(c.text.animIn.duration) },
           animOut: { ...c.text.animOut, duration: r(c.text.animOut.duration) },
         }

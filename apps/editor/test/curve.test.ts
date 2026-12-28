@@ -97,6 +97,14 @@ describe('which keyframes the curve is of', () => {
       expect.stringMatching(/blur: /i),
     ]);
   });
+
+  it('are called after the mask where it is the mask that moves, and only while there is one', () => {
+    const mask = { type: 'ellipse', x: 0.5, y: 0.5, w: 0.5, h: 0.5, rotation: 0, feather: 0, invert: false };
+    const moves = { 'mask:x': [key(0, 0), key(50, 1)], 'mask:w': [key(0, 0), key(50, 1)] };
+    const names = (more: Partial<Clip>) => groupsOf([title(moves, more)]).map((g) => g.name);
+    expect(names({ mask: mask as Clip['mask'] })).toEqual(['Mask X', 'Mask width']);
+    expect(names({ mask: null })).toEqual([]);
+  });
 });
 
 describe('the handles of a curve', () => {
