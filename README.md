@@ -251,7 +251,8 @@ at the same time.
   away. “Still” takes the move off again
 - **Several pictures on one screen**: select two to four and press “Side by side”, “Top to bottom” or “Four”,
   or put one into a corner of the other. Those that lie one after the other begin together then, with their
-  sound, on tracks of their own. “Change places” lets them swap, and “Whole” ends it
+  sound, on tracks of their own. “Change places” lets them swap, and “Whole” ends it. A slow move goes on
+  within the place each of them has
 - 18 blend modes, on-canvas transform handles
 - **Masks** show only a rectangle or an ellipse of a picture, or all but that, with an edge as soft as you
   like. While the section “Mask” is open the mask is drawn in the picture: drag it, pull its corners and

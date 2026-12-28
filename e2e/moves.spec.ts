@@ -13,6 +13,7 @@ import {
   select,
   toast,
   unfold,
+  where,
 } from './compound-stage';
 import { importFixtures, menuEntry, newProject, noReloads, submenu } from './helpers';
 import { steps } from './see-stage';
@@ -147,6 +148,49 @@ test('two pictures share the screen, change places, and are whole again', async 
   await way(page, 'Arrange', 'Whole').click();
   expect(await lies(page, 'one')).toEqual([0, 0, 1, 0, 0]);
   expect(await lies(page, 'two')).toEqual([0, 0, 1, 0, 0]);
+});
+
+test('what was arranged is on the screen, and a slow move leaves it where it is', async ({ page }) => {
+  await start(page);
+  await select(page, ['one', 'two']);
+  await seek(page, 200);
+  // Both begin at 0 now and are over at 120. The playhead goes to them.
+  await way(page, 'Arrange', 'Side by side').click();
+  expect((await where(page)).frame).toBe(30);
+  await seek(page, 90);
+  await way(page, 'Arrange', 'Top to bottom').click();
+  expect((await where(page)).frame).toBe(90);
+  await way(page, 'Arrange', 'Side by side').click();
+
+  /** The left and the right edge of what is seen of a clip at the playhead, as shares of the film. */
+  const seen = (id: string) =>
+    inPage(
+      page,
+      (t, id) => {
+        const c = t.session.store.get().clips[id];
+        const local = t.session.player.getFrame() - c.start;
+        const at = (path: string): number => {
+          const keys = c.keyframes[path];
+          return keys ? keys[local < 60 ? 0 : 1].v : c[path];
+        };
+        const [x, size] = [at('x'), at('scaleX')];
+        return [x + size * (at('cropL') - 0.5), x + size * (0.5 - at('cropR'))].map((v) => +v.toFixed(3));
+      },
+      id,
+    );
+  await way(page, 'Slow move', 'Zoom in').click();
+  await expect(toast(page, /^2 pictures move slowly now\./)).toBeVisible();
+  for (const frame of [0, 119]) {
+    await seek(page, frame);
+    expect(await seen('one')).toEqual([-0.5, 0]);
+    expect(await seen('two')).toEqual([0, 0.5]);
+  }
+  expect(await chosen(page, 'Arrange')).toEqual(['Side by side']);
+  const { cropL } = (await clip(page, 'one')).keyframes;
+  expect(cropL).toHaveLength(2);
+  await way(page, 'Slow move', 'Still').click();
+  expect((await clip(page, 'one')).keyframes).toEqual({});
+  expect(await lies(page, 'one')).toEqual([-0.25, 0, 1, 0.25, 0]);
 });
 
 test('a picture goes into the corner one chooses, and the next one too', async ({ page }) => {

@@ -3,7 +3,15 @@
  * one screen. What they do to the project is in `zooms.ts`, and what is offered when in `zoomFrame.ts`
  * and `arranging.ts`.
  */
-import { arrangementOf, clipEnd, type Arrangement, type Corner, type ID, type SlowMove } from '@tandem/core';
+import {
+  arrangementOf,
+  clipEnd,
+  fpsOf,
+  type Arrangement,
+  type Corner,
+  type ID,
+  type SlowMove,
+} from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
 import { toast } from '../ui/core';
@@ -130,15 +138,34 @@ export function arrangeSelected(how: Arrangement, corner?: Corner): void {
     // What is so already takes no step of the history.
     if (is?.how === how && !is.moving && (how !== 'corner' || !corner || is.corner === corner)) return;
     leaveZoom();
-    tell(s, arrangeIn(s, now.ids, how, { corner: useArranging.getState().corner }));
+    const done = arrangeIn(s, now.ids, how, { corner: useArranging.getState().corner });
+    if (how !== 'whole') lookAt(s, done);
+    tell(s, done);
   });
+}
+
+/**
+ * Have the playhead where all of the arranged pictures are seen. Clips that lay one after the other begin
+ * together now, so it may stand where none of them is, and then nothing seems to have happened.
+ */
+function lookAt(s: Session, { done, ids }: Worked): void {
+  const p = s.store.get();
+  const clips = ids.map((id) => p.clips[id]).filter(Boolean);
+  if (!done || !clips.length || s.player?.getState().playing) return;
+  const from = Math.max(...clips.map((c) => c.start));
+  const to = Math.min(...clips.map(clipEnd));
+  // A second further on, for a film often fades in.
+  if (from < to && (frame() < from || frame() >= to))
+    cmd.seek(from + Math.floor(Math.min(fpsOf(p.settings), (to - from) / 2)));
 }
 
 /** Let the pictures that share the screen change places. */
 export function changePlaces(): void {
-  editing((s) =>
-    tell(s, changePlacesIn(s, picturesNow(s.store.get(), ui().selection, frame(), s.getMeta()).ids)),
-  );
+  editing((s) => {
+    const done = changePlacesIn(s, picturesNow(s.store.get(), ui().selection, frame(), s.getMeta()).ids);
+    lookAt(s, done);
+    tell(s, done);
+  });
 }
 
 /** Let the selected pictures move slowly, or with null stand still. */

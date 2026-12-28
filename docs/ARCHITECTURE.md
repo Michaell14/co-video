@@ -124,6 +124,9 @@ one: `movesOf` reads the moves off the keyframes, and what somebody changes by h
   above `SOFT` the editor can say so.
 - `arrange` puts clips in a corner, side by side, one above the other or in four, on the tracks that
   takes. Clips that are not seen together start together. A crop that somebody made is kept.
+- A slow move of a picture that fills a place beside others (`placeFilled`) goes on behind that place: it is
+  planned as in a film no larger than the place, and its crop has keyframes that hold the edges where they
+  are (`holdingPlace`). `standStill` takes those off with the move.
 - What is chosen in the section “Arrange & Move” is read off the clips as well: `arrangementOf` compares
   how each lies with where `arrange` would put it, and `slowMoveAmong` tells a slow move by its two linear
   keyframes. So it is right after an undo, after somebody else's work, and for what was set by hand.

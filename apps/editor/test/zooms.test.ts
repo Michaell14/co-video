@@ -118,6 +118,12 @@ describe('slow moves', () => {
       '2 pictures move slowly now. The moves that 2 of them had are gone.',
     );
     expect(slowMovesIn(s, ['kept'], 'in').said).toBe(LOCKED);
+    // Of several it is said how large the largest of them is shown.
+    const large = film();
+    large.store.commit([{ op: 'updateClip', id: 'two', patch: { scaleX: 3, scaleY: 3 } }]);
+    expect(slowMovesIn(large, ['one', 'two'], 'left').said).toMatch(
+      /^2 pictures move slowly now\. Shown up to \d(\.\d)? times their size, they can look soft\.$/,
+    );
     s.store.commit([{ op: 'updateClip', id: 'two', patch: { duration: 1 } }]);
     expect(slowMovesIn(s, ['one', 'two'], 'in').said).toBe(
       'The picture moves slowly now. The move it had is gone. 1 is too short and stays as it is.',

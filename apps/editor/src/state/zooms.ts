@@ -109,8 +109,13 @@ function whyNot(left: readonly Left[], already: string, short: string): string {
 }
 
 /** Said of a picture whose own pixels are drawn over so many of the film that it is seen. */
-const soft = (enlarged: number): string | false =>
-  enlarged > SOFT && `It is shown ${enlarged.toFixed(1).replace('.0', '')} times its size and can look soft.`;
+const soft = (enlarged: number, pictures = 1): string | false => {
+  const times = `${enlarged.toFixed(1).replace('.0', '')} times`;
+  if (enlarged <= SOFT) return false;
+  return pictures === 1
+    ? `It is shown ${times} its size and can look soft.`
+    : `Shown up to ${times} their size, they can look soft.`;
+};
 
 /** Let the pictures among `ids` move slowly, each over its whole length and in turns. */
 export function slowMovesIn(s: WorkHost, ids: readonly ID[], kind: SlowMove, opts?: SlowOptions): Worked {
@@ -131,7 +136,7 @@ export function slowMovesIn(s: WorkHost, ids: readonly ID[], kind: SlowMove, opt
         (n === 1
           ? 'The move it had is gone.'
           : `The moves that ${some(r.replaced.length, 'of them had is', 'of them had are')} gone.`),
-      soft(r.enlarged),
+      soft(r.enlarged, n),
       lockedStay(r.left.filter((l) => l.why === 'locked').length),
       short > 0 &&
         `${some(short, 'is too short and stays as it is.', 'are too short and stay as they are.')}`,

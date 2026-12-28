@@ -19,6 +19,7 @@ import {
   makeTrack,
   movesAlready,
   movesOf,
+  pictureBox,
   piecesAfter,
   placeWithin,
   poseAt,
@@ -680,6 +681,56 @@ describe('several clips on one screen', () => {
     const r = applyEdits(long, arrange(long, ids, 'corner', { asGiven: true }).edits);
     expect(lane(r, ids[1])).toBeGreaterThan(lane(r, ids[0]));
     expect(lane(r, ids[0])).toBe(1);
+  });
+
+  it('keeps a picture that moves slowly within its place, and has it stand still there again', () => {
+    const { p, ids } = after();
+    const { width: W, height: H } = p.settings;
+    /** The stretch of the film in which a picture is seen, however far it reaches behind that. */
+    const seen = (q: Project, id: string, t: number): number[] => {
+      const c = q.clips[id];
+      const at = (path: 'x' | 'y' | 'scaleX' | 'scaleY' | 'cropL' | 'cropT' | 'cropR' | 'cropB'): number =>
+        c.keyframes[path] ? evalKeyframes(c.keyframes[path], t) : c[path];
+      const { w, h } = pictureBox(q, c);
+      const [left, top] = [
+        W / 2 + at('x') * W - (w * at('scaleX')) / 2,
+        H / 2 + at('y') * H - (h * at('scaleY')) / 2,
+      ];
+      return [
+        left + w * at('scaleX') * at('cropL'),
+        top + h * at('scaleY') * at('cropT'),
+        w * at('scaleX') * (1 - at('cropL') - at('cropR')),
+        h * at('scaleY') * (1 - at('cropT') - at('cropB')),
+      ];
+    };
+    for (const how of ['beside', 'above', 'four'] as const) {
+      const q = applyEdits(p, arrange(p, ids, how).edits);
+      let last = q;
+      for (const kind of ['in', 'out', 'left', 'right', 'up', 'down'] as const) {
+        const r = slowMoves(q, ids, kind);
+        expect(r).toMatchObject({ changed: ids, edges: [], left: [] });
+        const moved = applyEdits(q, r.edits);
+        expect(slowMoveAmong(moved, ids)).toEqual({ kind, turns: true });
+        // Nothing of the move before it stays either.
+        last = applyEdits(last, slowMoves(last, ids, kind).edits);
+        for (const id of ids) expect(last.clips[id]).toEqual(moved.clips[id]);
+        for (const id of ids) {
+          const place = seen(q, id, 0);
+          for (let t = 0; t < 100; t += 9)
+            seen(moved, id, t).forEach((v, i) =>
+              expect(Math.abs(v - place[i]), `${how} ${kind} at ${t}`).toBeLessThan(0.05),
+            );
+          // Nothing is cut that is not there, and what is seen of it does move.
+          for (const path of ['cropL', 'cropT', 'cropR', 'cropB'] as const)
+            for (const k of moved.clips[id].keyframes[path] ?? []) expect(k.v).toBeGreaterThanOrEqual(0);
+          expect(pose(moved, id, 0)).not.toEqual(pose(moved, id, 99));
+        }
+        // A pixel of the file is no larger than its place and the move ask for.
+        expect(r.enlarged).toBeLessThan(enlargedAt(q, q.clips[ids[0]], 0) * 1.3);
+        const still = applyEdits(moved, standStill(moved, ids).edits);
+        for (const id of ids) expect(still.clips[id]).toEqual(q.clips[id]);
+      }
+    }
   });
 
   it('tells how clips are arranged, and in which order', () => {
