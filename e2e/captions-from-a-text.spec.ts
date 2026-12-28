@@ -294,7 +294,7 @@ test('the keyboard alone makes captions, taps along and leaves them', async ({ p
   await palette('tap along');
   await expect(toast(page, 'There are no captions on the timeline.')).toBeVisible();
   await palette('next caption to check');
-  await expect(toast(page, 'Only captions made from a text are checked.')).toBeVisible();
+  await expect(toast(page, 'Only captions you have just made from a text are checked.')).toBeVisible();
   await palette('auto captions');
   await expect(page.getByRole('textbox', { name: 'What is said' })).toBeFocused();
   await page.keyboard.insertText(TEXT);
@@ -382,7 +382,7 @@ test('captions that have their times out of a file keep them when one is moved',
   await page.locator(`[data-clip="${second.id}"]`).click({ button: 'right', position: { x: 8, y: 30 } });
   const menu = await submenu(page, 'Captions');
   await expect(menu.getByRole('menuitem', { name: 'Next one to check' })).toHaveAccessibleDescription(
-    'Only captions made from a text are checked.',
+    'Only captions you have just made from a text are checked.',
   );
   await menu.getByRole('menuitem', { name: 'It begins here, at the playhead' }).click();
   await expect(toast(page, /^Moved the caption\./)).toBeVisible();

@@ -170,7 +170,9 @@ function lookAt(c: Clip): void {
 /** Why there is none to go to: they are only known of captions that were made from a text on this visit. */
 export function whyNoCheck(p: Project): string | null {
   if (toCheck(p, bar()).length) return null;
-  return bar().track ? 'There is no caption left to check.' : 'Only captions made from a text are checked.';
+  return bar().track
+    ? 'There is no caption left to check.'
+    : 'Only captions you have just made from a text are checked.';
 }
 
 /** Go to the next caption that may be in the wrong place, or with -1 to the one before, and round at the end. */
