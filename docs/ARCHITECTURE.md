@@ -1001,7 +1001,11 @@ Somebody relies on it, so a few things are different from other effects:
 - Inside its outline it covers whole. A soft edge goes outwards.
 - It is drawn before all other effects of the clip, wherever it stands in the list.
 - When its shader cannot be built, the picture of the clip is drawn black. Every other effect is left out.
-- Its keyframes stay on the picture, like those of a mask.
+- Its keyframes stay on the picture, like those of a mask, and that holds for every single one. Where
+  another speed, a ramp, the other direction or another frame rate would let what is hidden come out for a
+  moment between two keyframes, the area is set anew picture by picture (`areasKept` in `ops.ts`).
+- While a decoder is on its way and an older picture is shown, the area lies where it is in that one.
+- A clip onto which effects are pasted keeps the areas that are hidden in it.
 - `shownElsewhere` finds the other clips of the same file that still show what is hidden in this one.
 
 It hides in what is drawn: the preview and the film. The file itself, its small pictures in the library
@@ -1295,8 +1299,9 @@ that rule a box walks off its thing step by step, a fraction of a pixel at a tim
 Fields that go along with the room and not with the thing are left out. A picture that is smeared by
 motion is compared with a kept one smeared the same way. Where a second thing looks the same, that one is
 followed too, so that the box does not go over to it. Each frame gets a place and whether that is sure.
-What was guessed while the thing was hidden is kept only if it was found again. Otherwise the path ends
-where it was seen last, with the reason (`gone`, `left`, `cut`, `damaged`).
+What was guessed while the thing was hidden is kept only if it was found again; the stretch in between is
+then gone through once more from where it was found, and where both ways meet nothing is guessed any more.
+Otherwise the path ends where it was seen last, with the reason (`gone`, `left`, `cut`, `damaged`).
 
 The path is in the picture of the file and knows nothing of the timeline. `followPath` in
 `packages/core/src/followPath.ts` makes keyframes of it for a clip, a mask or a hidden area, through speed,
@@ -1337,15 +1342,18 @@ file of its own. The page only asks the browser. What is taken goes straight to 
 (`media/captureWriter.ts`), which encodes it and writes it to the device as it comes, into
 `tandem-recordings/<id>` of the browser's own files.
 
-- **One clock** (`media/inStep.ts`). Each source counts time for itself. The piece that arrived quickest
-  within a second tells how its time lies to the clock of the worker, and the middle one of nine seconds is
-  taken. All files begin at the same moment: the frame that was on the screen then is written at 0, and a
-  sound is cut there. A sound is kept as long as the time that went by: holes are filled with silence, and a
-  crystal that runs fast or slow is made up for by one sample in a piece of ten milliseconds, now and then.
+- **One clock** (`media/inStep.ts`). Each source counts time for itself. No piece arrives before it was
+  taken, so the one that arrived quickest within nine seconds tells how its time lies to the clock of the
+  worker, also on a computer that is behind with all of them for a while. All files begin at the same
+  moment: the frame that was on the screen then is written at 0, and a sound is cut there. A sound is kept
+  as long as the time that went by: holes are filled with silence, and a crystal that runs fast or slow is
+  made up for by one sample in a piece of ten milliseconds, now and then.
 - **A crash costs seconds.** A picture is written as Matroska or WebM with a key frame every two seconds, and
   each such stretch can be read by itself. A sound is a WAV whose header is put right every second. A lock is
-  held while the worker lives, so whatever has none was left behind (`leftBehind`). `rescueRecording` copies
-  the packets of a cut film into a whole one, without encoding anything anew.
+  held while the worker lives, and while the project takes the files in, so whatever has none was left behind
+  (`leftBehind`). `rescueRecording` copies the packets of a cut film into a whole one, without encoding
+  anything anew. It can be given up at any moment: the note in the folder names the new file before the old
+  one goes.
 - **Something goes away.** A camera, a microphone or the sound of the computer ends its own file. The screen
   ends all of it. A window that changes its size is put whole into the size it had first.
 - **A picture that stands still** gives no frames. The last one is written again every second and at the end.

@@ -404,7 +404,8 @@ test.describe('render engine: what is hidden stays hidden', () => {
       });
       const file = await lab.addFile('file', `data:${mimeType};base64,${base64}`, 'file.webm');
       const bare = kit.project([file], [{ type: 'video', assetId: 'file' }]);
-      const area = { x: 0.15, y: 0.5, w: 0.15, h: 0.17 };
+      // So close round the thing that one frame of its way is more than there is to spare.
+      const area = { x: 0.15, y: 0.5, w: 0.12, h: 0.17 };
       const { edits, effectId } = core.hideArea(bare, 'clip0', 0, { style: 'solid', shape: 'rect', area });
       const hidden = core.applyEdits(bare, [
         ...edits,
@@ -423,6 +424,18 @@ test.describe('render engine: what is hidden stays hidden', () => {
         for (let i = 0; i < px.length; i += 4) if (px[i] > px[i + 1] + 50) n++;
         return n;
       };
+      /** The same where the decoder is late by whatever lies between the two, be it a single frame. */
+      const late = async (p: any, from: number, to: number): Promise<number> => {
+        await kit.shoot(p, from);
+        let up: any = null;
+        const asked = { getTexture: (...of: any[]) => (up = lab.sources.getTexture(...of)) };
+        lab.compositor.render(p, core.resolveFrame(p, from), asked, {});
+        lab.compositor.render(p, core.resolveFrame(p, to), { getTexture: () => up }, {});
+        const px = lab.compositor.readPixels();
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] > px[i + 1] + 50) n++;
+        return n;
+      };
       const steps = [
         [3, 30],
         [35, 2],
@@ -435,9 +448,20 @@ test.describe('render engine: what is hidden stays hidden', () => {
         out.hidden.push(await rushed(hidden, from, to));
         out.backwards.push(await rushed(backwards, from, to));
       }
+      const next = [
+        [12, 13],
+        [21, 20],
+        [30, 32],
+      ];
+      for (const [from, to] of next) {
+        out.bare.push(await late(bare, from, to));
+        out.hidden.push(await late(hidden, from, to));
+        out.backwards.push(await late(backwards, from, to));
+      }
       return out;
     });
     for (const n of r.bare) expect(n).toBeGreaterThan(1500);
-    expect(r).toEqual({ bare: r.bare, hidden: [0, 0, 0], backwards: [0, 0, 0] });
+    const none = [0, 0, 0, 0, 0, 0];
+    expect(r).toEqual({ bare: r.bare, hidden: none, backwards: none });
   });
 });

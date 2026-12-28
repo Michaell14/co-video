@@ -865,11 +865,12 @@ export class Compositor {
   /**
    * The frame of the clip whose picture `src` is. While a decoder is on its way, and where a file is
    * damaged, that is not the one asked for. What is hidden is hidden where it is in the picture that is
-   * there, or it would be seen beside its area.
+   * there, or it would be seen beside its area. A frame is no longer the right one as soon as the next
+   * is as near as `NEARLY`, for that is the one that is looked for then.
    */
   private frameUp({ clip, localFrame, sourceTime }: ClipLayer, { at, until }: TextureSource): number {
     if (at === undefined || until === undefined || clip.freeze) return localFrame;
-    if (sourceTime > at - NEARLY && sourceTime < until + NEARLY) return localFrame;
+    if (sourceTime > at - NEARLY && sourceTime < until - NEARLY) return localFrame;
     return frameOfPicture(clip, at, this.project!);
   }
 
