@@ -2620,7 +2620,7 @@ function reversed(ctx: BaseAudioContext, src: AudioBuffer): AudioBuffer {
 }
 
 /** What `work` comes to, or the reason `signal` was aborted with as soon as it is. */
-function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return work;
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason);

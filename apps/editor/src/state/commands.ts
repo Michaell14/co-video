@@ -87,6 +87,7 @@ import {
   type MarkedRange,
   type OpenStep,
   type OpResult,
+  type PausePlace,
   type Project,
   type RampPoint,
   type RampShape,
@@ -173,6 +174,11 @@ import { captionsGone } from './captionRipple';
 import { placeCues, stackCaptions } from './captions';
 import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
+import * as beat from './beatCommands';
+import * as captions from './captionCommands';
+import type { BeatChange } from './beats';
+import * as hear from './hearCommands';
+import type { CaptionRequest } from './textCaptions';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
 import { commitEdits, keeperOf, withMarkers } from './follow';
@@ -183,6 +189,7 @@ import { lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, silentAmong, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { panelCommands } from './panelCommands';
+import { closePauses } from './pausesPanel';
 import { doubtful, effectNotice, NO_CLIP_FOR_EFFECT, pictureCommands } from './pictureCommands';
 import { patchClips } from './props';
 import { say } from './said';
@@ -1131,21 +1138,30 @@ export const cmd = {
     const text = replacedNotice(before, lost);
     if (text) cmd.sayWithUndo(text);
   },
-  /** Say what the edit that was just made did, with a button that takes it back: that edit, or nothing. */
-  sayWithUndo(text: string, kind: 'info' | 'success' = 'info'): void {
+  /**
+   * Say what the edit that was just made did, with a button that takes it back: that edit, or nothing.
+   * `about` is what only the last word counts on, as for `toast`.
+   */
+  sayWithUndo(text: string, kind: 'info' | 'success' = 'info', about?: string): void {
     const s = session();
     if (!s) return;
     const steps = () => s.store.undoManager.undoStack;
     const step = steps().at(-1);
-    sayDone(s, text, kind, {
-      label: 'Undo',
-      run: () => {
-        if (session() !== s) return;
-        if (!step || !steps().includes(step)) toast('That is undone already.');
-        else if (steps().at(-1) === step) cmd.undoStep(true);
-        else toast('Something was changed after that. Undo it first.');
+    sayDone(
+      s,
+      text,
+      kind,
+      {
+        label: 'Undo',
+        run: () => {
+          if (session() !== s) return;
+          if (!step || !steps().includes(step)) toast('That is undone already.');
+          else if (steps().at(-1) === step) cmd.undoStep(true);
+          else toast('Something was changed after that. Undo it first.');
+        },
       },
-    });
+      about,
+    );
   },
   /** Say how many captions went with the time an edit has just cut out. `before` is the project as it was. */
   sayCaptionsGone(before: Project): void {
@@ -1519,7 +1535,7 @@ export const cmd = {
   },
   /** Escape. A picture that has the page to itself gives it back first, as the browser gives back the screen. */
   deselect(): void {
-    if (!leaveFull()) ui().clearSelection();
+    if (!leaveFull() && !closePauses()) ui().clearSelection();
   },
   setTool(tool: Tool): void {
     // The blade and the slip tool do nothing but edit: without the access to, asking for one is
@@ -3001,6 +3017,22 @@ export const cmd = {
   stepVolumePoint: (trackId: ID, dir: -1 | 1): void => sound.stepVolumePoint(trackId, dir),
   measureLoudness: (): Promise<void> => sound.measureLoudness(),
   matchLoudness: (): Promise<void> => sound.matchLoudness(),
+  // And what listens to what is said, in `hearCommands.ts`.
+  setClearVoice: (strength: number, ids?: readonly ID[], pieces?: boolean): void =>
+    hear.setClearVoice(strength, ids, pieces),
+  toggleClearVoice: (ids?: readonly ID[]): void => hear.toggleClearVoice(ids),
+  removePauses: (place?: PausePlace): void => hear.removePauses(place),
+  lineUp: (ids?: readonly ID[]): Promise<void> => hear.lineUp(ids),
+  // Captions from a text are in `captionCommands.ts`.
+  captionsFromText: (): void => captions.askForText(),
+  makeCaptions: (request: CaptionRequest): Promise<void> => captions.makeCaptions(request),
+  captionBegins: (id?: ID): Promise<void> => captions.captionBegins(id),
+  checkCaption: (dir?: -1 | 1): void => captions.checkCaption(dir),
+  tapCaptions: (id?: ID): Promise<void> => captions.tapCaptions(id),
+  // What goes by the beat of the music is in `beatCommands.ts`.
+  markBeats: (id?: ID): Promise<void> => beat.markTheBeats(id),
+  putBeatsRight: (to: BeatChange['to'], id?: ID): void => beat.putBeatsRight(to, id),
+  cutToBeat: (every: number | 'nearest', ids?: readonly ID[]): Promise<void> => beat.cutToTheBeat(every, ids),
 
   /**
    * Loudness normalisation: measure each selected audio clip (ITU-R BS.1770 integrated loudness of

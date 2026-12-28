@@ -2,16 +2,35 @@ import { describe, expect, it } from 'vitest';
 import { LOOK_GROUPS } from '@tandem/core';
 import { fold, type Findable } from '../src/features/search/find';
 import { WORDS } from '../src/features/search/words';
-import { commands, effects, fonts, generators, looks, shapes, titles, transitions } from './search-things';
+import {
+  captions,
+  commands,
+  effects,
+  fonts,
+  generators,
+  looks,
+  shapes,
+  titles,
+  transitions,
+} from './search-things';
 
-const listed = [...looks, ...effects, ...transitions, ...titles, ...shapes, ...generators, ...fonts];
+const listed = [
+  ...looks,
+  ...effects,
+  ...transitions,
+  ...titles,
+  ...captions,
+  ...shapes,
+  ...generators,
+  ...fonts,
+];
 const things = new Map<string, Findable>([...listed, ...commands].map((t) => [t.key, t]));
 const phrases = (key: string): string[] => WORDS[key].split(',').map((p) => p.trim());
 
 describe('the words things are found by', () => {
   it('all belong to something there is', () => {
     const groups = [...LOOK_GROUPS.map((g) => `look-group:${g.id}`)];
-    for (const kind of ['look', 'fx', 'tr', 'title', 'shape', 'marker']) groups.push(`${kind}:*`);
+    for (const kind of ['look', 'fx', 'tr', 'title', 'captions', 'shape', 'marker']) groups.push(`${kind}:*`);
     const nothing = Object.keys(WORDS).filter((k) => !things.has(k) && !groups.includes(k));
     expect(nothing).toEqual([]);
     for (const group of groups) expect(WORDS[group], group).toBeTruthy();

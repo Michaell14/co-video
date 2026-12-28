@@ -1537,6 +1537,11 @@ voice is taken for speech, and so few pauses are found there; that way round not
 `state/pauses.ts` of the editor makes one step of it. It plans anew when the step is made, on the
 project as it then is, and has captions, markers, comments, the marked range and the volume points go
 with the words (`withAllAlong`), also where a picture or music that stays whole lies under them.
+The panel (`features/pauses/`) and the lanes show one plan, which `state/pausesPanel.ts` keeps for as long
+as neither the project, nor what is known of the files, nor what is set in the panel changes. It asks for a
+plan only when all the files are known (`isHeard`), since to ask begins the listening, and "Stop" gives them
+up (`SpeechFinder.leave`). The pauses on a lane are part of its `LanePicture` and painted by its canvas
+(`pauseMarks.ts`), and of the list only the rows in view are in the page.
 
 **Lining up by sound.** `alignFiles` (`audio/ears.ts`) says which second of one file is which second
 of another. It reads every file once, mixed to one channel, and a worker (`audio/align.worker.ts`)
@@ -1585,7 +1590,9 @@ right without listening again, `clipBeats` (`beatPlan.ts`) gives them as frames 
 speed, ramp and reverse, and `planToBeat` moves the cuts between clips onto them: every so many beats
 counted from where the bars begin, or each cut to the nearest beat. Pictures get any length, films what
 their files have. The music stays, and what follows on the track, linked sounds and titles go along.
-`state/beats.ts` of the editor makes steps of all that.
+`state/beats.ts` of the editor makes steps of all that, and `beatCommands.ts` the commands and the menus. The
+lines on a lane are painted by its canvas (`beatMarks.ts`), and what snaps goes by the same list: a beat that
+has no line at this zoom is nothing to snap to, and a cut, a marker or the playhead within reach comes first.
 
 **Captions from a text.** Nobody recognises words here: a text that somebody has is laid along what is said.
 `readScript` (`captionText.ts` in the core) breaks it into words, in languages with and without spaces, and
@@ -1607,7 +1614,17 @@ the first of these and lays the rest along the speech anew. `tappedAt` turns a k
 plays into the beginning of the words it was meant for, with which nine of ten are within 0.15 seconds
 whatever way somebody speaks. Every line has the time of each of its words (`words`), as a recogniser would
 give them, so one could take the place of the line-up later. `state/textCaptions.ts` of the editor makes
-one step of each of these, on a track of its own, and says what was left out and what is uncertain.
+one step of each of these, on a track of its own, and says what was left out and what is uncertain. The times
+of the words go into the document with the caption (`saidWords`, `TextProps.words`), and one that is moved
+gets new ones. Captions of a file have none, and their own times are right: when one of them is moved or
+tapped, those behind it stay.
+
+What is in doubt is known to nobody but the browser that made the captions. `state/captionBar.ts` keeps every
+step with the captions that it put, moved and doubts, and adds up those that are not undone, so Undo brings a
+doubt back and Redo takes it away again. It ends with the track, with the timeline that is open and with the
+project. `captionCommands.ts` has the commands, `features/captions` the window and the line under the picture.
+While somebody taps along, that line takes the space bar, Backspace, Enter and Escape before anything else
+gets them, unless a field, a menu or a window is open.
 
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for
@@ -1987,6 +2004,11 @@ the device still is not there when the recording runs, the picture does not wait
   stretches where two pictures of it differ (`lanePainter.ts`), and a thumbnail or a waveform that
   arrives paints the clips of its file. Scrolling is a transform on one element; the playhead is
   moved outside React.
+- **Work that takes a while** and was asked for with a press goes through `work` (`state/working.ts`), one
+  at a time, and ends when the project is left. A panel that shows it itself says so by `useWorkHere`. Else
+  it is in the bar over the timeline (`WorkInBar.tsx`), which gives it up after the slider of the zoom
+  when it gets narrow (`ui/bar.ts`), and tells `holdInBar` whether it has it on the screen. Only when neither has
+  it is there a notice, so it is never in two places.
 - **A drop is decided in one place.** `features/timeline/landing.ts` takes the project and what is
   dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
   they replace, the words for beside the pointer or the reason why nothing can be dropped there. The

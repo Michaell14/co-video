@@ -163,6 +163,12 @@ import { useLiveClips, useLiveSelect, usePlayheadTick } from './live';
 import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
+import { BeatsRow } from './BeatsRow';
+import { ClearVoiceRow } from './ClearVoiceRow';
+import { LinkedSoundSection } from './LinkedSoundSection';
+import { usePauses } from '../../state/pausesPanel';
+import { PausesButton } from '../pauses/PausesButton';
+import { PausesPanel } from '../pauses/PausesPanel';
 import { LookSection } from './LookSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
@@ -190,7 +196,12 @@ const BLEND_MODES: { value: BlendMode; label: string; group: string }[] = [
   { value: 'luminosity', label: 'Luminosity', group: 'Component' },
 ];
 
+/** The panel, or what stands in its place while pauses are looked through. */
 export function Inspector() {
+  return usePauses((now) => now.place !== null) ? <PausesPanel /> : <Properties />;
+}
+
+function Properties() {
   const readOnly = !useSession().canEdit;
   // Access can change while the panel is open.
   const meta = useSessionMeta();
@@ -358,7 +369,11 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       {media.length > 0 && <CropSection clips={media} />}
       {visual.length > 0 && <MaskSection clips={visual} />}
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
-      {audio.length > 0 && <AudioSection clips={audio} settings={settings} />}
+      {audio.length > 0 ? (
+        <AudioSection clips={audio} settings={settings} />
+      ) : (
+        <LinkedSoundSection clips={clips} />
+      )}
       {/* A phone has nothing to grade with: there it is to switch off what somebody has done. */}
       {visual.length > 0 && (!isPhone() || visual[0].grade) && <ColorSummary clips={visual} />}
       {visual.length > 0 && <LookSection clips={visual} />}
@@ -1372,6 +1387,9 @@ function AudioSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
           label="Mute clip"
         />
       </Row>
+      <ClearVoiceRow clips={clips} />
+      <PausesButton ids={ids} />
+      <BeatsRow clips={clips} />
       <SpeechRow clips={clips} />
       {/* Loudness is measured of a file, and a compound clip has none. */}
       {!clips.some(isCompound) && (

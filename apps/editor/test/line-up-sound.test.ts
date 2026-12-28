@@ -153,7 +153,7 @@ describe('lining clips up by their sound', () => {
     ]);
     const { said } = lineUpIn(s, { clips: ['one', 'mic'], heard: ALL });
     expect(said).toBe(
-      'Lined up “mic.wav” with “cam.mp4”. 18 seconds from before the start of the timeline are cut off. Unlock all tracks to make room for them.',
+      'Lined up “mic.wav” with “cam.mp4”. 18 seconds from before the start of the timeline had to be cut off. Unlock all tracks to make room for them.',
     );
     expect(s.store.get().clips.mic).toMatchObject({ start: 0, sourceIn: 18, duration: 2460 });
   });
@@ -188,6 +188,29 @@ describe('lining clips up by their sound', () => {
     });
     lineUpIn(t, { clips: ['one', 'two'], heard: only, accept: ['cam2.mp4'] });
     expect(starts(t)).toMatchObject({ one: 900, two: 1050 });
+  });
+
+  it('names files that have nothing in common in one sentence', () => {
+    const strange = (...ids: ID[]) => ids.map((id) => ({ id, why: 'strange' as const, maybe: null }));
+    const said = (what: Aligned): string => lineUpIn(seat(), { clips: CLIPS, heard: what }).said;
+    expect(said(heard([], strange('cam.mp4', 'mic.wav')))).toBe(
+      '“cam.mp4” and “mic.wav” have not heard the same thing, so nothing has moved.',
+    );
+    expect(said(heard([[line('mic.wav', 0), line('cam.mp4', 20)]], strange('cam2.mp4')))).toBe(
+      'Lined up “mic.wav” with “cam.mp4”. What is heard in “cam2.mp4” is not heard in the others.',
+    );
+  });
+
+  it('does not say what is heard in others that nobody could listen to', () => {
+    const [cam, mic] = [
+      { id: 'cam.mp4', why: 'missing' as const, maybe: null },
+      { id: 'mic.wav', why: 'strange' as const, maybe: null },
+    ];
+    const s = seat();
+    expect(lineUpIn(s, { clips: CLIPS, heard: heard([], [cam, mic]) })).toMatchObject({
+      done: false,
+      said: '“cam.mp4” could not be read, so it has not moved. There is nothing else to line “mic.wav” up with.',
+    });
   });
 
   it('takes one guess that goes by another, whichever of them it is told first', () => {

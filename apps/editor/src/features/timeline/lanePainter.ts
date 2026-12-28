@@ -5,6 +5,7 @@
  */
 import type { Clip, Ducking, ID, Project } from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
+import type { PauseMarks } from '../../state/pausesPanel';
 import { filesOf, sameInside } from './compoundLook';
 import { isMedia, sameMarks, type BarMarks } from './laneBars';
 import { drawLane } from './laneCanvas';
@@ -22,6 +23,8 @@ export interface LanePicture {
   offline: ReadonlySet<ID>;
   /** Where the track goes down while somebody speaks: the same object until that changes. */
   ducking: Ducking | null;
+  /** The pauses that are marked on the clips: the same object until there are others. */
+  pauses?: PauseMarks | null;
   /** The clips show their own level lines. They do not while the line of their track is shown. */
   levels: boolean;
   /** What is marked on the clips too narrow for an element, and which of them have one all the same. */
@@ -49,6 +52,7 @@ function sameView(a: LanePicture, b: LanePicture): boolean {
     a.scrollX === b.scrollX &&
     a.ppf === b.ppf &&
     a.ducking === b.ducking &&
+    a.pauses === b.pauses &&
     a.levels === b.levels &&
     sameTimeline(a.project.settings, b.project.settings)
   );

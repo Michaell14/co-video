@@ -14,6 +14,7 @@ const byFinger = (): boolean =>
   typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 /** Said by what is about the selected clips while there are none. */
 export const clipFirst = (): string => (byFinger() ? 'Tap a clip first.' : 'Select a clip first.');
+export const SOUND_FIRST = 'Select a clip with sound.';
 export const TWO_CLIPS_FIRST = 'Select two or more clips first.';
 export const COMPOUND_FIRST = 'Select a compound clip first.';
 export const NO_COMPOUND_OPEN = 'No compound clip is open.';

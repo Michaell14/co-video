@@ -80,6 +80,53 @@ Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, a
 when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
 you do is kept in this browser.
 
+### When somebody speaks in your film
+
+**It hums or hisses.** Click the clip. On the right, under “Audio”, switch on **Clear voice**. The line under
+it says what is taken out: a steady noise like a fan, hiss, or the hum of the mains. Music, other people,
+cars and echo stay. The slider beside it says how strongly. If the voice begins to sound hollow, take less.
+
+**There are long pauses.** Right-click the clip and choose **Sound**, then **Remove pauses…**. The list on the
+right has every pause, and on the timeline they are hatched. Press one to hear it. Take away its tick if it is
+to stay, or press it on the timeline with `Alt` held. **Remove** takes the others out, and the picture goes
+with the voice. One Undo brings them all back.
+
+**You had a second camera, or a recorder.** Put both clips on the timeline, one above the other, and select
+them: click the first, then the second with `Shift` held. Right-click one of them and choose **Sound**, then
+**Line up by sound**. Tandem moves them to where they are heard together and links them. If the two have not
+heard the same thing, nothing moves and Tandem says so.
+
+### Cut to music
+
+Put a song under your pictures. Select the pictures: hold `Shift` and click each of them, or drag a frame
+around them from an empty place on the timeline. Right-click one of them, choose **Cut to the beat**, and how
+long each of them is to last. Tandem listens to the song first, then moves the cuts. What it found stays on the
+song as thin lines, and from then on whatever you move or trim snaps to them.
+
+If the lines are too fast or too slow, right-click the song, choose **Beats**, and then **Half as many** or
+**Twice as many**. If they lie between the beats you hear, choose **Move by half a beat**. A stronger line is
+where a bar begins. If that is wrong, put the playhead on the right beat and choose **A bar begins at the
+playhead**.
+
+### Put captions under what is said
+
+You need the text: what you read aloud, or what you have typed while listening. Tandem does not recognise
+words. Open **Titles** at the top left, go down to **Captions** and press **From a text…**. Paste the text and
+press **Make captions**. Tandem listens to the voice and lays the captions under it, lined up roughly.
+
+Where a caption may be in the wrong place, a line under the picture says so. Press **Hear it**. If the caption
+is right, press **It is right**. If not, put the playhead where it should begin and press **It begins here**.
+The captions after it are lined up anew.
+
+If many are wrong, press **Tap along**. The film plays, and you press the space bar whenever the caption that
+is shown begins. `Backspace` takes one back, `Enter` puts the captions there, and `Esc` leaves them as they
+were. On a phone there are buttons for that.
+
+If somebody has given you a file that ends in `.srt` or `.vtt`, press **From a file…** instead. It has the times
+in it already.
+
+### Where the rest is
+
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.
 **Back to projects** in that menu leads to the first page. All your projects are there. Press one to
 open it. The three dots in its corner are the menu of the project.

@@ -3,12 +3,14 @@ import {
   captionsFor,
   readScript,
   saidIn,
+  saidWords,
   shareOut,
   talkIn,
   tappedAt,
   VoiceMeter,
   widthOf,
   wordPlaces,
+  wordsOf,
 } from '../src';
 import type { CaptionLine, Span } from '../src';
 import { add, noise, numbers, voice } from './signals';
@@ -461,5 +463,41 @@ describe('putting captions right', () => {
     // At half the speed that is half as many frames.
     expect(tappedAt(350, talk, 100, 0.5)).toBe(340);
     expect(tappedAt(5, [], 100)).toBe(0);
+  });
+});
+
+describe('the times of the words as the document keeps them', () => {
+  it('are those of the caption, for every way in which it can be written', () => {
+    for (const text of [
+      'Hello and welcome to my kitchen.',
+      'Some butter\nand a little honey go well with it.',
+      '– Is it ready?\n– Not yet, wait!',
+      '“Well…” she said (and left).',
+    ]) {
+      const words = wordPlaces(text).map((_, i) => 7 * i);
+      expect(saidWords({ text, words }), text).toEqual(
+        wordsOf(text).map(({ from, to }, i) => [7 * i, text.slice(from, to)]),
+      );
+    }
+  });
+
+  it('are found where the two do not part a text alike', () => {
+    // Without spaces several words can be lit one after another in what is laid as one.
+    const texts = ['今日はとても簡単なパンを焼きます。', 'the well-known–and loved–bread', 'über–all'];
+    for (const text of texts) {
+      const words = wordPlaces(text).map((_, i) => 12 * i);
+      const got = saidWords({ text, words })!;
+      expect(got.map(([, word]) => word)).toEqual(wordsOf(text).map(({ from, to }) => text.slice(from, to)));
+      const at = got.map(([frame]) => frame);
+      expect(at[0]).toBe(0);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(at.at(-1)!).toBeLessThanOrEqual(words.at(-1)!);
+    }
+  });
+
+  it('are not known where there are not as many as words', () => {
+    expect(saidWords({ text: 'Nothing else belongs in it.', words: [] })).toBeNull();
+    expect(saidWords({ text: 'Nothing else', words: [0] })).toBeNull();
+    expect(saidWords({ text: '…', words: [] })).toBeNull();
   });
 });

@@ -167,7 +167,9 @@ export function lineUpIn(s: LineUpHost, request: LineUpRequest): LinedUp {
 /** Seconds as somebody says them who lines things up: `45 ms`, or `6.5 seconds`. */
 const lasting = (seconds: number): string => {
   const s = Math.abs(seconds);
-  return s < 0.9995 ? `${Math.round(1000 * s)} ms` : `${s.toFixed(1).replace('.0', '')} seconds`;
+  if (s < 0.9995) return `${Math.round(1000 * s)} ms`;
+  const long = s.toFixed(1).replace('.0', '');
+  return `${long} ${long === '1' ? 'second' : 'seconds'}`;
 };
 
 /** A place on the timeline: `1:04`, or `1:02:04`. */
@@ -177,6 +179,10 @@ function place(p: Project, frame: number): string {
   const two = (n: number): string => String(n).padStart(2, '0');
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
+
+/** Whether a file that has no place could be listened to, and was held against the others. */
+const wasCompared = ({ why }: Aligned['unsure'][number]): boolean =>
+  why !== 'missing' && why !== 'silent' && why !== 'short';
 
 /** What was done, and what was not. */
 function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpRequest, room: number): string {
@@ -193,7 +199,7 @@ function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpReq
   if (room) said.push(`Everything begins ${lasting(room / fpsOf(p.settings))} later to make room.`);
   else if (plan.before && moved.length)
     said.push(
-      `${lasting(plan.before / fpsOf(p.settings))} from before the start of the timeline are cut off. Unlock all tracks to make room for them.`,
+      `${lasting(plan.before / fpsOf(p.settings))} from before the start of the timeline had to be cut off. Unlock all tracks to make room for them.`,
     );
   const apart = drift.filter(({ seconds }) => seconds >= HEARD).sort((a, b) => b.seconds - a.seconds)[0];
   if (apart)
@@ -217,15 +223,27 @@ function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpReq
       else if (uneven)
         said.push(`${file(id)} is up to ${lasting(uneven)} off in places. Its recording has small gaps.`);
     }
+  const strange: ID[] = [];
   for (const { id, why } of heard.unsure) {
     if (accept.includes(id)) continue;
     const name = file(id);
     if (why === 'missing') said.push(`${name} could not be read, so it has not moved.`);
     else if (why === 'silent') said.push(`There is no sound in ${name} to line it up by.`);
     else if (why === 'short') said.push(`${name} is too short to be found by its sound.`);
-    else if (why === 'strange') said.push(`What is heard in ${name} is not heard in the others.`);
+    else if (why === 'strange') strange.push(id);
     else if (why === 'twice') said.push(`${name} fits in more than one place, so it has not moved.`);
     else said.push(`Only a part of ${name} is heard in the others, so it has not moved.`);
   }
+  const names = listed(strange.map(file));
+  // Where the others are not here or have no sound, nothing is known of what is heard in them.
+  const alone = !heard.groups.length && heard.unsure.filter(wasCompared).length === 1;
+  if (strange.length > 1 && !heard.groups.length)
+    said.push(`${names} have not heard the same thing, so nothing has moved.`);
+  else if (strange.length)
+    said.push(
+      alone
+        ? `There is nothing else to line ${names} up with.`
+        : `What is heard in ${names} is not heard in the others.`,
+    );
   return said.join(' ') || 'There is nothing to line up here.';
 }

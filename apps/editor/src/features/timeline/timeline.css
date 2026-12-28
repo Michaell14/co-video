@@ -21,6 +21,10 @@
   --tl-empty-hatch: color-mix(in srgb, var(--fg-1) 22%, transparent);
   --tl-lost-shade: color-mix(in srgb, var(--bg-0) 62%, transparent);
   --tl-lost-hatch: color-mix(in srgb, var(--amber) 62%, transparent);
+  --tl-pause-shade: color-mix(in srgb, var(--bg-0) 60%, transparent);
+  --tl-pause-hatch: color-mix(in srgb, var(--accent) 62%, transparent);
+  --tl-beat: color-mix(in srgb, var(--fg-1) 34%, transparent);
+  --tl-beat-one: color-mix(in srgb, var(--fg-1) 85%, transparent);
   /* The colour of a clip that shows a timeline of its own: COMPOUND_COLOR of the project model. */
   --tl-compound: #84cc16;
   --tl-level: color-mix(in srgb, var(--fg-1) 80%, transparent);
@@ -48,6 +52,20 @@
 .tl__zoom {
   display: flex;
   width: 110px;
+}
+/* As wide as it is at every per cent, so that the bar does not move beside it. */
+.tl__work {
+  width: 270px;
+  margin: 0 10px;
+}
+.tl__work .working {
+  gap: 4px 10px;
+  font-size: var(--text-sm);
+}
+.tl__work .working__words > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tl__tools {
   display: flex;

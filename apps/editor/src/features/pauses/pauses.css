@@ -1,0 +1,173 @@
+/* The panel "Remove pauses" (PausesPanel.tsx). */
+.pauses {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+  animation: fade-in var(--dur-2) ease;
+}
+.pauses__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px var(--panel-pad, 10px);
+}
+.pauses__body > * {
+  flex: none;
+}
+.pauses p {
+  margin: 0;
+}
+.pauses__found {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.pauses__hint {
+  color: var(--fg-3);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+/* The words before these two sliders are longer than a property's name. */
+.pauses .row {
+  grid-template-columns: 112px minmax(0, 1fr);
+}
+.pauses__stays {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.pauses__line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pauses__line .btn {
+  flex: none;
+}
+/* Its line above and below goes from edge to edge, as those of the inspector's sections do. */
+.pauses .section {
+  margin: 0 calc(-1 * var(--panel-pad, 10px));
+  border-top: 1px solid var(--line-1);
+}
+.pauses__tick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  margin-left: -6px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--fg-1);
+}
+.pauses__tick:hover {
+  background: var(--bg-4);
+}
+.pauses__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pauses__box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--line-control);
+}
+.pauses__tick[aria-checked='true'] .pauses__box,
+.pauses__box--on {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+}
+.pauses__tick[aria-disabled] {
+  color: var(--fg-2);
+}
+.pauses__tick[aria-disabled] .pauses__box {
+  background: var(--bg-5);
+  color: var(--fg-1);
+}
+.pauses__box svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3.5;
+}
+.pauses__list {
+  position: relative;
+  border-radius: var(--r-sm);
+}
+/* Each lies at its place in a list that is as long as all of them: only those in view are there. */
+.pauses__row {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-radius: var(--r-sm);
+  color: var(--fg-1);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.pauses__row:hover {
+  background: var(--bg-3);
+}
+.pauses__row[data-at] {
+  background: var(--bg-4);
+}
+.pauses__row[data-kept] > .mono {
+  color: var(--fg-3);
+}
+.pauses__keep {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 28px;
+}
+.pauses__lasts {
+  margin-left: auto;
+}
+.pauses__list:focus-visible .pauses__row[data-at] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.pauses__foot {
+  flex: none;
+  padding: 8px var(--panel-pad, 10px);
+  border-top: 1px solid var(--line-1);
+}
+/* In a low window the first of the pauses is still to be seen: that there is a list has to show. */
+@media (max-height: 760px) {
+  .pauses__body {
+    gap: 4px;
+    padding-top: 6px;
+  }
+  .pauses__foot {
+    padding-block: 5px;
+  }
+}
+@media (max-height: 760px) and (pointer: fine) {
+  .pauses .section__head {
+    height: 28px;
+  }
+}
+@media (pointer: coarse) {
+  .pauses__tick {
+    min-height: 44px;
+  }
+  .pauses__keep {
+    width: 44px;
+  }
+  .pauses__foot .btn {
+    height: 44px;
+  }
+}

@@ -27,6 +27,8 @@ export type Tell = (part: number | null, name?: string) => void;
 let now: Work | null = null;
 /** How many panels show it themselves at this moment. */
 let shown = 0;
+/** Whether the bar over the timeline shows it (`features/timeline/WorkInBar.tsx`). */
+let inBar = false;
 const listeners = new Set<() => void>();
 
 const tell = (): void => {
@@ -106,6 +108,20 @@ export function useWorkHere(): Work | null {
   return useWork();
 }
 
-/** The work that has to be shown in a notice: none, or no panel shows it. */
+/** The work that no panel shows. The bar over the timeline does where it has room, and else a notice. */
+const outside = (): Work | null => (shown ? null : now);
+export const useWorkOutside = (): Work | null => useSyncExternalStore(subscribe, outside);
+
+/** The same for what only goes by whether there is any. */
+export const useIsWorkOutside = (): boolean => useSyncExternalStore(subscribe, () => outside() !== null);
+
+/** For the bar over the timeline: whether it has the work in it. */
+export function holdInBar(holds: boolean): void {
+  if (inBar === holds) return;
+  inBar = holds;
+  tell();
+}
+
+/** The work that has to be shown in a notice. */
 export const useWorkElsewhere = (): Work | null =>
-  useSyncExternalStore(subscribe, () => (shown ? null : now));
+  useSyncExternalStore(subscribe, () => (inBar ? null : outside()));

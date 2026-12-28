@@ -1073,7 +1073,8 @@ export function TextField({
     if (el && onLost) whenLost(el, onLost);
   });
   const stop = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !multiline && onEnter) {
+    // In a field of several lines Enter alone is a new line.
+    if (e.key === 'Enter' && onEnter && (!multiline || e.ctrlKey || e.metaKey)) {
       // The press ends here. Otherwise what is left of it goes to whatever has the focus next, and
       // a question that comes up for it would be answered by the very press that asked it.
       e.preventDefault();

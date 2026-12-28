@@ -231,6 +231,11 @@ at the same time.
   that a file gives its captions are left out. They stay on the shots they are written to: a cut that
   closes takes along those it leaves nothing of, and says how many, and a shot at another speed with
   ripple editing on shows them for as long as its words take
+- **Captions from a text**: paste what is said, and Tandem breaks it into captions and lays them under the
+  voice, lined up roughly. It does not recognise words, so the text has to be there. It says how many captions
+  may be more than a second off and goes from one of those to the next. “It begins here” puts one right and
+  lines up those after it anew. Or tap along: the film plays, and every press of the space bar begins the next
+  caption, where somebody begins to speak if that is near
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
@@ -366,6 +371,20 @@ at the same time.
   voices are listened to beforehand, on your device, so the music is down before the first word. The
   timeline shows where, and the mixer sets how far and how fast. Where Tandem cannot tell who speaks
   it asks on which tracks
+- **Clear voice**: a switch and one slider that take a steady noise out from under a voice, a fan, hiss or
+  the hum of the mains. Tandem listens to the recording, on your device, and says what it does to the clip.
+  Music, other people, traffic, wind and echo stay. One press has it on every piece of the take, so the noise
+  does not come and go at the cuts
+- **Remove pauses**: Tandem listens for silence between the words of an interview and lists every pause, hatched
+  on the timeline and with a tick each. Press one to hear it, untick it to keep it, then take the rest out in
+  one step, with the pictures, titles, captions and markers that belong to it. It finds silence, not “um”
+- **Line up by sound**: select the clips of two cameras, or of a camera and a recorder, and Tandem finds what
+  both have heard and moves them to where they belong together. It says which files it is not sure of and leaves
+  those where they are, and it offers to match the speed of devices whose clocks run apart
+- **Beats**: Tandem finds the beats of a song and draws them on its clip as thin lines, a stronger one where a
+  bar begins. What is moved, trimmed or split snaps to them. **Cut to the beat** has the selected pictures last
+  one beat, two, four or eight, or end on the beat that is nearest. Half or twice as many beats, those in
+  between, and where a bar begins are put right with one press. A song without a steady beat has none
 - **A track's volume can change over time**: the diamond beside its fader makes a volume point at
   the playhead, and “Show the volume line of this track” in the menu of the track draws the points
   as a line across the lane, to be dragged there. The fader moves along while it plays, for a hand to

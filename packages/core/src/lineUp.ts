@@ -15,6 +15,8 @@
  */
 import { type Script, type ScriptWord, readLines, readScript, widthOf, wordPlaces } from './captionText';
 import type { Span } from './ops';
+import { timedWords, wordsOf } from './spoken';
+import type { TimedWord } from './types';
 
 /** A caption: what it says, the frames `[start, end)` it is shown for, and when its words are said. */
 export interface CaptionLine {
@@ -734,6 +736,29 @@ export function shareOut(
     last.words = last.words.map((w) => Math.min(w, last.end - last.start - 1));
   }
   return out;
+}
+
+/**
+ * When the words of a caption are said, as the document keeps it (`TextProps.words`); null where that is not
+ * known. What is one word there and what is one here differs a little: a dash parts two words here, and in
+ * Japanese a word ending goes with its word. One that begins within a word here begins as far into it.
+ */
+export function saidWords({ text, words }: Pick<CaptionLine, 'text' | 'words'>): TimedWord[] | null {
+  const places = wordPlaces(text);
+  if (!places.length || places.length !== words.length) return null;
+  let k = 0;
+  /** The place that the word before began in: the first one in a place is said when that is, whatever signs stand before it. */
+  let last = -1;
+  const at = wordsOf(text).map(({ from, to }): number => {
+    while (k + 1 < places.length && places[k][1] <= from) k++;
+    const [begins, ends] = places[k];
+    const next = words[k + 1];
+    const first = k !== last;
+    last = k;
+    if (first || next === undefined || to > ends) return words[k];
+    return Math.round(words[k] + ((from - begins) / (ends - begins)) * (next - words[k]));
+  });
+  return timedWords(text, at);
 }
 
 /** Seconds from the word to the press of somebody who taps along, and how far off that is at the most. */

@@ -66,6 +66,7 @@ import {
 } from '../../session/hooks';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
+import { whyNoPausesOn } from '../../state/hearCommands';
 import { mark } from '../../state/keepMarks';
 import { beginGesture, commit } from '../../state/props';
 import { shortcutOf } from '../../state/shortcuts';
@@ -79,6 +80,7 @@ import {
   withLaneHeight,
   type SeqLevel,
 } from '../../state/ui';
+import { useIsWorkOutside } from '../../state/working';
 import { BOTTOM_ALREADY, clipFirst, lastTrack, NO_RANGE, TOP_ALREADY, whyNoEdit } from '../../state/why';
 import { leftOut, useBar } from '../../ui/bar';
 import {
@@ -110,6 +112,7 @@ import { usePlace } from '../editor/places';
 import { asTheyCame } from '../library/pool';
 import { isPhone } from '../share/device';
 import { editEntry, useCanEdit, useWhyNoEdit } from './access';
+import { beatNear } from './beatMarks';
 import { canvasTheme } from './canvasTheme';
 import { clipMenu } from './clipMenu';
 import { shownThrough } from './compoundLook';
@@ -131,6 +134,7 @@ import {
 } from './layout';
 import { meterFall, watchLevels } from './levels';
 import { LostClips } from './LostClips';
+import { WorkInBar } from './WorkInBar';
 import type { Session } from '../../session/session';
 import './timeline.css';
 
@@ -472,17 +476,19 @@ function inView(frames: number, settings: Project['settings']): string {
 const GOES = {
   /** The slider. Its two buttons and Fit stay. */
   slider: 1,
+  /** What is being done that takes a while. It is a notice then, as in a window that has no bar. */
+  work: 2,
   /** What puts something on the timeline: that is in `More tools` then, like all that goes after it. */
-  add: 2,
+  add: 3,
   /** How the tools work. */
-  ways: 3,
+  ways: 4,
   /** What the zoom has besides the wheel and the keys. */
-  zoom: 4,
+  zoom: 5,
   /**
    * How loud a recording is, and the lines between the groups. That it is made and for how long stays, with
    * the way to stop it.
    */
-  meter: 5,
+  meter: 6,
 } as const;
 
 const Toolbar = memo(function Toolbar() {
@@ -508,8 +514,9 @@ const Toolbar = memo(function Toolbar() {
   }, [editable, tool, set]);
   // Whoever is being recorded sees that they are, and the way to stop it, at every width.
   const recording = useUI((s) => !!s.recording);
+  const working = useIsWorkOutside();
   const bar = useRef<HTMLDivElement>(null);
-  useBar(bar, 5, String(recording));
+  useBar(bar, 6, `${recording} ${working}`);
   const more = (): MenuEntry[] => [
     { label: 'Add marker', keys: 'm', off: refused, onSelect: () => cmd.addMarker() },
     { label: 'Add title', keys: 't', off: refused, onSelect: () => cmd.addTitle() },
@@ -679,6 +686,8 @@ const Toolbar = memo(function Toolbar() {
           <Ellipsis />
         </MenuButton>
       </ButtonRow>
+      <div className="tl__room" />
+      <WorkInBar goes={GOES.work} />
       <div className="tl__room" />
       <ButtonRow label="Zoom">
         <IconButton
@@ -978,8 +987,9 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
       const pts = [...editPoints(project), ...Object.values(project.markers).map((m) => m.frame)].sort(
         (a, b) => a - b,
       );
-      const s = snapTo(f, pts, 6 / useUI.getState().ppf);
-      if (s !== null) f = s;
+      const { ppf } = useUI.getState();
+      // Somebody who scrubs along a song looks for more than its beats: those reach less far.
+      f = snapTo(f, pts, 6 / ppf) ?? beatNear(project, [f], ppf, undefined, 4)?.line ?? f;
     }
     return f;
   };
@@ -1576,6 +1586,12 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
         checked: !!useUI.getState().trackLines[t.id],
         onSelect: () => cmd.showTrackLine(t.id, !useUI.getState().trackLines[t.id]),
       },
+      t.kind === 'audio' &&
+        edit({
+          label: 'Remove pauses…',
+          off: whyNoPausesOn(project, t.id),
+          onSelect: () => cmd.removePauses({ tracks: [t.id] }),
+        }),
       // Captions are those of the main timeline: a track inside a compound clip has none to give.
       t.kind === 'video' && session.store.looking() === MAIN && 'separator',
       t.kind === 'video' &&

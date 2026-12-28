@@ -2940,6 +2940,8 @@ test.describe('comments', () => {
 test('work that takes a while has a notice with "Stop" that stays', async ({ page }) => {
   const problems = trackProblems(page);
   await sample(page);
+  // In a window whose bar over the timeline has room for it, it is there (`bars.spec.ts`).
+  await page.setViewportSize({ width: 740, height: 700 });
   // Nothing in the editor needs it by itself: it is begun here as a command would.
   await page.evaluate(async () => {
     const at = '/src/state/working.ts';
@@ -2970,10 +2972,11 @@ test('work that takes a while has a notice with "Stop" that stays', async ({ pag
   const undo = page.getByRole('button', { name: 'Undo', exact: true }).first();
   await undo.focus();
   await page.keyboard.press('Shift+Tab');
+  await page.evaluate(() => ((window as any).was = document.activeElement));
   await notice.getByRole('button', { name: 'Stop' }).focus();
   await page.keyboard.press('Enter');
   await expect(notice).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).done)).toBe('stopped');
-  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BUTTON');
+  expect(await page.evaluate(() => document.activeElement === (window as any).was)).toBe(true);
   expect(problems).toEqual([]);
 });

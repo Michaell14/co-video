@@ -1,0 +1,200 @@
+/* Captions from a text: the window it is pasted into, and the line under the picture. */
+.captions textarea {
+  max-height: 40vh;
+}
+.captions__line {
+  margin: 0;
+}
+.captions__who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.captions__who legend {
+  padding: 0 0 4px;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+}
+.captions__tick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 28px;
+  margin-left: -6px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--fg-1);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.captions__tick:hover {
+  background: var(--bg-4);
+}
+.captions__tick:focus-visible {
+  box-shadow: var(--ring);
+}
+.captions__box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--line-control);
+}
+.captions__tick[aria-checked='true'] .captions__box {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+}
+.captions__box svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3.5;
+}
+.captions__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.captions__marks {
+  color: var(--fg-2);
+}
+
+/* As high whatever it says, or the picture over it would jump from one caption to the next. */
+.capbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  flex: none;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-2);
+  font-size: var(--text-sm);
+}
+.capbar .btn--primary .kbd {
+  background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+  box-shadow: none;
+  color: var(--accent-ink);
+}
+.capbar__text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.capbar__text p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.45;
+}
+.capbar__lead,
+.capbar__last {
+  color: var(--fg-2);
+}
+.capbar__lead {
+  display: flex;
+  gap: 8px;
+}
+.capbar__count {
+  color: var(--fg-3-raised);
+  font-variant-numeric: tabular-nums;
+}
+.capbar__caption {
+  font-weight: 600;
+}
+.capbar__next {
+  font-size: var(--text-lg, 16px);
+  font-weight: 600;
+}
+.capbar__does {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.capbar__slow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--fg-2);
+}
+/* A small window has the room for the picture. */
+@media (max-height: 760px) {
+  .capbar__last {
+    display: none;
+  }
+  .capbar {
+    padding: 6px 8px;
+  }
+  .capbar__does {
+    gap: 4px;
+  }
+  .capbar__does .btn {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .capbar__slow {
+    gap: 4px;
+    padding: 0 2px;
+  }
+}
+.capbar--tap .capbar__text {
+  flex-basis: 100%;
+}
+/* Beside the text in a narrow window: under the buttons it would take a line of its own from the picture. */
+@media (max-width: 900px) {
+  .capbar--check {
+    position: relative;
+  }
+  .capbar--check .capbar__text {
+    flex-basis: 100%;
+    padding-right: 30px;
+  }
+  .capbar__close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
+}
+/* On a phone the picture is to be more than a stamp: one line of text and one of buttons. */
+[data-phone] .capbar {
+  position: relative;
+  padding: 6px 8px;
+}
+[data-phone] .capbar__text {
+  flex-basis: 100%;
+}
+[data-phone] .capbar--check .capbar__text {
+  padding-right: 44px;
+}
+[data-phone] .capbar__close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+}
+[data-phone] .capbar__does {
+  flex-wrap: nowrap;
+  gap: 4px;
+  width: 100%;
+}
+[data-phone] .capbar__does .btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 0 6px;
+}
+[data-phone] .capbar__slow {
+  flex: none;
+  padding: 0 4px;
+}

@@ -17,7 +17,9 @@ import {
   clipsOnTrack,
   fpsOf,
   makeClip,
+  moveWords,
   parseSubtitles,
+  saidWords,
   separateClips,
   shareOut,
   soundTracks,
@@ -31,6 +33,7 @@ import {
   type Clip,
   type Edit,
   type ID,
+  type OpenStep,
   type Project,
   type ProjectStore,
   type Span,
@@ -108,10 +111,13 @@ const SIZE = 0.05;
 const BOX = 0.8;
 const LETTER = 0.56;
 
-/** A caption as a title on the track `trackId`, as those of a subtitle file are. */
+/**
+ * A caption as a title on the track `trackId`, as those of a subtitle file are. It knows when each of its
+ * words is said, so that they can light up with the voice (`spokenWords.ts`).
+ */
 export function captionClip(
   trackId: ID,
-  { text, start, end }: Pick<CaptionLine, 'text' | 'start' | 'end'>,
+  { text, start, end, words }: Pick<CaptionLine, 'text' | 'start' | 'end' | 'words'>,
   shape: FrameShape,
 ): Clip {
   return makeClip('text', trackId, {
@@ -123,6 +129,7 @@ export function captionClip(
     text: {
       ...DEFAULT_TEXT,
       content: text,
+      words: saidWords({ text, words }),
       size: SIZE * letterShare(shape),
       weight: 600,
       boxWidth: BOX,
@@ -150,7 +157,7 @@ function heardOn(
 }
 
 /** Make captions of a text and lay them under the voice, as one step to undo. */
-export function captionsFromText(s: TextCaptionHost, request: CaptionRequest): CaptionsDone {
+export function captionsFromText(s: TextCaptionHost, request: CaptionRequest, step?: OpenStep): CaptionsDone {
   const { text, tracks, from = 0, to = Infinity } = request;
   const meta = s.getMeta();
   if (!mayEdit(meta)) return not(refusalNotice(meta));
@@ -178,7 +185,7 @@ export function captionsFromText(s: TextCaptionHost, request: CaptionRequest): C
     { op: 'updateTrack', id: track.trackId, patch: { name: CAPTION_TRACK } },
     ...made.lines.map((line): Edit => ({ op: 'addClip', clip: captionClip(track.trackId, line, shape) })),
   ];
-  s.store.commit(edits);
+  s.store.commit(edits, { into: step });
   const after = s.store.get();
   const ids = clipsOnTrack(after, track.trackId).map((c) => c.id);
   if (after === p || !ids.length) return not('The captions could not be added.');
@@ -209,6 +216,15 @@ function madeNotice(
     said.push('Much more is said here than the text has. Mark the part it belongs to and try again.');
   else if (unsure) said.push(`${unsure} of them may be more than a second off.`);
   return said.join(' ');
+}
+
+/**
+ * The captions of a track that came with times of their own, out of a file or by hand: those stay when
+ * another is moved. That is all of them where hardly one knows when its words are said, and else none.
+ */
+function timedOn(p: Project, track: ID): Clip[] {
+  const all = clipsOnTrack(p, track).filter((c) => c.type === 'text');
+  return all.filter((c) => c.text?.words).length * 2 < all.length ? all : [];
 }
 
 /** Seconds without a caption after which the next one belongs to another text. */
@@ -276,7 +292,7 @@ function sharedOut(
   const edits = moved.map(({ c, line }): Edit => ({
     op: 'updateClip',
     id: c.id,
-    patch: { start: line.start, duration: line.end - line.start },
+    patch: { start: line.start, duration: line.end - line.start, ...worded(c, line) },
   }));
   return {
     // Something else on their track that one was put over stays where it is.
@@ -292,7 +308,16 @@ function sharedOut(
   };
 }
 
-const lockedNotice = (p: Project, trackId: ID): string | null => {
+/** When the words of a caption are said that has got another place. One that only ends sooner keeps its own. */
+function worded(c: Clip, line: CaptionLine): Pick<Clip, 'text'> | null {
+  const text = c.text!;
+  if (line.words.length) return { text: { ...text, words: saidWords(line) } };
+  const last = line.end - line.start - 1;
+  return text.words && { text: moveWords(text, (at) => Math.min(at, last)) };
+}
+
+/** Why the captions of a track cannot be moved, or null. */
+export const lockedNotice = (p: Project, trackId: ID): string | null => {
   const t = p.tracks[trackId];
   return t?.locked ? `${t.name || trackLabel(p, t)} is locked. Unlock it to move its captions.` : null;
 };
@@ -306,7 +331,7 @@ export function moveCaption(
   s: TextCaptionHost,
   clipId: ID,
   frame: number,
-  { tracks, certain = [] }: { tracks: readonly ID[]; certain?: Iterable<ID> },
+  { tracks, certain = [], step }: { tracks: readonly ID[]; certain?: Iterable<ID>; step?: OpenStep },
 ): CaptionsDone {
   const meta = s.getMeta();
   if (!mayEdit(meta)) return not(refusalNotice(meta));
@@ -316,19 +341,30 @@ export function moveCaption(
   const locked = lockedNotice(p, c.trackId);
   if (locked) return not(locked);
   const at = Math.max(0, Math.round(frame));
-  const later = Array.from(certain, (id) => p.clips[id] as Clip | undefined).filter(
-    (d) => d?.trackId === c.trackId && d.id !== clipId && d.start > Math.max(at, c.start),
+  const later = [...Array.from(certain, (id) => p.clips[id] as Clip | undefined), ...timedOn(p, c.trackId)];
+  const until = Math.min(
+    ...later
+      .filter((d) => d?.trackId === c.trackId && d.id !== clipId && d.start > Math.max(at, c.start))
+      .map((d) => d!.start),
   );
-  const until = Math.min(...later.map((d) => d!.start));
   const { edits, clips, unsure } = sharedOut(s, p, new Map([[clipId, at]]), tracks, until);
   if (!edits.length) return not('The caption begins there already.');
-  s.store.commit(edits);
+  s.store.commit(edits, { into: step });
   if (s.store.get() === p) return not('The caption could not be moved.');
-  const others = clips.filter((id) => id !== clipId).length;
-  const said = others
-    ? `Moved the caption and lined up ${some(others, 'other', 'others')} anew.`
-    : 'Moved the caption.';
-  return { done: true, said, clips, unsure };
+  return { done: true, said: lined('Moved the caption', clips, new Set([clipId])), clips, unsure };
+}
+
+/** What was done to those that were put somewhere, and how many others went with them. */
+function lined(done: string, clips: readonly ID[], put: { has(id: ID): boolean }): string {
+  const others = clips.filter((id) => !put.has(id)).length;
+  return others ? `${done} and lined up ${some(others, 'other', 'others')} anew.` : `${done}.`;
+}
+
+/** The frame a press was meant for that came while the film was playing: everybody is a little late. */
+export function pressedAt(s: TextCaptionHost, tracks: readonly ID[], frame: number, rate: number): number {
+  const p = s.store.get();
+  const heard = heardOn(s, p, tracks, 0, Infinity);
+  return tappedAt(frame, typeof heard === 'string' ? [] : heard, fpsOf(p.settings), rate);
 }
 
 /** Somebody who listens to the film and presses a key at the beginning of every caption. */
@@ -339,8 +375,10 @@ export interface TapAlong {
   tap(frame: number, rate?: number): void;
   /** The last press did not count. */
   back(): void;
+  /** The captions that were tapped, in order. */
+  put(): ID[];
   /** Put the captions where they were tapped, those after the last one shared out anew: one step to undo. */
-  finish(): CaptionsDone;
+  finish(step?: OpenStep): CaptionsDone;
 }
 
 /**
@@ -370,14 +408,13 @@ export function tapAlong(
     tap(at, rate = 1) {
       const caption = next();
       if (!caption) return;
-      const p = s.store.get();
-      const heard = heardOn(s, p, tracks, 0, Infinity);
-      const from = tappedAt(at, typeof heard === 'string' ? [] : heard, fpsOf(p.settings), rate);
+      const from = pressedAt(s, tracks, at, rate);
       const least = (taps[taps.length - 1]?.at ?? -1) + 1;
       taps.push({ id: caption.id, was: caption.start, at: Math.max(from, least) });
     },
     back: () => void taps.pop(),
-    finish() {
+    put: () => taps.map(({ id }) => id),
+    finish(step) {
       const meta = s.getMeta();
       if (!mayEdit(meta)) return not(refusalNotice(meta));
       const p = s.store.get();
@@ -387,12 +424,15 @@ export function tapAlong(
       if (!sure.size) return not('No caption was tapped, so nothing has changed.');
       const locked = lockedNotice(p, track);
       if (locked) return not(locked);
-      const { edits, clips, unsure } = sharedOut(s, p, sure, tracks);
-      s.store.commit(edits);
+      const last = Math.max(...sure.values(), ...[...sure.keys()].map((id) => p.clips[id].start));
+      const later = timedOn(p, track).filter((c) => c.start > last && !sure.has(c.id));
+      const until = Math.min(...later.map((c) => c.start));
+      const { edits, clips, unsure } = sharedOut(s, p, sure, tracks, until);
+      s.store.commit(edits, { into: step });
       if (s.store.get() === p) return not('The captions lie where you tapped already.');
       return {
         done: true,
-        said: `Put ${some(sure.size, 'caption', 'captions')} where you tapped.`,
+        said: lined(`Put ${some(sure.size, 'caption', 'captions')} where you tapped`, clips, sure),
         clips,
         unsure,
       };

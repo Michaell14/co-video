@@ -13,6 +13,7 @@ import {
   describeGap,
   describeSelection,
   rampSpeeds,
+  steadySpeed,
   spokenTime,
   trackSays,
 } from '../src/features/timeline/describe';
@@ -211,5 +212,10 @@ describe('what the timeline says about clips', () => {
   it('names a gap by its track and its span, with the way to close it', () => {
     const p = project();
     expect(describeGap(p, gapAt(p, 'v1', 300)!)).toBe('Gap on V1, 0:06.10 to 0:13.10. Delete closes it.');
+  });
+
+  it('writes a speed in whole per cent, and one that is a hair beside normal as what it is', () => {
+    expect([0.5, 1, 1.25, 4].map(steadySpeed)).toEqual(['50%', '100%', '125%', '400%']);
+    expect([1.0004, 0.9991].map(steadySpeed)).toEqual(['100.04%', '99.91%']);
   });
 });

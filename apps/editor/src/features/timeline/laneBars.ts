@@ -69,6 +69,8 @@ export function undecodable(media: Pick<TimelineMedia, 'fault'>): (p: Project, c
   };
 }
 
+const NONE: ReadonlySet<ID> = new Set();
+
 /** The bars of the timeline that carry a mark, for the same reasons for which a wider clip has a chip. */
 export function barFaults(
   p: Project,
@@ -76,6 +78,7 @@ export function barFaults(
   media: Pick<TimelineMedia, 'fault' | 'soundLost' | 'pictureLost'>,
   overlapping: ReadonlySet<ID>,
   ppf: number,
+  unsure: ReadonlySet<ID> = NONE,
 ): Map<ID, BarFault> {
   const found = new Map<ID, BarFault>();
   const cannotDecode = undecodable(media);
@@ -84,6 +87,7 @@ export function barFaults(
     if (lacksMedia(p, c, offline) || cannotDecode(p, c)) found.set(c.id, 'gone');
     else if (
       overlapping.has(c.id) ||
+      unsure.has(c.id) ||
       driftOf(p, c) ||
       media.soundLost(c, p).length ||
       media.pictureLost(c, p).length

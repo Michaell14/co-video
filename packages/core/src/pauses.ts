@@ -259,6 +259,8 @@ export interface PausePlan {
   room: number;
   /** In the order of the timeline. */
   pauses: Pause[];
+  /** Pauses that are long enough, of which the room beside the words leaves nothing to take out. */
+  tight: number;
   /** Frames that go, all in all: the film is shorter by that. */
   frames: number;
   /** Clips that are cut: those that talk, and the pictures linked with them. */
@@ -315,9 +317,11 @@ interface Speakers {
   beside: Beside[];
 }
 
-/** Whether a sound is one that somebody talks in, by what it is and where it lies: music is linked with nothing. */
-const mayTalk = (p: Project, c: Clip): boolean =>
-  !!p.tracks[c.trackId]?.speech || !!c.linkId || recordedHere(p, c);
+/** Whether a sound is taken for a voice by what it is: music is linked with nothing, and not recorded here. */
+export const takenForVoice = (p: Project, c: Clip): boolean => !!c.linkId || recordedHere(p, c);
+
+/** The same, or because of where it lies. */
+const mayTalk = (p: Project, c: Clip): boolean => !!p.tracks[c.trackId]?.speech || takenForVoice(p, c);
 
 /** The file of a clip that can be listened to; null where there is none, and for a frame that stands. */
 const fileOf = (p: Project, c: Clip): ID | null =>
@@ -495,6 +499,7 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
     shortest: within(request.shortest ?? DEFAULT_PAUSES.shortest, PAUSE_LIMITS.shortest),
     room: within(request.room ?? DEFAULT_PAUSES.room, PAUSE_LIMITS.room),
     pauses: [],
+    tight: 0,
     frames: 0,
     cut: new Set(),
     wordless: [],
@@ -636,7 +641,7 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
           ids.set(name, count);
           const id = count > 1 ? `${name}#${count}` : name;
           plan.pauses.push({ id, from: first, to: last, kept: request.keep?.has(id) ?? false });
-        }
+        } else plan.tight++;
       }
       from = Math.max(from, after?.to ?? end);
     }

@@ -1,5 +1,5 @@
 /** Titles, effects and transitions in the library. */
-import { Layers, Square } from 'lucide-react';
+import { Captions, FileText, Layers, Square } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_TEXT,
@@ -17,6 +17,7 @@ import { tip } from '../../ui/core';
 import { find } from '../search/find';
 import { NoMatch } from '../search/NoMatch';
 import {
+  asCaptions,
   asEffect,
   asGenerator,
   asShape,
@@ -38,7 +39,16 @@ import {
 import { CrossfadeCurves } from './CrossfadeCurves';
 import { FxThumb } from './fxPreview';
 import { tile, TileGrid } from './TileGrid';
-import { GENERATORS, shapeFor, SHAPES, TEXT_PRESETS, titleFor, type TextPreset } from './titles';
+import {
+  CAPTION_WAYS,
+  GENERATORS,
+  shapeFor,
+  SHAPES,
+  TEXT_PRESETS,
+  titleFor,
+  type CaptionWay,
+  type TextPreset,
+} from './titles';
 
 // ──────────────────────────────────────────────────────────────── titles ──
 
@@ -63,13 +73,18 @@ function useTitles(): { frame: FrameShape; ready: (preset: TextPreset) => Return
   }, [width, height, fonts]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+const CAPTION_ICONS = { 'captions-from-text': <Captions />, 'import-captions': <FileText /> };
+const captionsFrom = (id: CaptionWay['id']): void =>
+  id === 'import-captions' ? void cmd.importCaptions() : cmd.captionsFromText();
+
 export function Titles() {
   const query = useUI((s) => s.librarySearch);
   const { frame, ready } = useTitles();
   const titles = find(TEXT_PRESETS, query, asTitle);
   const shapes = find(SHAPES, query, asShape);
   const generators = find(GENERATORS, query, asGenerator);
-  const n = titles.length + shapes.length + generators.length;
+  const captions = find(CAPTION_WAYS, query, asCaptions);
+  const n = titles.length + captions.length + shapes.length + generators.length;
   return (
     <div className="pool">
       <SearchBar things="titles and shapes" />
@@ -90,6 +105,24 @@ export function Titles() {
                 </button>
               ))}
             </TileGrid>
+          </>
+        )}
+        {captions.length > 0 && (
+          <>
+            <h3 className="lib__heading">Captions</h3>
+            <div className="presets">
+              {captions.map((c) => (
+                <button
+                  key={c.id}
+                  className="gen gen--does"
+                  onClick={() => captionsFrom(c.id)}
+                  {...tip(c.description)}
+                >
+                  {CAPTION_ICONS[c.id]}
+                  <b>{c.name}</b>
+                </button>
+              ))}
+            </div>
           </>
         )}
         {shapes.length > 0 && (

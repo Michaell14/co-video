@@ -117,10 +117,13 @@ import type { Arrival } from '../../session/arriving';
 import { useSpeech } from '../../session/useSpeech';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
+import { hearPause, keepPause } from '../../state/hearCommands';
 import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { hasPicture } from '../../state/looks';
 import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
+import { useUnsureCaptions } from '../../state/captionBar';
+import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
@@ -141,6 +144,7 @@ import {
 } from '../library/fault';
 import { filesLoad, lengthOf } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
+import { beatNear } from './beatMarks';
 import {
   chipsOf,
   chipsThatFit,
@@ -159,6 +163,7 @@ import {
   describeSelection,
   describeTransition,
   rampSpeeds,
+  steadySpeed,
 } from './describe';
 import { EdgeScroller, laneAxis, scrollLimit, timeAxis } from './edgeScroll';
 import { slipFrom, stands, whyLost } from './holding';
@@ -791,11 +796,12 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     r.seen = el.scrollTop;
   }, [lanes, opened]);
 
-  /** The frame the blade cuts at for a pointer at frame `f`: the playhead, when that is close by. */
+  /** The frame the blade cuts at for a pointer at frame `f`: the playhead, when that is close by, else a beat. */
   const cutFrame = (f: number): number => {
     const at = Math.round(f);
     const ph = playhead();
-    return ui().snapping && Math.abs(at - ph) * ui().ppf < 8 ? ph : at;
+    if (!ui().snapping) return at;
+    return Math.abs(at - ph) * ui().ppf < 8 ? ph : (beatNear(store(), [at], ui().ppf)?.line ?? at);
   };
 
   /**
@@ -832,14 +838,20 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
    * Snap `edges` (already offset by the raw delta) to nearby cut points and to the playhead at
    * `head`. Returns the correction. `lands` is where something that is dropped begins: a cut between
    * two clips there, or the beginning of a shot, comes before everything else that is near, because
-   * that is where it goes in between them.
+   * that is where it goes in between them. Where nothing of that is near, `onBeat`, the edges somebody
+   * would put on a beat, go to those of the music, but not to those of `still`, which move along.
    */
   const snap = (
     p: Project,
     moving: ReadonlySet<ID>,
     edges: number[],
     disabled: boolean,
-    { head = playhead(), lands }: { head?: number; lands?: Lands } = {},
+    {
+      head = playhead(),
+      lands,
+      onBeat = edges,
+      still = moving,
+    }: { head?: number; lands?: Lands; onBeat?: number[]; still?: ReadonlySet<ID> } = {},
   ): { adjust: number; line: number | null } => {
     if (!ui().snapping || disabled) return { adjust: 0, line: null };
     const threshold = 8 / ui().ppf;
@@ -851,7 +863,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       const s = snapTo(e, pts, threshold);
       if (s !== null && (!best || Math.abs(s - e) < Math.abs(best.adjust))) best = { adjust: s - e, line: s };
     }
-    return best ?? { adjust: 0, line: null };
+    return best ?? beatNear(p, onBeat, ui().ppf, still) ?? { adjust: 0, line: null };
   };
 
   /**
@@ -1077,7 +1089,11 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       clips.flatMap((c) => [c.start + delta, clipEnd(c) + delta]),
       e.shiftKey,
       // Sound alone goes in between nothing, but it changes places with others on its own track.
-      { lands: onto === anchor.trackId || ui().rippleMode || !areSoundAlone(p, clips) ? lands : undefined },
+      {
+        lands: onto === anchor.trackId || ui().rippleMode || !areSoundAlone(p, clips) ? lands : undefined,
+        // What is put on a beat is where a shot begins. With its end too there would be no place in between.
+        onBeat: [leads + delta],
+      },
     );
     delta = Math.max(Math.round(delta + s.adjust), -minStart);
 
@@ -1436,6 +1452,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         // is where the playhead stood before the drag, not where the last move put it.
         const s = snap(p, new Set(d.ids), [edgeFrame + delta], e.shiftKey || d.ripple, {
           head: d.restore,
+          // A song that is trimmed keeps its beats where they are.
+          still: new Set(),
         });
         d.delta = clamp(Math.round(delta + s.adjust), range.min, range.max);
         const trimmed = trimClips(p, d.ids, d.edge, d.delta, d.ripple);
@@ -1470,7 +1488,9 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         for (const id of d.ids)
           for (const other of [adjacentPrev(p, p.clips[id]), adjacentNext(p, p.clips[id])])
             if (other) moving.add(other.id);
-        const s = snap(p, moving, [own.start + by, clipEnd(own) + by], e.shiftKey);
+        const s = snap(p, moving, [own.start + by, clipEnd(own) + by], e.shiftKey, {
+          onBeat: [own.start + by],
+        });
         d.delta = clamp(Math.round(by + s.adjust), range.min, range.max);
         setPreview(slideClips(p, d.ids, d.delta), s.line);
         tellTrim(d, e, { how: 'slide' }, range, (pv) => neighboursPair(pv, d.ids));
@@ -2164,7 +2184,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     const first = !Object.keys(p.clips).length && !Object.keys(p.markers).length;
     let frame = first ? timelineStart(p) : Math.max(0, Math.round(toFrame(x)));
     const snapped = (edges: number[], lands?: Lands) =>
-      first ? { adjust: 0, line: frame } : snap(p, new Set(), edges, false, { lands });
+      first ? { adjust: 0, line: frame } : snap(p, new Set(), edges, false, { lands, onBeat: [frame] });
     /** The lane under the pointer, when it is one of `kind` that something can be dropped on. */
     const target = (kind: Lane['track']['kind']): ID | undefined =>
       lane?.track.kind === kind && !lane.track.locked ? lane.track.id : undefined;
@@ -2426,9 +2446,11 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     const ids = [tabStop, focus?.id, lastFocus, summoned, selectedTransition?.clipId, dropHint?.clipId];
     return new Set([...ids, ...onTop].filter((id) => id != null));
   }, [tabStop, focus?.id, lastFocus, summoned, selectedTransition?.clipId, dropHint?.clipId, onTop]);
+  // The captions that are gone through one by one, as `captionBar.ts` has them.
+  const unsure = useUnsureCaptions();
   const faults = useMemo(
-    () => barFaults(live, offline, session.thumbs, overlapping, ppf),
-    [live, offline, session, overlapping, ppf, faultsVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => barFaults(live, offline, session.thumbs, overlapping, ppf, unsure),
+    [live, offline, session, overlapping, ppf, faultsVersion, unsure], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const marks = useMemo<BarMarks>(
     () => ({ selected: selectedSet, peers: peerSel, faults, built }),
@@ -2436,11 +2458,29 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
   );
   const cannotDecode = undecodable(session.thumbs);
   const speech = useSpeech();
+  const pausesOn = usePauseMarks();
   const cursor =
     tool === 'blade' ? 'crosshair' : tool === 'hand' ? 'grab' : tool === 'slip' ? 'ew-resize' : undefined;
 
+  /**
+   * The pause under the pointer, while pauses are looked through. An end of a clip and its fades can still
+   * be dragged; the tap of a finger drags nothing, and what a finger holds is no press.
+   */
+  const pauseUnder = (e: Pressed): PauseMark | null => {
+    if (!pausesOn || tool !== 'select' || e.button !== 0) return null;
+    if (e.finger ? e.finger !== 'tap' : (e.target as Element).closest('[data-handle]') || lineUnder(e))
+      return null;
+    const clip = under(e);
+    return clip && pauseAt(session, clip.id, toFrame(e.clientX));
+  };
   /** Take a press, and note what it holds. Someone who may only look can press things too, to go there. */
   const begin = (e: Pressed) => {
+    const pause = pauseUnder(e);
+    if (pause) {
+      if (e.altKey) keepPause(pause.id);
+      else hearPause(pause.id);
+      return;
+    }
     press(e);
     const p = store();
     holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
@@ -2615,6 +2655,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
               ppf={ppf}
               offline={offline}
               ducking={ducks(lane.track) ? duckingOnTrack(live, lane.track.id, speech) : null}
+              pauses={pausesOn?.(lane.track.id)}
               levels={!trackLines[lane.track.id]}
               marks={marks}
             />
@@ -2689,6 +2730,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                     fading={fading?.id === c.id ? fading.side : null}
                     fadeMoved={fading?.id === c.id && fading.moved}
                     missing={missing}
+                    unsure={unsure.has(c.id)}
                     arrival={arrival}
                     undecodable={damaged}
                     soundLost={lost?.lost ?? null}
@@ -2912,6 +2954,8 @@ interface ClipViewProps {
   fadeMoved: boolean;
   /** The media is not in the project any more, or its file is on neither this device nor the server. */
   missing: boolean;
+  /** A caption that may be in the wrong place, while they are gone through. */
+  unsure: boolean;
   /** Somebody else is sending that file, or one inside this compound clip, at this moment. */
   arrival: Arrival | null;
   /** What the clip shows of its media cannot be decoded on this page. */
@@ -2972,6 +3016,7 @@ const ClipView = memo(function ClipView({
   fading,
   fadeMoved,
   missing,
+  unsure,
   arrival,
   undecodable,
   soundLost,
@@ -3125,6 +3170,11 @@ const ClipView = memo(function ClipView({
               {pictureLost ? pictureLossChip(pictureLost) : soundLossChip(soundLost!)}
             </span>
           )}
+          {unsure && (
+            <span className="clip__chip clip__chip--warn clip__chip--tip" data-chip="check" {...tip(UNSURE)}>
+              {w >= CHECK_W ? 'Check' : '?'}
+            </span>
+          )}
           {overlapping && (
             <span className="clip__chip clip__chip--warn">
               <Layers2 />
@@ -3155,7 +3205,7 @@ const ClipView = memo(function ClipView({
             <span className="clip__chip">
               <Gauge />
               {clip.reverse ? '−' : ''}
-              {Math.round(clip.speed * 100)}%
+              {steadySpeed(clip.speed)}
             </span>
           )}
           {graded && <Blend className="clip__flag" />}
@@ -3226,6 +3276,9 @@ const ClipView = memo(function ClipView({
 
 /** Under this width a clip that is out of sync keeps the number and leaves the signs beside it out. */
 const DRIFT_W = 90;
+/** From this width on a word fits beside the name. */
+const CHECK_W = 120;
+const UNSURE = 'This caption may be more than a second off.';
 
 /** What the chip of a clip that is out of sync means, and where it is put right. */
 const driftTip = (clip: Clip, drift: number): string =>
@@ -3279,7 +3332,7 @@ function CompoundLabel({
     speed: clip.ramp
       ? `${back}Ramp`
       : clip.speed !== 1 || clip.reverse
-        ? `${back}${Math.round(clip.speed * 100)}%`
+        ? `${back}${steadySpeed(clip.speed)}`
         : null,
     speeds: clip.ramp && !clip.freeze ? rampSpeeds(clip, settings) : null,
   });

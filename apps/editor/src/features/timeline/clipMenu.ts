@@ -16,20 +16,29 @@ import {
   separateClips,
   sequenceOf,
   shapeOf,
+  withLinked,
   type Clip,
   type ID,
   type Project,
   type RampShape,
 } from '@tandem/core';
+import { currentSession } from '../../session/hooks';
 import { partsInWords } from '../../state/attributes';
+import { isSong } from '../../state/beats';
+import { beatEntry, cutEntries, markEntry, mayCutToBeat, whyNoCutToBeat } from '../../state/beatCommands';
+import { isCaption, whyNoCheck } from '../../state/captionCommands';
+import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
 import { driftOf } from '../../state/inSync';
+import { mayLineUp, soundsOf, whyNoLineUp, whyNoPauses } from '../../state/hearCommands';
+import { canLineUp } from '../../state/lineUpSound';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
+import { lockedNotice } from '../../state/textCaptions';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
 import { ATTRIBUTES_FIRST, NO_GAP, NOTHING_COPIED, TOUCHES_NO_SOUND, TWO_CLIPS_FIRST } from '../../state/why';
 import type { MenuEntry } from '../../ui/core';
@@ -164,12 +173,41 @@ const fit = (c: Clip): MenuEntry[] =>
     onSelect: () => cmd.fitSelected(value),
   }));
 
-/** How loud a sound is, and whether it goes down for a voice: on the tracks of all selected sounds. */
-function sound(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
-  const music = soundTracksOf(p, [c.id, ...selection]);
+/**
+ * What is done to a sound, also from the picture it is linked to: what goes by what is said in it, how
+ * loud it is, and whether it goes down for a voice, on the tracks of all selected sounds.
+ */
+function sound(p: Project, c: Clip, selection: readonly ID[], edit: Edit): MenuEntry[] {
+  const sounds = [...new Set([c.id, ...selection])];
+  const session = currentSession();
+  const voice = session && clearVoiceAt(session, sounds);
+  const music = soundTracksOf(p, [...soundsOf(p, [c.id]), ...selection]);
   const duck = music.map((track) => duckEntry(p, track));
+  // Loudness is measured of the selected sounds, and those of a picture are only among them when
+  // linked clips are selected together.
+  const measured = c.type === 'audio' ? !isCompound(c) : !isCompound(c) && useUI.getState().linkedSelection;
   return [
-    !isCompound(c) && {
+    edit({
+      label: 'Remove pauses…',
+      off: whyNoPauses(p, sounds),
+      onSelect: () => cmd.removePauses({ clips: soundsOf(p, sounds) }),
+    }),
+    voice &&
+      edit({
+        label: 'Clear voice',
+        checked: voice.clips.length > 0 && voice.clips.every((id) => p.clips[id].clearVoice > 0),
+        off: voice.refused,
+        onSelect: () => cmd.toggleClearVoice(sounds),
+      }),
+    session &&
+      mayLineUp(p, sounds) &&
+      edit({
+        label: 'Line up by sound',
+        off: whyNoLineUp(session, sounds),
+        onSelect: () => void cmd.lineUp(sounds),
+      }),
+    'separator',
+    measured && {
       label: 'Normalise loudness (−14 LUFS)',
       onSelect: () => void cmd.normalizeLoudness(-14),
     },
@@ -178,6 +216,8 @@ function sound(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
       checked: duck.every(({ on }) => on),
       onSelect: () => cmd.toggleDucking(music),
     },
+    // For the sound of a camera and for a voice this is far off. A song has it in the menu itself.
+    session && c.type === 'audio' && !c.freeze && !isSong(p, c) && markEntry(c),
   ];
 }
 
@@ -240,6 +280,11 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
   const shots = new Set(selection.map((other) => p.clips[other]?.linkId));
   // The clip that was asked goes to the other one; with several shots selected it is all of their sounds.
   const half = shots.size > 1 ? undefined : id;
+  // Cameras whose sound is in no clip of its own can be lined up by it all the same.
+  const session = currentSession();
+  const lines = !!session && mayLineUp(p, selection) && !canLineUp(session, selection);
+  // Two people placed it and another one at one moment. Then that is what its menu is for.
+  const apart = overlappingClips(p).has(id);
   const unlink: MenuEntry = { label: 'Unlink', keys: 'mod+shift+g', onSelect: cmd.unlink };
   const make: MenuEntry = {
     label: 'Make compound clip',
@@ -273,7 +318,8 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     (c.type === 'video' || c.type === 'image') &&
       !isCompound(c) &&
       edit({ label: 'Fit', items: () => fit(c) }),
-    !picture && edit({ label: 'Sound', items: () => sound(p, c, selection) }),
+    (soundsOf(p, [c.id]).length > 0 || lines) &&
+      edit({ label: 'Sound', items: () => sound(p, c, selection, edit) }),
     picture &&
       edit({
         label: 'Add default transition',
@@ -296,6 +342,34 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     !picture &&
       !!c.transIn &&
       edit({ label: 'Remove crossfade', onSelect: () => cmd.removeCrossfades([...selection, id]) }),
+    // What goes by the beat is only there for a song, and for pictures with music under them.
+    isSong(p, c) && edit(beatEntry(p, c)),
+    picture &&
+      !apart &&
+      !!session &&
+      mayCutToBeat(session, selection) &&
+      edit({
+        label: 'Cut to the beat',
+        off: whyNoCutToBeat(session, selection),
+        items: () => cutEntries(session, selection),
+      }),
+    isCaption(p, c) &&
+      edit({
+        label: 'Captions',
+        items: [
+          {
+            label: 'It begins here, at the playhead',
+            off: lockedNotice(p, c.trackId),
+            onSelect: () => void cmd.captionBegins(c.id),
+          },
+          {
+            label: 'Tap along from this one',
+            off: lockedNotice(p, c.trackId),
+            onSelect: () => void cmd.tapCaptions(c.id),
+          },
+          { label: 'Next one to check', off: whyNoCheck(p), onSelect: () => cmd.checkCaption() },
+        ],
+      }),
     edit(compound ? { label: 'Compound clip', items: () => compoundClip(p, compound) } : make),
     'separator',
     edit({
@@ -326,8 +400,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
               },
         ),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
-    overlappingClips(p).has(id) &&
-      edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
+    apart && edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
     'separator',
     { label: 'Find and mark', wide: true, items: () => find(p, c) },
     edit({ label: 'Label', items: () => labels(c) }),

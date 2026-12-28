@@ -1034,6 +1034,12 @@
 .working .btn {
   grid-area: 1 / 2 / span 2;
 }
+@media (pointer: coarse) {
+  .working .btn {
+    min-width: 44px;
+    height: 44px;
+  }
+}
 .toast--working {
   width: 320px;
 }

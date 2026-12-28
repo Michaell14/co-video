@@ -18,7 +18,7 @@ import {
   type Track,
 } from '@tandem/core';
 import type { Session } from '../src/session/session';
-import { hearPauses, pausesIn, removePausesIn, type PauseHost } from '../src/state/pauses';
+import { hearPauses, lasting, pausesIn, removePausesIn, type PauseHost } from '../src/state/pauses';
 import { useUI } from '../src/state/ui';
 
 /** What a session has is what is asked for. */
@@ -281,6 +281,36 @@ describe('removing the pauses of a film', () => {
     s.store.commit(FILM);
     const keep = new Set(pausesIn(s, { clips: ['voice'] })!.pauses.map((x) => x.id));
     expect(removePausesIn(s, { clips: ['voice'], keep }).said).toBe('All of the pauses stay.');
+  });
+
+  it('does not say that no pause is longer where the room beside the words leaves nothing of it', () => {
+    // The words are a second apart, and half a second beside each of them is all of that.
+    const s = seat({
+      talk: [
+        [0, 4],
+        [5, 12],
+      ],
+      shots: [],
+    });
+    s.store.commit(FILM);
+    expect(removePausesIn(s, { clips: ['voice'], shortest: 0.6, room: 0.5 })).toMatchObject({
+      done: false,
+      said: 'The pauses here are too short for so much room beside the words.',
+    });
+    expect(removePausesIn(s, { clips: ['voice'], shortest: 1.5, room: 0.5 }).said).toBe(
+      'No pause here is longer than 1.5 seconds.',
+    );
+    expect(removePausesIn(s, { clips: ['voice'], shortest: 0.6, room: 0.05 }).done).toBe(true);
+  });
+
+  it('counts one second as one', () => {
+    expect([0.9, 1, 1.04, 1.1, 2].map(lasting)).toEqual([
+      '0.9 seconds',
+      '1 second',
+      '1 second',
+      '1.1 seconds',
+      '2 seconds',
+    ]);
   });
 
   it('says how long it was in minutes and hours where it was that long', () => {

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { find, fold, near, type Findable } from '../src/features/search/find';
-import { commands, effects, fonts, generators, looks, shapes, titles, transitions } from './search-things';
+import {
+  captions,
+  commands,
+  effects,
+  fonts,
+  generators,
+  looks,
+  shapes,
+  titles,
+  transitions,
+} from './search-things';
 
 const names = (items: Findable[], query: string): string[] => find(items, query, (i) => i).map((i) => i.name);
 /** As the palette asks: by the name alone, without what a thing is described as. */
@@ -60,13 +70,57 @@ describe('finding things by what someone types', () => {
 
   it('has what people really type among the first', () => {
     const all = [...later, ...palette, ...shapes, ...generators].map(bare);
-    const places = { all, looks, effects, transitions, titles: [...titles, ...shapes, ...generators], fonts };
+    const places = {
+      all,
+      looks,
+      effects,
+      transitions,
+      titles: [...titles, ...captions, ...shapes, ...generators],
+      fonts,
+    };
     /** How many of the first it has to be among, and what. */
     const asked: [keyof typeof places, string, number, ...string[]][] = [
       ['all', 'cut clip', 2, 'Split at playhead'],
       ['all', 'split video', 1, 'Split at playhead'],
       ['all', 'delete clip', 1, 'Delete'],
       ['all', 'remove gap', 1, 'Close gap at playhead'],
+      ['all', 'hum', 1, 'Clear voice: on or off'],
+      ['all', 'hiss', 1, 'Clear voice: on or off'],
+      ['all', 'noise reduction', 1, 'Clear voice: on or off'],
+      ['all', 'background noise', 1, 'Clear voice: on or off'],
+      ['all', 'denoise', 1, 'Clear voice: on or off'],
+      ['all', 'silence', 1, 'Remove pauses…'],
+      ['all', 'jump cut', 1, 'Remove pauses…'],
+      ['all', 'dead air', 1, 'Remove pauses…'],
+      ['all', 'sync', 3, 'Line up by sound'],
+      ['all', 'sync audio', 1, 'Line up by sound'],
+      ['all', 'multicam', 1, 'Line up by sound'],
+      ['all', 'external microphone', 1, 'Line up by sound'],
+      ['all', 'clap', 1, 'Line up by sound'],
+      ['all', 'clapperboard', 1, 'Line up by sound'],
+      ['all', 'auto cut', 1, 'Remove pauses…'],
+      ['all', 'auto captions', 1, 'Captions: paste what is said…'],
+      ['all', 'auto subtitles', 1, 'Captions: paste what is said…'],
+      ['all', 'transcribe', 1, 'Captions: paste what is said…'],
+      ['all', 'transcript', 2, 'Captions: paste what is said…'],
+      ['all', 'speech to text', 1, 'Captions: paste what is said…'],
+      ['all', 'script', 2, 'Captions: paste what is said…'],
+      ['all', 'captions from text', 1, 'Captions: paste what is said…'],
+      ['all', 'subtitles', 5, 'Captions: paste what is said…', 'Import captions (.srt, .vtt)…'],
+      ['all', 'tap along', 1, 'Tap along with the captions'],
+      ['all', 'tap to time', 1, 'Tap along with the captions'],
+      ['all', 'sync subtitles', 2, 'Tap along with the captions', 'Caption: it begins here'],
+      ['all', 'subtitle timing', 2, 'Tap along with the captions', 'Caption: it begins here'],
+      ['all', 'beat', 1, 'Mark the beats'],
+      ['all', 'bpm', 1, 'Mark the beats'],
+      ['all', 'beat markers', 1, 'Mark the beats'],
+      ['all', 'cut to the beat', 1, 'Time the cuts to the beat: every beat'],
+      ['all', 'cut to music', 1, 'Time the cuts to the beat: every 4 beats'],
+      ['all', 'music video', 2, 'Time the cuts to the beat: every 4 beats'],
+      ['all', 'slideshow', 1, 'Time the cuts to the beat: every 4 beats'],
+      ['all', 'snap to beat', 1, 'Time the cuts to the beat: nearest beat'],
+      ['all', 'trim silence', 1, 'Remove pauses…'],
+      ['all', 'voice isolation', 1, 'Clear voice: on or off'],
       ['all', 'lip sync', 2, 'Move into sync', 'Slip into sync'],
       ['all', 'speed up', 1, 'Change the speed of the selected clips'],
       ['all', 'slow mo', 1, 'Change the speed of the selected clips'],
@@ -168,6 +222,9 @@ describe('finding things by what someone types', () => {
       ['titles', 'end credits', 1, 'Subtitle'],
       ['titles', 'outro', 1, 'Subtitle'],
       ['titles', 'lyrics', 1, 'Caption'],
+      ['titles', 'subtitles', 4, 'From a text…', 'From a file…'],
+      ['titles', 'transcript', 2, 'From a text…'],
+      ['titles', 'srt', 1, 'From a file…'],
       ['titles', 'box', 1, 'Rectangle'],
       ['fonts', 'serif', 2, 'Playfair Display', 'DM Serif Display'],
       ['fonts', 'sans-serif', 3, 'Inter', 'Montserrat', 'Space Grotesk'],

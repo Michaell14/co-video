@@ -56,6 +56,17 @@
   min-width: 0;
   line-height: 1.3;
 }
+/* What a row does, or what has come of it, in a sentence under it. */
+.insp__line {
+  margin: -2px 0 2px;
+  color: var(--fg-3);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+/* Where some rows have a keyframe diamond, it begins where the labels do (`.row__label` in editor.css). */
+.section__body:has(.kf) .insp__line {
+  padding-left: 16px;
+}
 /* What is the matter with the clip's file, under its name. */
 .insp__trouble {
   display: flex;

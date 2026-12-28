@@ -10,7 +10,9 @@
  * packages/core (`planToBeat`). To draw them, and to have cuts snap to them, there is `clipBeats` there.
  */
 import {
+  audibleTracks,
   barsFrom,
+  beatsInBar,
   clipBeats,
   clipEnd,
   doubleBeats,
@@ -19,6 +21,7 @@ import {
   mediaAt,
   planToBeat,
   songsUnder,
+  takenForVoice,
   tempoOf,
   type Asset,
   type BeatRequest,
@@ -72,10 +75,17 @@ function fileOf(p: Project, clipId: ID): Asset | null {
 export const beatsOfFile = (s: BeatHost, clipId: ID): Beats | null =>
   fileOf(s.store.get(), clipId)?.beats ?? null;
 
-const tempo = (beats: Beats): string => {
+/** How fast a song goes, as it is told beside its beats. */
+export const tempo = (beats: Beats): string => {
   const { bpm, steady } = tempoOf(beats);
   return steady ? `${Math.round(bpm)} beats a minute` : `about ${Math.round(bpm)} beats a minute, not steady`;
 };
+
+/**
+ * What was found in the files of a session, by their ids. A step that is undone, or beats that are taken
+ * away and wanted again, need nobody to listen a second time.
+ */
+const foundIn = new WeakMap<MediaLibrary, Map<ID, Beats>>();
 
 /** Listen to the file of a clip and mark its beats, as one step to undo. */
 export async function markBeats(s: BeatHost, clipId: ID, options: MarkBeatsOptions = {}): Promise<BeatsDone> {
@@ -84,13 +94,18 @@ export async function markBeats(s: BeatHost, clipId: ID, options: MarkBeatsOptio
   const file = fileOf(s.store.get(), clipId);
   if (!file) return not('Select a clip with music.');
   if (file.beats) return not(`The beats are marked already: ${tempo(file.beats)}.`);
-  const found = await findBeats(s.thumbs.library, file.id, options);
+  const { library } = s.thumbs;
+  const known = foundIn.get(library) ?? new Map<ID, Beats>();
+  foundIn.set(library, known);
+  const last = known.get(file.id);
+  const found = last ? { beats: last } : await findBeats(library, file.id, options);
   options.signal?.throwIfAborted();
   if (!found.beats) {
     if (found.why === 'missing') return not(`“${file.name}” is not here yet. Try again when it has loaded.`);
     if (found.why === 'silent') return not(`The sound of “${file.name}” cannot be played here.`);
     return not(`No steady beat was found in “${file.name}”.`);
   }
+  known.set(file.id, found.beats);
   // Somebody else can have been quicker, or have taken the file or the right to edit away in the meantime.
   const now = s.getMeta();
   if (!mayEdit(now)) return not(refusalNotice(now));
@@ -139,7 +154,7 @@ export function changeBeats(s: BeatHost, clipId: ID, change: BeatChange): BeatsD
       // The beats between these are the ones in the middle: every second of twice as many.
       const other = halfBeats(doubleBeats(beats), true);
       if (other.at.length < 2) return not('There are too few beats to move them.');
-      return write(s, file, other, 'Moved the beats by half a step.');
+      return write(s, file, other, 'Moved the beats by half a beat.');
     }
     case 'bar': {
       const c = p.clips[clipId];
@@ -164,25 +179,35 @@ function spanOf(p: Project, ids: readonly ID[]): [number, number] | null {
   return clips.length ? [Math.min(...clips.map((c) => c.start)), Math.max(...clips.map(clipEnd))] : null;
 }
 
-/** The clip under these ones that is most likely their music: sound of its own that lies under most of them. */
+/** The clip under these ones that is most likely their music: sound that is no voice and lies under most of them. */
 export function songToMark(s: BeatHost, clips: readonly ID[]): Clip | null {
   const p = s.store.get();
   const span = spanOf(p, clips);
   if (!span) return null;
+  const heard = audibleTracks(p);
   const shared = (c: Clip): number => Math.min(span[1], clipEnd(c)) - Math.max(span[0], c.start);
-  const sounds = Object.values(p.clips).filter(
-    (c) => c.type === 'audio' && c.enabled && !c.linkId && !p.tracks[c.trackId]?.speech && shared(c) > 0,
-  );
-  return sounds.reduce<Clip | null>(
-    (best, c) => (fileOf(p, c.id) && (!best || shared(c) > shared(best)) ? c : best),
-    null,
-  );
+  const sounds = songsOf(p).filter((c) => c.enabled && heard.has(c.trackId) && shared(c) > 0);
+  return sounds.reduce<Clip | null>((best, c) => (!best || shared(c) > shared(best) ? c : best), null);
 }
+
+const songsOf = (p: Project): Clip[] => Object.values(p.clips).filter((c) => mayBeMusic(p, c));
+
+/** Whether a clip has a file with sound, and nothing says that somebody speaks in it. */
+export const mayBeMusic = (p: Project, c: Clip): boolean =>
+  c.type === 'audio' && !!fileOf(p, c.id) && !takenForVoice(p, c) && !p.tracks[c.trackId]?.speech;
+
+/** Whether what is done with beats is offered for a clip: it can be music, or its beats were found all the same. */
+export const isSong = (p: Project, c: Clip): boolean =>
+  c.type === 'audio' && (!!fileOf(p, c.id)?.beats || mayBeMusic(p, c));
+
+/** The music of the whole timeline, for somebody who has selected nothing: the longest there is. */
+export const theMusic = (p: Project): Clip | null =>
+  songsOf(p).reduce<Clip | null>((best, c) => (!best || c.duration > best.duration ? c : best), null);
 
 const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** Cut the clips to the beat, as one step to undo. */
-export function cutToBeat(s: BeatHost, request: BeatRequest): BeatsDone {
+/** Cut the clips to the beat, as one step to undo, or with `merge` as a part of the one before it. */
+export function cutToBeat(s: BeatHost, request: BeatRequest, { merge = false } = {}): BeatsDone {
   const meta = s.getMeta();
   if (!mayEdit(meta)) return not(refusalNotice(meta));
   const p = s.store.get();
@@ -200,7 +225,7 @@ export function cutToBeat(s: BeatHost, request: BeatRequest): BeatsDone {
         ? 'There is no beat near the ends of these clips.'
         : 'These clips end on the beat already.',
     );
-  commitEdits(s, withMarkers(p, plan));
+  commitEdits(s, withMarkers(p, plan), { merge });
   const after = s.store.get();
   if (after === p) return not('The clips could not be cut to the beat.');
   const said = [`Cut ${some(cut.length + early.length, 'clip', 'clips')} to the beat.`];
@@ -224,6 +249,16 @@ export const beatFrames = (p: Project): number[] =>
   [...new Set(Object.values(p.clips).flatMap((c) => clipBeats(p, c).map((b) => b.frame)))].sort(
     (a, b) => a - b,
   );
+
+/**
+ * How many beats the clips can be made to last: one, two where a bar is even, a bar and two of them. Where the
+ * bars are not known, or there is no song yet, a bar has four.
+ */
+export function beatChoices(p: Project, song: Clip | null): number[] {
+  const beats = song?.assetId ? p.assets[song.assetId]?.beats : undefined;
+  const bar = beats ? beatsInBar(beats) : 4;
+  return [...new Set(bar % 2 ? [1, bar, 2 * bar] : [1, 2, bar, 2 * bar])];
+}
 
 /** Seconds from one cut to the next when clips last so many beats of this song: for the label of a choice. */
 export function lastsFor(p: Project, song: Clip, every: number): number {
