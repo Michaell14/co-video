@@ -26,7 +26,7 @@ import { useCanEdit } from '../timeline/access';
 import { carried, readField, type TextState } from '../viewer/typingHistory';
 import { useRows } from './rows';
 import { beginsStep, type LastTyped } from './typingSteps';
-import './captions.css';
+import './captionList.css';
 
 /** Where the cursor goes in a line that is come to. */
 type Cursor = number | 'end';

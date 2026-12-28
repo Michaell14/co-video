@@ -1074,7 +1074,7 @@ drawing of its own. What is kept is bounded by number and by size (`genBudget`),
 hold no more than 200.
 
 `splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Ctrl+Enter and Backspace in the list
-of captions (`features/captions/CaptionList.tsx`). Every line there is a text field that writes into its clip
+of captions (`features/captionList/CaptionList.tsx`). Every line there is a text field that writes into its clip
 as it is typed in, so there is nothing to save and two people can be in one line. The history is that of the
 project and not one of the field: a word is a step (`typingSteps.ts`), and Ctrl+Z takes back a word, a split
 or a join in the order they were made, with the cursor where it was (`carried` in `typingHistory.ts`). A line

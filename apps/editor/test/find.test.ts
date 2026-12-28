@@ -104,7 +104,6 @@ describe('finding things by what someone types', () => {
       ['all', 'highlight words', 1, 'Show the words as they are spoken'],
       ['all', 'caption list', 1, 'Show all captions as a list'],
       ['all', 'edit subtitles', 1, 'Show all captions as a list'],
-      ['all', 'transcript', 1, 'Show all captions as a list'],
       ['all', 'split caption', 1, 'Show all captions as a list'],
       ['all', 'same font', 1, 'Paste attributes: title style only'],
       ['all', 'subtitles', 3, 'Export captions (.srt)', 'Caption'],

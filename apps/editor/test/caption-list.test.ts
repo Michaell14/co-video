@@ -1,8 +1,8 @@
 import { DEFAULT_TEXT, type Clip } from '@tandem/core';
 import { describe, expect, it } from 'vitest';
 import { dockTab, dockTabs, tabName } from '../src/features/editor/dockTabs';
-import { rowAt, topsOf } from '../src/features/captions/rows';
-import { beginsStep } from '../src/features/captions/typingSteps';
+import { rowAt, topsOf } from '../src/features/captionList/rows';
+import { beginsStep } from '../src/features/captionList/typingSteps';
 import { carried, type TextState } from '../src/features/viewer/typingHistory';
 import { captionsOf, captionTracks, listsCaptions } from '../src/state/captionList';
 import { clip, stage, track } from './watch-stage';

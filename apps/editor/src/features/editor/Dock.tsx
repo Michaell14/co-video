@@ -21,7 +21,7 @@ import { cmd } from '../../state/commands';
 import { useUI, type Workspace } from '../../state/ui';
 import { cx } from '../../ui/core';
 import { useKeepClear } from '../../ui/layers';
-import { CaptionList } from '../captions/CaptionList';
+import { CaptionList } from '../captionList/CaptionList';
 import { CommentsPanel } from '../collab/Comments';
 import { useNewComments } from '../collab/unread';
 import type { Form } from './arrange';
