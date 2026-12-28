@@ -864,12 +864,24 @@ test.describe('library', () => {
         }
       }
     }
-    // At the width it has in the beginning the kinds of transitions take one row of a low window.
-    await page.evaluate(() => (window as any).tandem.ui.getState().set({ panels: {} }));
+    // In a usual window the kinds of transitions take one row at every width the panel can have, and where
+    // they need two, none stands alone in the second.
     const kinds = page.locator('.lib__scroll > .chips > .chip');
     await expect(kinds).toHaveText(['All', 'Dissolve', 'Wipe', 'Motion', 'Stylise', 'Sound']);
-    const tops = await kinds.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().top));
-    expect(new Set(tops).size).toBe(1);
+    /** How many stand in each row, once the panel stands still at `width`. */
+    const rows = async (width?: number): Promise<number[]> => {
+      await page.evaluate(
+        (left) => (window as any).tandem.ui.getState().set({ panels: left ? { 'edit-left': left } : {} }),
+        width,
+      );
+      await (await page.locator('.lib__scroll').elementHandle())!.waitForElementState('stable');
+      const tops = await kinds.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().top));
+      return [...new Set(tops)].map((top) => tops.filter((at) => at === top).length);
+    };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const width of [undefined, 220, 295, 305, 420]) expect(await rows(width), `${width}`).toEqual([6]);
+    await page.setViewportSize({ width: 1024, height: 768 });
+    expect(await rows()).toEqual([3, 3]);
   });
 
   test('draws the tiles that are on the screen, and each of them once', async ({ page }) => {

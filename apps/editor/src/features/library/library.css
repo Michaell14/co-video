@@ -47,18 +47,36 @@
 }
 /* The filters scroll away with the tiles: in a low window there is not much more room than for them. */
 .lib__scroll {
+  container: kinds / inline-size;
   padding: 4px var(--panel-pad, 10px) 14px;
   overflow: auto;
   flex: 1;
   min-height: 0;
 }
+/*
+ * The kinds are set like words, for the sake of `balance`: where they need more than one row, no kind stands
+ * alone in the last of them.
+ */
 .lib__scroll > .chips {
+  --chip-pad: 7px;
+  --chip-gap: 4px;
+  display: block;
+  margin-right: calc(-1 * var(--chip-gap));
   /* The focus ring of a chip in the first row needs the padding of the list. */
-  padding: 0 0 10px;
+  padding: 0 0 6px;
+  text-wrap: balance;
 }
-/* The kinds of transitions stand in one row in a panel of the usual width, that of sounds with them. */
 .lib__scroll > .chips > .chip {
-  padding: 0 7px;
+  margin: 0 var(--chip-gap) 4px 0;
+  padding: 0 var(--chip-pad);
+  vertical-align: top;
+}
+/* Those of the transitions have one row in the narrowest panel of a usual window, that of sounds with them. */
+@container kinds (max-width: 296px) {
+  .lib__scroll > .chips {
+    --chip-pad: 5px;
+    --chip-gap: 3px;
+  }
 }
 /* In a low window what was searched for has the room of the filters, unless one of them is chosen. */
 @media (max-height: 700px) {
