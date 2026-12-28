@@ -153,8 +153,8 @@ at the same time.
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered
 - **Paste attributes** (`Ctrl+Alt+C`, `Ctrl+Alt+V`) puts the look and the sound of a clip onto others:
-  grade, look, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and
-  their keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
+  grade, look, effects, text style, transform with crop, flip, fit and anchor, mask, volume, pan and
+  fades, and their keyframes. The text style of a title goes over without its words. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
 - A clip that is out of sync with its picture or its sound says by how many frames, and “Move into
   sync” or “Slip into sync”, under “Out of sync” in its menu, puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked

@@ -10,6 +10,7 @@ import type {
   MarkedRange,
   Mask,
   Project,
+  TextProps,
 } from '@tandem/core';
 import { isPhone } from '../features/share/device';
 import { oldPanels, readHeaderWidth, readPanels, type Panels } from '../features/editor/arrange';
@@ -28,6 +29,7 @@ export const ATTRIBUTE_PARTS = [
   'grade',
   'look',
   'effects',
+  'text',
   'transform',
   'mask',
   'sound',
@@ -37,11 +39,17 @@ export const ATTRIBUTE_PARTS = [
 /** One of them. The keyframes are those of the other parts that are pasted with them. */
 export type AttributePart = (typeof ATTRIBUTE_PARTS)[number];
 
+/** Parts that were not there from the beginning, and what else held the same until then. */
+const CAME_LATER: Partial<Record<AttributePart, AttributePart>> = { look: 'effects', text: 'transform' };
+
 /** What the media pool can be sorted by. */
 export const POOL_SORTS = ['added', 'name', 'length', 'date'] as const;
 export type PoolSort = (typeof POOL_SORTS)[number];
 /** What the media pool shows: everything, or one kind of thing. */
 export type PoolKind = 'all' | Asset['kind'] | 'compound';
+
+/** What a title looks like: all of it but its words, when they are said, and what it was in another frame. */
+export type TextStyle = Omit<TextProps, 'content' | 'words' | 'fitted'>;
 
 /** Copied attributes. A copy can hold the look of a picture clip, the sound of an audio clip, or both. */
 export interface AttributeClipboard {
@@ -71,6 +79,8 @@ export interface AttributeClipboard {
     /** How the file is fitted into the frame. Null from a title, a shape or a compound clip, which are not. */
     fit: FitMode | null;
     mask: Mask | null;
+    /** Null from a clip that is no title. */
+    text: TextStyle | null;
     /** Those of the transform and of the effects, at frames from where the clip begins. */
     keyframes: Clip['keyframes'];
   } | null;
@@ -405,11 +415,11 @@ export function readPrefs(stored: string | null): Prefs {
   // The parts there are, in their order. A list that names none of them is no choice.
   const parts = (value: unknown, offered: unknown): AttributePart[] => {
     const chosen = Array.isArray(value) ? value : [];
-    // Looks came later than the other parts. Whoever has never been asked about them has them with
-    // the effects, which is what they are among on the clip.
-    const asked = Array.isArray(offered) && offered.includes('look');
+    // Whoever has never been asked about a part that came later has it with the one it goes with: a look
+    // is among the effects of a clip, and what a title looks like goes with where it stands and how large.
+    const asked = (part: AttributePart): boolean => Array.isArray(offered) && offered.includes(part);
     const known = ATTRIBUTE_PARTS.filter((part) =>
-      chosen.includes(part === 'look' && !asked ? 'effects' : part),
+      chosen.includes(asked(part) ? part : (CAME_LATER[part] ?? part)),
     );
     return known.length ? known : [...ATTRIBUTE_PARTS];
   };

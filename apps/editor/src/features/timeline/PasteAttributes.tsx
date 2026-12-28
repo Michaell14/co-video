@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { ClipboardPaste } from 'lucide-react';
+import type { Clip } from '@tandem/core';
 import { useProject } from '../../session/hooks';
 import { partsFor } from '../../state/attributes';
 import { cmd } from '../../state/commands';
@@ -11,6 +12,7 @@ const PARTS: Record<AttributePart, { name: string; holds: string }> = {
   grade: { name: 'Grade', holds: 'Everything in the colour panel, with the LUT' },
   look: { name: 'Look', holds: 'With its strength, or none' },
   effects: { name: 'Effects', holds: 'All of them, in place of those the clip has' },
+  text: { name: 'Text style', holds: 'Font, size, colours and animation, not the words' },
   transform: { name: 'Transform', holds: 'Position, scale, rotation, opacity, crop, flip, fit and anchor' },
   mask: { name: 'Mask', holds: 'Its shape, or none' },
   sound: { name: 'Sound', holds: 'Volume, pan and fades' },
@@ -30,9 +32,9 @@ export function PasteAttributesDialog({ onClose }: { onClose: () => void }) {
   const [parts, setParts] = useState<readonly AttributePart[]>(chosen);
   // As JSON, so that the dialog is not drawn again at every edit of somebody else.
   const kinds = useProject((p) =>
-    JSON.stringify(selection.flatMap((id) => (p.clips[id] ? [p.clips[id].type === 'audio'] : []))),
+    JSON.stringify(selection.flatMap((id) => (p.clips[id] ? [p.clips[id].type] : []))),
   );
-  const clips = JSON.parse(kinds) as boolean[];
+  const clips = JSON.parse(kinds) as Clip['type'][];
   const offered = copied ? partsFor(copied, clips) : [];
   const wanted = offered.filter((part) => parts.includes(part));
   const nothing = !wanted.some((part) => part !== 'keyframes');

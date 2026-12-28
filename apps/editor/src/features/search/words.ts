@@ -286,7 +286,9 @@ export const WORDS: Record<string, string> = {
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',
   'cmd:choose-attrs': 'copy effects, copy look, only some settings, apply to others',
-  'cmd:copy-attrs': 'copy effects, copy look, copy filter, same settings',
+  'cmd:copy-attrs': 'copy effects, copy look, copy filter, same settings, copy text style, copy font',
+  'cmd:paste-text':
+    'same font, same text style, copy text style, copy font, copy title style, style all titles',
   'cmd:make-compound':
     'nest, nested sequence, group, combine, precompose, pre-comp, merge, join clips, one clip',
   'cmd:take-apart': 'unnest, ungroup, break apart, decompose',

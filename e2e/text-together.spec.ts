@@ -283,6 +283,105 @@ test.describe('with several selected', () => {
   });
 });
 
+test.describe('the style of a title, copied', () => {
+  /** A title with letters of its own, and `n` captions. */
+  async function stage(page: Page, n: number): Promise<string[]> {
+    await localProject(page);
+    await timelineHeight(page, 260);
+    const ids = await addCaptions(page, n);
+    await lay(page, [
+      { id: 'title', type: 'text', track: 'v1', start: 0, duration: 60, content: 'Harbour' },
+      { id: 'red', type: 'solid', track: 'v1', start: 60, duration: 60, fill: '#ff0000' },
+    ]);
+    await inPage(page, (t) => {
+      const { store } = t.session;
+      const { text } = store.get().clips.title;
+      const style = { ...text, font: 'Anton', weight: 400, color: '#ffd60a' };
+      store.commit([{ op: 'updateClip', id: 'title', patch: { text: style, y: -0.3 } }]);
+    });
+    return ids;
+  }
+  const fonts = async (page: Page) => (await captions(page)).map((c) => c.text!.font);
+  const from = (page: Page, id: string, entry: string | RegExp) =>
+    (async () => {
+      await page.locator(`.clip[data-clip="${id}"]`).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Attributes' }).click();
+      await page.getByRole('menuitem', { name: entry }).click();
+    })();
+
+  test('goes from a title onto a caption, and from there onto all of them', async ({ page }) => {
+    const ids = await stage(page, 3);
+    const were = await captions(page);
+    // Before there is anything to paste, the entry says what is missing.
+    await page.locator('.clip[data-clip="title"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Attributes' }).click();
+    const only = page.getByRole('menuitem', { name: 'Text style only' });
+    await expect(only).toHaveAttribute('aria-disabled', 'true');
+    await expect(only).toHaveAccessibleDescription('Copy the attributes of a title first.');
+    await page.getByRole('menuitem', { name: /^Copy attributes/ }).click();
+
+    await from(page, ids[1], 'Text style only');
+    expect(await fonts(page)).toEqual(['Inter', 'Anton', 'Inter']);
+    const notice = toast(page, 'Text style pasted onto 1 clip');
+    const before = await steps(page);
+    await notice.getByRole('button', { name: 'All 3 captions' }).click();
+    expect(await fonts(page)).toEqual(['Anton', 'Anton', 'Anton']);
+    expect(await steps(page)).toBe(before + 1);
+    // Their words are their own. They grow from their middle now, and are seen where they were.
+    const now = await captions(page);
+    expect(now.map((c) => c.text!.content)).toEqual(were.map((c) => c.text!.content));
+    for (const [i, c] of now.entries()) {
+      expect([c.text!.grow, were[i].text!.grow]).toEqual(['middle', 'up']);
+      expect(c.y).toBeGreaterThan(0.3);
+      expect(c.y).toBeLessThan(were[i].y);
+    }
+    await undo(page);
+    expect(await fonts(page)).toEqual(['Inter', 'Anton', 'Inter']);
+  });
+
+  test('is one of the parts to choose from, by keyboard alone, and only where there is a title', async ({
+    page,
+  }) => {
+    const ids = await stage(page, 2);
+    await select(page, ['title']);
+    await page.keyboard.press('Control+Alt+c');
+    // On something that is no title it is not offered.
+    await select(page, ['red']);
+    await page.keyboard.press('Control+Alt+Shift+v');
+    const dialog = page.getByRole('dialog', { name: 'Paste attributes' });
+    await expect(dialog.getByRole('switch', { name: 'Transform' })).toBeVisible();
+    await expect(dialog.getByRole('switch', { name: 'Text style' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await select(page, ids);
+    await page.keyboard.press('Control+Alt+Shift+v');
+    const style = dialog.getByRole('switch', { name: 'Text style' });
+    await expect(style).toBeChecked();
+    // Everything but that is turned off, one after the other.
+    for (const other of await dialog.getByRole('switch').all()) {
+      if ((await other.getAttribute('aria-checked')) !== 'true') continue;
+      if (await other.evaluate((el, own) => el === own, await style.elementHandle())) continue;
+      await other.focus();
+      await page.keyboard.press('Space');
+    }
+    await expect(dialog.locator('[role="switch"][aria-checked="true"]')).toHaveCount(1);
+    await dialog.getByRole('button', { name: 'Paste' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    expect(await fonts(page)).toEqual(['Anton', 'Anton']);
+    for (const c of await captions(page)) expect(c.y).toBeGreaterThan(0);
+
+    // From the search, onto a clip that is none.
+    await select(page, ['red']);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('copy text style');
+    await expect(page.getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await inPage(page, (t) => t.cmd.pasteAttributes(['text']));
+    await expect(toast(page, 'Select titles or captions to paste the text style onto.')).toBeVisible();
+  });
+});
+
 test('a caption that somebody else adds or takes away counts at once', async ({ page, browser }) => {
   test.setTimeout(90_000);
   await noReloads(page);

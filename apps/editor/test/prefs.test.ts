@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { arrange } from '../src/features/editor/arrange';
-import { laneHeightsToStore, readPrefs, withLaneHeight, withoutLaneHeights } from '../src/state/ui';
+import {
+  ATTRIBUTE_PARTS,
+  laneHeightsToStore,
+  readPrefs,
+  withLaneHeight,
+  withoutLaneHeights,
+} from '../src/state/ui';
 
 const FIRST_VISIT = {
   snapping: true,
   linkedSelection: true,
   markersFollow: true,
   rippleMode: false,
-  pasteParts: ['grade', 'look', 'effects', 'transform', 'mask', 'sound', 'keyframes'],
+  pasteParts: ['grade', 'look', 'effects', 'text', 'transform', 'mask', 'sound', 'keyframes'],
   poolSort: 'added',
   compoundsFolded: false,
   defaultTransition: 'crossDissolve',
@@ -132,6 +138,15 @@ describe('stored interface preferences', () => {
     // Whoever has been asked and left them out did not want them.
     expect(chosen(', "partsOffered": ["grade", "look", "effects"]')).toEqual(['grade', 'effects']);
     expect(readPrefs('{"pasteParts": ["grade"]}').pasteParts).toEqual(['grade']);
+  });
+
+  it('have the style of a title among the parts for whoever chose where clips stand before it was one', () => {
+    const chosen = (parts: string, offered: string): string[] =>
+      readPrefs(`{"pasteParts": ${parts}, "partsOffered": ${offered}}`).pasteParts;
+    const then = '["grade", "look", "effects", "transform", "mask", "sound", "keyframes"]';
+    expect(chosen(then, then)).toEqual([...ATTRIBUTE_PARTS]);
+    expect(chosen('["grade"]', then)).toEqual(['grade']);
+    expect(chosen('["transform"]', '["text", "transform"]')).toEqual(['transform']);
   });
 
   it('replace a default transition that is not the name of one', () => {

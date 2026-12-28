@@ -389,6 +389,12 @@ export const COMMANDS: Command[] = [
     run: () => cmd.pasteAttributes(['effects', 'keyframes']),
   },
   {
+    id: 'paste-text',
+    title: 'Paste attributes: title style only',
+    group: 'Edit',
+    run: () => cmd.pasteAttributes(['text']),
+  },
+  {
     id: 'paste-transform',
     title: 'Paste attributes: transform only',
     group: 'Edit',

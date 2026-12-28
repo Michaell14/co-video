@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   applyEdits,
   DEFAULT_GRADE,
+  DEFAULT_TEXT,
   emptyProject,
   LOOK_AMOUNT_PATH,
   lookOf,
@@ -13,6 +14,7 @@ import {
   type Clip,
   type Mask,
   type Project,
+  type TextProps,
 } from '@tandem/core';
 import {
   attributePatch,
@@ -22,6 +24,7 @@ import {
   pastedNotice,
 } from '../src/state/attributes';
 import { ATTRIBUTE_PARTS, type AttributePart } from '../src/state/ui';
+import { fakeType } from '../../../packages/engine/test/fake-type';
 
 const v1 = makeTrack('video', 0);
 const a1 = makeTrack('audio', 0);
@@ -353,11 +356,90 @@ describe('what is said of pasted attributes', () => {
     const c = copied();
     const zoom = copiedAttributes([picture({ keyframes: { scaleX: key([0, 1], [30, 2]) } })], 30)!;
     const seen = ['grade', 'look', 'effects', 'transform', 'mask'];
-    expect(partsFor(c.both, [false])).toEqual(seen);
-    expect(partsFor(c.both, [true])).toEqual(['sound']);
-    expect(partsFor(c.both, [true, false])).toEqual([...seen, 'sound']);
-    expect(partsFor(zoom, [false])).toEqual([...seen, 'keyframes']);
-    expect(partsFor(zoom, [true])).toEqual([]);
+    expect(partsFor(c.both, ['video'])).toEqual(seen);
+    expect(partsFor(c.both, ['audio'])).toEqual(['sound']);
+    expect(partsFor(c.both, ['audio', 'video'])).toEqual([...seen, 'sound']);
+    expect(partsFor(zoom, ['video'])).toEqual([...seen, 'keyframes']);
+    expect(partsFor(zoom, ['audio'])).toEqual([]);
+    // What a title looks like comes from a title, and goes onto one.
+    expect(partsFor(c.both, ['text'])).toEqual(seen);
+    const words = copiedAttributes([title('One')], 30)!;
+    expect(partsFor(words, ['video'])).toEqual(seen);
+    expect(partsFor(words, ['video', 'text'])).toEqual([
+      'grade',
+      'look',
+      'effects',
+      'text',
+      'transform',
+      'mask',
+    ]);
     expect(partsInWords(['mask', 'grade'])).toBe('Grade and mask');
+    expect(partsInWords(['text', 'transform'])).toBe('Text style and transform');
+  });
+});
+
+/** A title with words of its own and the letters given. */
+const title = (content: string, text: Partial<TextProps> = {}, init: Partial<Clip> = {}): Clip =>
+  makeClip('text', v1.id, { duration: 90, ...init, text: { ...DEFAULT_TEXT, content, ...text } });
+
+describe('the style of a title', () => {
+  beforeAll(fakeType);
+  const yellow = title('Copied', {
+    font: 'Anton',
+    size: 0.2,
+    color: '#ffee00',
+    bg: { ...DEFAULT_TEXT.bg, enabled: true },
+    spoken: { style: 'box', color: '#6d28d9' },
+    words: [[4, 'Copied']],
+    fitted: [1, 0.2, 0],
+  });
+
+  it('goes onto another one without its words, their times and what another frame made of it', () => {
+    const fitted = [2, 0.1, 0.3];
+    const to = title('Mine', { words: [[9, 'Mine']], fitted }, { x: 0.3, y: 0.4, opacity: 0.5 });
+    const patch = patchOf(to, copiedAttributes([yellow], 30)!, ['text'])!;
+    expect(patch).toEqual({
+      text: { ...yellow.text, content: 'Mine', words: [[9, 'Mine']], fitted },
+    });
+  });
+
+  it('is nothing for a picture, and a picture has none for a title', () => {
+    const from = copiedAttributes([yellow], 30)!;
+    expect(attributePatch(p, picture(), from, ['text'])).toBeNull();
+    expect(attributePatch(p, title('Mine'), copied().both, ['text'])).toBeNull();
+  });
+
+  it('leaves a title where it is seen when it grows the other way from then on', () => {
+    const up = copiedAttributes([title('Copied', { grow: 'up', size: 0.2, lineHeight: 2 })], 30)!;
+    const to = title(
+      'Mine',
+      {},
+      { y: 0.1, keyframes: { y: key([0, 0.1], [30, 0.3]), x: key([0, 0], [30, 1]) } },
+    );
+    const { patch, parts } = attributePatch(p, to, up, ['text', 'keyframes'])!;
+    const by = patch.y! - 0.1;
+    expect(Math.abs(by)).toBeGreaterThan(0.01);
+    expect(patch.keyframes!.y.map((k) => k.v)).toEqual([0.1 + by, 0.3 + by].map((v) => expect.closeTo(v, 6)));
+    expect(patch.keyframes!.x).toEqual(to.keyframes.x);
+    // It is no transform that was pasted, though its place has another number.
+    expect(parts).toEqual(['text']);
+    // With the place of the copy it goes where the copy is.
+    const both = patchOf(to, up, ['text', 'transform'])!;
+    expect(both.y).toBe(0);
+    expect(both.text!.grow).toBe('up');
+  });
+
+  it('takes its animation along in seconds, and no longer than the title is', () => {
+    const comes = title('Copied', {
+      animIn: { ...DEFAULT_TEXT.animIn, duration: 30 },
+      animOut: { ...DEFAULT_TEXT.animOut, duration: 90 },
+    });
+    const { animIn, animOut } = patchOf(
+      title('Mine', {}, { duration: 100 }),
+      copiedAttributes([comes], 30)!,
+      ['text'],
+      at60,
+    )!.text!;
+    expect([animIn.duration, animOut.duration]).toEqual([60, 100]);
   });
 });

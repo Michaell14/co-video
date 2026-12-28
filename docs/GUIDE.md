@@ -90,6 +90,10 @@ captions** is on. Choose a font, a size or a colour there, and all of them chang
 the outline, the shadow and the box. To move them up or down, drag one in the picture: the others go along.
 Turn the switch off when only this one is to be different.
 
+**Take the look of a title you have.** Right-click the title and choose **Attributes**, **Copy attributes**.
+Then right-click a caption and choose **Attributes**, **Text style only**. The words stay. The notice that
+comes offers to do the same to all captions.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

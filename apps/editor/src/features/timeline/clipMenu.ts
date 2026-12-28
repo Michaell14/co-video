@@ -31,7 +31,14 @@ import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
-import { ATTRIBUTES_FIRST, NO_GAP, NOTHING_COPIED, TOUCHES_NO_SOUND, TWO_CLIPS_FIRST } from '../../state/why';
+import {
+  ATTRIBUTES_FIRST,
+  NO_GAP,
+  NOTHING_COPIED,
+  TITLE_FIRST,
+  TOUCHES_NO_SOUND,
+  TWO_CLIPS_FIRST,
+} from '../../state/why';
 import type { MenuEntry } from '../../ui/core';
 import { editEntry } from './access';
 import type { Lane } from './layout';
@@ -84,6 +91,12 @@ function attributes(c: Clip, edit: Edit): MenuEntry[] {
       onSelect: cmd.chooseAttributes,
     }),
     'separator',
+    c.type === 'text' &&
+      edit({
+        label: 'Text style only',
+        off: !copied?.look?.text && TITLE_FIRST,
+        onSelect: () => cmd.pasteAttributes(['text']),
+      }),
     edit({ label: 'Grade only', off: look, onSelect: () => cmd.pasteAttributes(['grade']) }),
     edit({ label: 'Look only', off: look, onSelect: () => cmd.pasteAttributes(['look', 'keyframes']) }),
     edit({
