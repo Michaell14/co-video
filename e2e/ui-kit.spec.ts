@@ -2591,7 +2591,7 @@ test.describe('home and profile', () => {
     await page.evaluate(() => ((window as any).__full = true));
     await rename('Kept in this tab only');
     await expect(notice).toHaveText(
-      'This browser has no room left to save the project list. Projects and links added in this tab are lost when it closes: delete a project you no longer need.',
+      'This browser has no room left to save the project list. Projects and links added in this tab are lost when it closes: delete projects you no longer need, and then for good under “Deleted projects”.',
     );
     expect(Math.min(...(await contrasts(notice)))).toBeGreaterThanOrEqual(4.5);
 
