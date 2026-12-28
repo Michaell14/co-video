@@ -50,9 +50,11 @@ import { ZoomButton, zoomEntry } from './ZoomButton';
 
 /**
  * The widest viewer, in CSS pixels, whose transport bar has no room beside the mute button for the
- * volume slider: opened there it would reach the buttons in the middle of the bar.
+ * volume slider: opened there it would reach the buttons in the middle of the bar, or push its own button
+ * away from under the pointer. With the button Zoom beside it, it takes a wider one.
  */
 const VOLUME_ABOVE_W = 760;
+const VOLUME_ABOVE_ZOOM_W = 960;
 
 /**
  * What the row gives up in a narrow viewer, first things first. All of it is in the menu before `Full
@@ -339,14 +341,14 @@ export function Transport() {
   useLayoutEffect(() => {
     const el = bar.current!;
     const measure = () => {
-      setTight(el.offsetWidth <= VOLUME_ABOVE_W);
+      setTight(el.offsetWidth <= (zooms ? VOLUME_ABOVE_ZOOM_W : VOLUME_ABOVE_W));
       setSmall(isSmall(formHere()));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [zooms]);
 
   return (
     <div className="transport" ref={bar} {...buttonsBar}>
