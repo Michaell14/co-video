@@ -1935,6 +1935,13 @@ the device still is not there when the recording runs, the picture does not wait
   not from where the pointer is. While it is there the handles of the clip are away and a press on the
   picture is for the frame. It waits while the film plays or the playhead is beside the clip, and is over
   when the clip is gone or another one is selected. What came of it is played once (`Player.playWay`).
+- **The handles of a mask** (`features/viewer/MaskHandles.tsx`) are there while the section “Mask” of the one
+  selected clip is open: the section says so while it is on the page (`state/maskInView.ts`). The clip has none
+  meanwhile, only its outline, so a press has one meaning. They show the mask of the frame on screen, as the
+  compositor gets it, and write through `setClipValues` like the rows beside them, so a drag sets a keyframe
+  where there are some. `BoxHandles.tsx` knows nothing of masks: it is any box that lies on the picture of a
+  clip, and `boxOnPicture.ts` reckons in pixels of the picture as it is laid out, where the box has right
+  angles however the clip is stretched, turned or mirrored.
 - **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
   one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,
   `data-comes`), and `useBar` (`ui/bar.ts`) goes up the stages until nothing runs over. It measures

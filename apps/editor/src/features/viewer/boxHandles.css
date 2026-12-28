@@ -1,0 +1,44 @@
+/* A box with handles on the picture (BoxHandles.tsx). Its parts look as those of a clip do (`gizmo__…`). */
+.boxhandles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.boxhandles .gizmo__body,
+.boxhandles__grip {
+  pointer-events: all;
+  touch-action: none;
+}
+.boxhandles__box {
+  outline: none;
+}
+.boxhandles__square {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 3 4;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.6;
+}
+/* What a finger hits is larger than what is drawn. */
+.boxhandles__grip > circle:first-child {
+  fill: transparent;
+}
+.boxhandles__grip:hover > :last-child {
+  fill: var(--accent);
+}
+.boxhandles__grip[data-grip='turn'] {
+  cursor: grab;
+}
+.boxhandles__grip[data-grip='turn']:active {
+  cursor: grabbing;
+}
+/* It has no box to draw a ring around, so its line is a thicker and a brighter one. */
+.boxhandles__box:focus-visible .gizmo__body {
+  stroke: var(--fg-1);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}

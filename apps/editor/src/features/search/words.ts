@@ -271,7 +271,7 @@ export const WORDS: Record<string, string> = {
   'cmd:edit-blend':
     'blend mode, blending, screen, multiply, overlay, lighten, darken, add light, remove black, remove white, double exposure',
   'cmd:edit-mask':
-    'cut out, shape, circle, round picture, hide a part, soft edge, spotlight, window, feather',
+    'cut out, shape, circle, ellipse, round picture, hide a part, show only a part, soft edge, spotlight, window, feather',
   'cmd:edit-opacity': 'transparent, transparency, see through, fade, blend, alpha',
   'cmd:edit-crop': 'cut edges, trim edges, cut off, frame, remove border',
   'cmd:edit-speed':

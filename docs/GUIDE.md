@@ -119,6 +119,11 @@ under “Slow move”. It comes closer for as long as it is seen. Select several
 side**, **Top to bottom** or **In the corner** under “Arrange”. For the corner there are four to choose from,
 and **Change places** makes the small one the large one. Up to four fit on one screen. **Whole** ends it.
 
+**Show only a part of the picture.** Click the clip. On the right, open **Mask** and press **Ellipse** or
+**Rectangle**. Drag the shape in the picture to where it belongs, and pull its corners. “Feather” makes the
+edge soft, “Invert” shows all but the part. For a mask that moves, press the small diamond beside “Centre X”
+and “Centre Y”, go on in the film and drag the mask to its next place.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

@@ -48,6 +48,7 @@ import { usesIn, usesSentence } from '../timeline/compoundChips';
 import { TO_OUTSIDE } from '../timeline/crumbTrail';
 import { useAwake } from './awake';
 import { angleStep, wrapDegrees } from './geometry';
+import { MaskHandles, useMasked } from './MaskHandles';
 import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
 import { TitleEditor } from './TitleEditor';
@@ -232,6 +233,7 @@ export function Viewer() {
           {!phone && (
             <>
               {!zooming && <Gizmo scale={size.scale} room={size.room} />}
+              {!zooming && <MaskHandles scale={size.scale} room={size.room} />}
               <TitleEditor scale={size.scale} />
               <ZoomFrame />
             </>
@@ -269,6 +271,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const workspace = useUI((s) => s.workspace);
   // The title that is being typed into (see `TitleEditor`) is drawn at rest, and outlined so.
   const typing = useUI((s) => s.typing?.clip ?? null);
+  const masked = useMasked();
   const frame = useThrottledFrame(12);
   // A title is measured with the fonts that have arrived so far: measure again when one lands.
   const fonts = useSyncExternalStore(onFontsLoaded, fontEpoch);
@@ -464,7 +467,9 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const outlined = !!target && !playing && workspace === 'edit';
   // A title that is being typed into keeps its outline and gives up its handles: a press on it is
   // for the caret, and the text field that lies over it takes it.
-  const handled = editable && target?.layer.clip.id !== typing;
+  // The same goes for one whose mask has the handles: beside the mask a press only selects.
+  const id = target?.layer.clip.id;
+  const handled = editable && id !== typing && (masked === null || id !== masked);
   // A drag is held by what is drawn for it. When that goes while the pointer is still down (the
   // access to edit is taken away, playback starts), the release never arrives here: the drag is
   // over then, and is not picked up again by a pointer that merely passes once the handles are back.

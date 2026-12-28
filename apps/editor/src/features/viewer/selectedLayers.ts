@@ -23,6 +23,10 @@ export function selectedLayers(project: Project, frame: number, selection: reado
   return found;
 }
 
+/** What one clip is drawn as with the playhead at `frame`, an adjustment layer too. Null where it is not on screen. */
+export const layerOf = (project: Project, frame: number, id: ID): ClipLayer | null =>
+  layersByClip(project, frame).get(id) ?? null;
+
 /** The layer each clip on screen at the playhead is drawn as: both sides of a transition are on screen. */
 function layersByClip(project: Project, frame: number): Map<ID, ClipLayer> {
   const shown = new Map<ID, ClipLayer>();

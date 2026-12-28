@@ -252,7 +252,11 @@ at the same time.
 - **Several pictures on one screen**: select two to four and press “Side by side”, “Top to bottom” or “Four”,
   or put one into a corner of the other. Those that lie one after the other begin together then, with their
   sound, on tracks of their own. “Change places” lets them swap, and “Whole” ends it
-- 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
+- 18 blend modes, on-canvas transform handles
+- **Masks** show only a rectangle or an ellipse of a picture, or all but that, with an edge as soft as you
+  like. While the section “Mask” is open the mask is drawn in the picture: drag it, pull its corners and
+  sides, turn it by the handle above it, or use the arrow keys. Its place, its size and its turn have
+  keyframes, so it can go along with somebody
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
   linked. It is moved, cut, trimmed, graded, faded and given effects like any other clip, and what

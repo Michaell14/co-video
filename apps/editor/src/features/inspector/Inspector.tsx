@@ -36,7 +36,6 @@ import {
 import {
   clipEnd,
   clipLabel,
-  DEFAULT_MASK,
   effectsOf,
   formatTimecode,
   fxPath,
@@ -56,12 +55,10 @@ import {
   speedRange,
   TRANSITION_CATEGORIES,
   TRANSITIONS,
-  withoutMask,
   type BlendMode,
   type Clip,
   type FitMode,
   type ID,
-  type Mask,
   type Project,
   type ProjectSettings,
   type RampPoint,
@@ -149,6 +146,7 @@ import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
 import { LookSection } from './LookSection';
+import { MaskSection } from './MaskSection';
 import { MoveSection } from './MoveSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
@@ -957,71 +955,6 @@ function CropSection({ clips }: { clips: Clip[] }) {
       <NumericRow clips={clips} path="cropR" label="Right" {...p} />
       <NumericRow clips={clips} path="cropT" label="Top" {...p} />
       <NumericRow clips={clips} path="cropB" label="Bottom" {...p} />
-    </Section>
-  );
-}
-
-function MaskSection({ clips }: { clips: Clip[] }) {
-  const ids = clips.map((c) => c.id);
-  const mask = clips[0].mask;
-  const set = (patch: Partial<Mask>, merge = true) =>
-    patchClips(ids, (c) => ({ mask: { ...(c.mask ?? DEFAULT_MASK), ...patch } }), merge);
-  const num = (key: keyof Mask, label: string, min: number, max: number, scale = 100, suffix = '%') => (
-    <Row label={label}>
-      <Slider
-        value={(mask?.[key] as number) ?? 0}
-        min={min}
-        max={max}
-        onChange={(v) => set({ [key]: v })}
-        onStart={beginGesture}
-        defaultValue={DEFAULT_MASK[key] as number}
-        valueText={(v) => spokenValue(v, { scale, suffix })}
-      />
-      <NumberField
-        value={(mask?.[key] as number) ?? 0}
-        onChange={(v) => set({ [key]: v })}
-        onStart={beginGesture}
-        min={min}
-        max={max}
-        step={(max - min) / 400}
-        scale={scale}
-        precision={scale === 1 ? 0 : 0}
-        suffix={suffix}
-      />
-    </Row>
-  );
-  return (
-    <Section id="mask" title="Mask" defaultCollapsed>
-      <Row label="Shape" stack="auto" name="mask">
-        <Segmented
-          block
-          value={mask ? mask.type : 'none'}
-          options={[
-            { value: 'none', label: 'None' },
-            { value: 'rect', label: 'Rectangle' },
-            { value: 'ellipse', label: 'Ellipse' },
-          ]}
-          onChange={(v) =>
-            patchClips(ids, (c) =>
-              v === 'none' ? withoutMask(c) : { mask: { ...(c.mask ?? DEFAULT_MASK), type: v } },
-            )
-          }
-        />
-      </Row>
-      {mask && (
-        <>
-          {num('x', 'Centre X', 0, 1)}
-          {num('y', 'Centre Y', 0, 1)}
-          {num('w', 'Width', 0, 2)}
-          {num('h', 'Height', 0, 2)}
-          {num('rotation', 'Rotation', -180, 180, 1, '°')}
-          {num('feather', 'Feather', 0, 0.5)}
-          {mask.type === 'rect' && num('radius', 'Roundness', 0, 1)}
-          <Row label="Invert">
-            <Switch checked={mask.invert} onChange={(invert) => set({ invert }, false)} label="Invert mask" />
-          </Row>
-        </>
-      )}
     </Section>
   );
 }
