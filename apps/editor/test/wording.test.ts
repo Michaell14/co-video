@@ -110,6 +110,12 @@ describe('one word per thing', () => {
     expect(wrong(paragraphs('docs/GUIDE.md'))).toEqual([]);
   });
 
+  it('does not have anybody press the first and the last clip to select a row of them', () => {
+    // Shift adds the clip that is pressed. It does not reach from one to the other, as in a list of files.
+    const all = [...editor, ...paragraphs('README.md'), ...paragraphs('docs/GUIDE.md')];
+    expect(all.filter(({ text }) => /the first, then the last\b/i.test(text)).map((s) => s.line)).toEqual([]);
+  });
+
   it('finds a name that is out, in a string, in a template, between tags and over a line break', () => {
     const at = (text: string): Said[] => [{ file: 'x.tsx', line: 1, text }];
     expect(wrong(at('Look in the media pool.'))).toHaveLength(1);

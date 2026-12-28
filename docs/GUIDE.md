@@ -98,10 +98,10 @@ heard the same thing, nothing moves and Tandem says so.
 
 ### Cut to music
 
-Put a song under your pictures. Select the pictures: click the first, then the last with `Shift` held.
-Right-click one of them, choose **Cut to the beat**, and how long each of them is to last. Tandem listens to
-the song first, then moves the cuts. What it found stays on the song as thin lines, and from then on whatever
-you move or trim snaps to them.
+Put a song under your pictures. Select the pictures: hold `Shift` and click each of them, or drag a frame
+around them from an empty place on the timeline. Right-click one of them, choose **Cut to the beat**, and how
+long each of them is to last. Tandem listens to the song first, then moves the cuts. What it found stays on the
+song as thin lines, and from then on whatever you move or trim snaps to them.
 
 If the lines are too fast or too slow, right-click the song, choose **Beats**, and then **Half as many** or
 **Twice as many**. If they lie between the beats you hear, choose **Move by half a beat**. A stronger line is
@@ -116,7 +116,7 @@ press **Make captions**. Tandem listens to the voice and lays the captions under
 
 Where a caption may be in the wrong place, a line under the picture says so. Press **Hear it**. If the caption
 is right, press **It is right**. If not, put the playhead where it should begin and press **It begins here**.
-The captions after it move as well.
+The captions after it are lined up anew.
 
 If many are wrong, press **Tap along**. The film plays, and you press the space bar whenever the caption that
 is shown begins. `Backspace` takes one back, `Enter` puts the captions there, and `Esc` leaves them as they
