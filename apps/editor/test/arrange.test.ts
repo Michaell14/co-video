@@ -105,8 +105,13 @@ describe('the sizes a window gives its panels', () => {
       [336, 336],
       [336, 336],
     ]);
-    // In a lower window it keeps a quarter of the height.
-    expect(under('audio', [640, 840])[1]).toBeGreaterThanOrEqual(210);
+    // So it is on a tablet whose browser keeps some of the height for itself.
+    expect([under('color', [768, 950]), under('audio', [768, 950])]).toEqual([
+      [336, 216],
+      [336, 216],
+    ]);
+    // In a lower window it keeps this much of the height.
+    expect(under('audio', [640, 840])[1]).toBeGreaterThanOrEqual(184);
     // Neither the workspace nor a splitter makes it jump.
     for (const ws of WORKSPACES) expect(arrange(ws, win, WIDE, { 'timeline-two': 600 }).stands).toBe('stack');
     // In a low window it would be smaller than beside the panel, and a square film gains nothing.

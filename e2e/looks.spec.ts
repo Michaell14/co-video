@@ -884,6 +884,31 @@ test.describe('library', () => {
     expect(await rows()).toEqual([3, 3]);
   });
 
+  test('shows the titles whole on their tiles, however narrow those are', async ({ page }) => {
+    await newProject(page);
+    await tab(page, 'Titles').click();
+    const tiles = page.locator('.preset');
+    await expect(tiles.filter({ hasText: 'Handwritten' })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    // The second is where three tiles have just found room, each as narrow as they come.
+    for (const width of [240, 340]) {
+      await page.evaluate(
+        (left) => (window as any).tandem.ui.getState().set({ panels: { 'edit-left': left } }),
+        width,
+      );
+      await (await page.locator('.lib__scroll').elementHandle())!.waitForElementState('stable');
+      const cut = await tiles.evaluateAll((all) =>
+        all
+          .filter((el) => {
+            const [tile, words] = [el, el.firstElementChild!].map((e) => e.getBoundingClientRect());
+            return words.left < tile.left + 4 || words.right > tile.right - 4;
+          })
+          .map((el) => el.textContent),
+      );
+      expect(cut, `${width}`).toEqual([]);
+    }
+  });
+
   test('draws the tiles that are on the screen, and each of them once', async ({ page }) => {
     const errors = trackErrors(page);
     await page.setViewportSize({ width: 1366, height: 650 });
