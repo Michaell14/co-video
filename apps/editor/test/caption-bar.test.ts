@@ -91,17 +91,38 @@ describe('the captions that are still to be checked', () => {
     expect(useCaptionBar.getState().mode).toBeNull();
   });
 
-  it('are still known when the line is closed, and not when the track or the project is gone', () => {
+  it('are still known when the line is closed, and not when the project is gone', () => {
     const at = sitting();
     closeCaptionBar();
     expect(left(at)).toEqual(['c2', 'c4']);
-    at.store.commit([{ op: 'removeTrack', id: 't' }]);
-    expect(useCaptionBar.getState()).toMatchObject({ mode: null, track: null });
-
-    const other = sitting();
     useCaptionBar.setState({ mode: 'check' });
-    other.closing.abort();
+    at.closing.abort();
     expect(useCaptionBar.getState()).toMatchObject({ mode: null, track: null });
+  });
+
+  it('are gone with their track, and there again with it, also when making them is undone and made again', () => {
+    const at = sitting();
+    useCaptionBar.setState({ mode: 'check', at: 'c2' });
+    at.store.commit([{ op: 'removeTrack', id: 't' }]);
+    expect(useCaptionBar.getState().mode).toBeNull();
+    expect(left(at)).toEqual([]);
+    at.store.undo();
+    expect(useCaptionBar.getState()).toMatchObject({ mode: 'check', at: 'c2' });
+    // Back over the making of them and that of the track, and forward again.
+    at.store.undo();
+    at.store.undo();
+    expect(useCaptionBar.getState().mode).toBeNull();
+    at.store.redo();
+    at.store.redo();
+    expect(left(at)).toEqual(['c2', 'c4']);
+    expect(useCaptionBar.getState()).toMatchObject({ mode: 'check', at: 'c2' });
+    // A line that somebody has closed stays closed.
+    closeCaptionBar();
+    at.store.undo();
+    at.store.undo();
+    at.store.redo();
+    at.store.redo();
+    expect(useCaptionBar.getState().mode).toBeNull();
   });
 
   it('are gone through from the one that is selected, whether it is in doubt or not', () => {

@@ -2,7 +2,7 @@
  * What the line about captions under the picture stands for (`features/captions/CaptionBar.tsx`): going
  * from one caption to the next of those that may be in the wrong place, and tapping along with the film.
  * Nothing of it is in the project. It is about the timeline that is looked at, and is over when another
- * one is opened, when the captions are gone, and with the project.
+ * one is opened, and with the project.
  */
 import { create } from 'zustand';
 import { clipsOnTrack, type Clip, type ID, type OpenStep, type Project } from '@tandem/core';
@@ -85,10 +85,25 @@ export function sitWith(s: Session, track: ID, voices: readonly ID[]): void {
   if (useCaptionBar.getState().track === track) return;
   endSitting();
   const looking = s.store.looking();
-  const off = s.store.subscribe(() => {
-    if (s.store.looking() !== looking || !Object.hasOwn(s.store.get().tracks, track)) endSitting();
+  // Undo takes the track away with the captions that were made on it, and Redo brings it back: what is
+  // known of them is as true then as it was, and the line is there again if it was before.
+  let away = false;
+  const look = (): void => {
+    const p = s.store.get();
+    if (s.store.looking() !== looking) endSitting();
+    else if (!Object.hasOwn(p.tracks, track)) {
+      away ||= useCaptionBar.getState().mode !== null;
+      closeCaptionBar();
+    } else if (away && toCheck(p, useCaptionBar.getState()).length) {
+      away = false;
+      useCaptionBar.setState({ mode: 'check' });
+    }
+  };
+  const off = s.store.subscribe(look);
+  const offUndo = s.store.subscribeUndo(() => {
+    count(s);
+    look();
   });
-  const offUndo = s.store.subscribeUndo(() => count(s));
   // Whoever selects another of these captions means that one: the line is about it from then on.
   const offSelection = useUI.subscribe(({ selection }, before) => {
     if (selection === before.selection || selection.length !== 1) return;
