@@ -32,7 +32,7 @@ const lane = (page: Page, type: 'video' | 'audio'): Promise<{ clips: number; end
 const pauses = (page: Page): Promise<{ from: number; to: number }[]> =>
   rows(page).evaluateAll((all) =>
     all.map((row) => {
-      const [, minutes, seconds, lasts] = /^(\d+):([\d.]+), ([\d.]+) seconds/.exec(
+      const [, minutes, seconds, lasts] = /^(\d+):([\d.]+), ([\d.]+) seconds?/.exec(
         row.getAttribute('aria-label')!,
       )!;
       const from = Number(minutes) * 60 + Number(seconds);
@@ -440,6 +440,20 @@ test('a talk of an hour has more than a thousand pauses, and only those in view 
       return asked;
     });
   await expect.poll(framesAsked, { timeout: 30_000 }).toBe(0);
+});
+
+test.describe('in a low window', () => {
+  // The first steps stand above everything here, as they do for whoever is there for the first time.
+  test.use({ viewport: { width: 1366, height: 650 }, storageState: { cookies: [], origins: [] } });
+  test('the first of the pauses is seen, and not only that there are some', async ({ page }) => {
+    await interview(page, quietFile().file);
+    await expect(page.getByText('First edit')).toBeVisible();
+    await inPage(page, (t) => t.cmd.removePauses());
+    await expect(found(page)).toHaveText(/^\d+ pauses/);
+    const body = (await page.locator('.pauses__body').boundingBox())!;
+    const first = (await rows(page).first().boundingBox())!;
+    expect(first.y + first.height).toBeLessThanOrEqual(body.y + body.height);
+  });
 });
 
 test.describe('on a phone', () => {

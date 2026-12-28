@@ -145,6 +145,21 @@
   padding: 8px var(--panel-pad, 10px);
   border-top: 1px solid var(--line-1);
 }
+/* In a low window the first of the pauses is still to be seen: that there is a list has to show. */
+@media (max-height: 760px) {
+  .pauses__body {
+    gap: 4px;
+    padding-top: 6px;
+  }
+  .pauses__foot {
+    padding-block: 5px;
+  }
+}
+@media (max-height: 760px) and (pointer: fine) {
+  .pauses .section__head {
+    height: 28px;
+  }
+}
 @media (pointer: coarse) {
   .pauses__tick {
     min-height: 44px;

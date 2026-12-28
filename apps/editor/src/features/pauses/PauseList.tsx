@@ -91,7 +91,7 @@ export function PauseList({
   return (
     <>
       <p className="pauses__hint" id={`${id}-how`}>
-        Press to hear it, untick to keep it.
+        Press one to hear it, untick it to keep it.
       </p>
       <div
         ref={list}
