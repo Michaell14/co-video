@@ -93,6 +93,9 @@ async function heardFirst<T>(
 /** Whether what was pasted is a file of captions, whose times are kept. */
 export const hasTimes = (text: string): boolean => text.includes('-->') && parseSubtitles(text).length > 0;
 
+/** Ask for the text. Who may change nothing here is told so, and not asked. */
+export const askForText = (): void => editing(() => ui().set({ dialog: 'captions' }));
+
 /** Make captions of a text. What was put into the window is kept until something has come of it. */
 export async function makeCaptions(request: CaptionRequest): Promise<void> {
   const s = currentSession();
@@ -108,13 +111,7 @@ export async function makeCaptions(request: CaptionRequest): Promise<void> {
   );
   if (!made || currentSession() !== s) return;
   if (!made.done) {
-    toast(
-      made.said,
-      'info',
-      { label: 'Back to the text', run: () => ui().set({ dialog: 'captions' }) },
-      undefined,
-      CAPTIONS,
-    );
+    toast(made.said, 'info', { label: 'Back to the text', run: askForText }, undefined, CAPTIONS);
     return;
   }
   keepDraft(s, null);

@@ -403,6 +403,15 @@ test('others see the captions come, and may take them away while somebody taps a
   await expect(toast(ada.page, /^Put 1 caption where you tapped/)).toBeVisible();
   await expect.poll(async () => (await captions(ben.page)).length).toBe(7);
 
+  // Who may only look is told so, and not asked for a text.
+  const cy = await joins(browser, ada.page, 'Cy', 'viewer');
+  await cy.page.getByRole('tab', { name: 'Titles' }).click();
+  await cy.page.getByRole('button', { name: 'From a text…' }).click();
+  await expect(cy.page.locator('.toast')).toBeVisible();
+  await expect(cy.page.getByRole('dialog')).toHaveCount(0);
+  await inPage(cy.page, (t) => void t.cmd.tapCaptions());
+  await expect(tapping(cy.page)).toHaveCount(0);
+
   // Everybody else takes the captions away: there is nothing left that the line could be about.
   await inPage(ada.page, (t) => void t.cmd.tapCaptions());
   await expect(line).toBeVisible();
@@ -412,7 +421,7 @@ test('others see the captions come, and may take them away while somebody taps a
     t.session.store.commit([{ op: 'removeTrack', id }]);
   });
   await expect(line).toHaveCount(0);
-  for (const one of [ada, ben]) {
+  for (const one of [ada, ben, cy]) {
     expect(problems(one.errors)).toEqual([]);
     await one.leave();
   }

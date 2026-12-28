@@ -75,7 +75,7 @@ function useTitles(): { frame: FrameShape; ready: (preset: TextPreset) => Return
 
 const CAPTION_ICONS = { 'captions-from-text': <Captions />, 'import-captions': <FileText /> };
 const captionsFrom = (id: CaptionWay['id']): void =>
-  id === 'import-captions' ? void cmd.importCaptions() : useUI.getState().set({ dialog: 'captions' });
+  id === 'import-captions' ? void cmd.importCaptions() : cmd.captionsFromText();
 
 export function Titles() {
   const query = useUI((s) => s.librarySearch);

@@ -149,7 +149,7 @@ const HEAR_COMMANDS: Command[] = [
     id: 'captions-from-text',
     title: 'Captions: paste what is said…',
     group: 'Insert',
-    run: () => ui().set({ dialog: 'captions' }),
+    run: () => cmd.captionsFromText(),
   },
   {
     id: 'caption-begins',

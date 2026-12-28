@@ -3024,6 +3024,7 @@ export const cmd = {
   removePauses: (place?: PausePlace): void => hear.removePauses(place),
   lineUp: (ids?: readonly ID[]): Promise<void> => hear.lineUp(ids),
   // Captions from a text are in `captionCommands.ts`.
+  captionsFromText: (): void => captions.askForText(),
   makeCaptions: (request: CaptionRequest): Promise<void> => captions.makeCaptions(request),
   captionBegins: (id?: ID): Promise<void> => captions.captionBegins(id),
   checkCaption: (dir?: -1 | 1): void => captions.checkCaption(dir),

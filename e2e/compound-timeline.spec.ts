@@ -354,9 +354,17 @@ test.describe('compound clips on the timeline', () => {
     // Its loudness is that of what is inside: there is who it goes down for, and what is said in it is
     // heard from outside. The noise is that of the files inside, so that is said.
     const sound = await submenu(page, 'Sound');
-    expect(await offers(sound)).toEqual(['Remove pauses…', 'Clear voice', 'Lower while somebody speaks']);
+    expect(await offers(sound)).toEqual([
+      'Remove pauses…',
+      'Clear voice',
+      'Lower while somebody speaks',
+      'Mark the beats',
+    ]);
     await expect(sound.getByRole('menuitemcheckbox', { name: 'Clear voice' })).toHaveAccessibleDescription(
       'Open the compound clip to set Clear voice on the clips inside.',
+    );
+    await expect(sound.getByRole('menuitem', { name: 'Mark the beats' })).toHaveAccessibleDescription(
+      'Open the compound clip and mark the beats of the song in it.',
     );
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
