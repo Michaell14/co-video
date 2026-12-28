@@ -279,6 +279,43 @@ test('says what stays, what is locked, and that nobody speaks until a track is t
   await expect(panel(page)).toHaveCount(0);
 });
 
+test('a compound clip in which somebody talks is cut as any clip is, and what is in it stays', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await interview(page, quietFile().file);
+  await select(page, ['v1', 's1', 'v2', 's2', 'v3', 's3']);
+  await inPage(page, (t) => t.cmd.makeCompound());
+  // Not the clips inside, which the project has as well.
+  const outside = (): Promise<{ type: string; id: string; start: number; duration: number }[]> =>
+    inPage(page, (t) =>
+      (Object.values(t.session.store.get().clips) as any[])
+        .filter((c) => c.name !== 'Song.wav')
+        .map(({ type, id, start, duration }) => ({ type, id, start, duration }))
+        .sort((a, b) => a.start - b.start),
+    );
+  const [whole] = (await outside()).filter((c) => c.type === 'audio');
+  const ends = whole.start + whole.duration;
+  await lying(page, whole.id).click({ button: 'right', position: { x: 80, y: 38 } });
+  const menu = await submenu(page, 'Sound');
+  await menu.getByRole('menuitem', { name: 'Remove pauses…' }).click();
+  await expect(found(page)).toHaveText(/^\d+ pauses/);
+  const count = await rows(page).count();
+  await remove(page).click();
+  await expect(toast(page, `Removed ${count} pauses`)).toBeVisible();
+  const pieces = (await outside()).filter((c) => c.type === 'audio');
+  expect(pieces.length).toBeGreaterThan(2);
+  // Picture and sound were cut at the same frames, and what is left closes up.
+  const lies = (type: string, all: typeof pieces) =>
+    all.filter((c) => c.type === type).map(({ start, duration }) => [start, duration]);
+  expect(lies('video', await outside())).toEqual(lies('audio', pieces));
+  expect(pieces.at(-1)!.start + pieces.at(-1)!.duration).toBeLessThan(ends);
+  // Inside there are still the three shots.
+  await inPage(page, (t, id) => t.cmd.openCompound(id), pieces[0].id);
+  await expect.poll(async () => lies('audio', await outside())).toHaveLength(3);
+  expect(problems(errors)).toEqual([]);
+});
+
 test('listening can be stopped and begun again, and closing the panel ends it', async ({ page }) => {
   await interview(page, quietFile().file);
   // Nobody hears anything until `hear` is called.
