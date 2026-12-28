@@ -41,6 +41,7 @@ import {
   useLayer,
   usingKeyboard,
   watchKept,
+  windowOpens,
   type PopoverPlace,
 } from './layers';
 import { guardTyping, whenLost } from './strayKeys';
@@ -2297,6 +2298,7 @@ export function Dialog({
   const foot = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useKeepClear(panel);
+  useEffect(windowOpens, []);
 
   // Modal: the page behind is inert, Tab stays inside and focus returns to where it was.
   useLayer(backdrop, true, (e) => {
