@@ -6,16 +6,23 @@
 import type { Workspace } from '../../state/ui';
 import type { Form } from './arrange';
 
-/** `library`: what stands at the left in a large window. `main`: what the workspace is for. */
-export type DockTab = 'timeline' | 'library' | 'main' | 'comments';
+/**
+ * `library`: what stands at the left in a large window. `main`: what the workspace is for. `captions`: the
+ * list of all captions, for as long as there are any where one works.
+ */
+export type DockTab = 'timeline' | 'library' | 'main' | 'captions' | 'comments';
 
 /** Whether there is room for one panel at a time: its tabs then stand under it. */
 export const isSmall = (form: Form): boolean => form === 'one' || form === 'beside';
 
-/** Which tabs there are, in their order. */
-export function dockTabs(form: Form): readonly DockTab[] {
+/**
+ * Which tabs there are, in their order. `captions` says whether there are captions to list. In a window
+ * with room for one panel at a time their list gets no tab: it lies over the inspector while it is open.
+ */
+export function dockTabs(form: Form, captions = false): readonly DockTab[] {
   if (isSmall(form)) return ['timeline', 'library', 'main', 'comments'];
-  return form === 'two' ? ['library', 'main', 'comments'] : ['main', 'comments'];
+  const tabs: DockTab[] = captions ? ['main', 'captions', 'comments'] : ['main', 'comments'];
+  return form === 'two' ? ['library', ...tabs] : tabs;
 }
 
 /**
@@ -23,7 +30,8 @@ export function dockTabs(form: Form): readonly DockTab[] {
  * workspace is for. On a small screen that is the timeline, or the comments for somebody who has
  * nothing to do on a timeline.
  */
-export function dockTab(form: Form, dock: DockTab | null, canEdit: boolean): DockTab {
+export function dockTab(form: Form, dock: DockTab | null, canEdit: boolean, captions = false): DockTab {
+  if (dock === 'captions') return captions ? 'captions' : 'main';
   if (dock && dockTabs(form).includes(dock)) return dock;
   if (!isSmall(form)) return 'main';
   return canEdit ? 'timeline' : 'comments';
@@ -36,6 +44,8 @@ export function tabName(tab: DockTab, workspace: Workspace): string {
       return 'Timeline';
     case 'library':
       return workspace === 'color' ? 'Scopes' : 'Library';
+    case 'captions':
+      return 'Captions';
     case 'comments':
       return 'Comments';
     case 'main':

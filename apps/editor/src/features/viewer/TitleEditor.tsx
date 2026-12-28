@@ -39,7 +39,7 @@ import { useCanEdit } from '../timeline/access';
 import { focusClip } from '../timeline/Lanes';
 import { selectedLayers } from './selectedLayers';
 import { titleField } from './titleField';
-import { TypingHistory, type TextState } from './typingHistory';
+import { carried, readField, TypingHistory, type TextState } from './typingHistory';
 
 /**
  * Typing into a title where it stands in the picture.
@@ -103,24 +103,6 @@ export function TitleEditor({ scale }: { scale: number }) {
 }
 
 const AWAY = 'This title is no longer shown at the playhead.';
-
-const read = (el: HTMLTextAreaElement): TextState => ({
-  text: el.value,
-  start: el.selectionStart,
-  end: el.selectionEnd,
-});
-
-/** Where a position in `before` lies once the text has become `after`: what is around it stays around it. */
-function carried(before: string, after: string, position: number): number {
-  let head = 0;
-  while (head < before.length && head < after.length && before[head] === after[head]) head++;
-  let tail = 0;
-  const most = Math.min(before.length, after.length) - head;
-  while (tail < most && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  if (position <= head) return position;
-  if (position >= before.length - tail) return position + after.length - before.length;
-  return after.length - tail;
-}
 
 function TitleInput({
   clipId,
@@ -228,7 +210,7 @@ function TitleInput({
     if (caret && caret.offsetNode === el) el.setSelectionRange(caret.offset, caret.offset);
     else if (at) el.setSelectionRange(el.value.length, el.value.length);
     else el.select();
-    history.current = new TypingHistory(read(el));
+    history.current = new TypingHistory(readField(el));
   }, [shown, at]);
 
   // The typing is over once the field has left the page. Only then: a development build runs the
@@ -283,10 +265,10 @@ function TitleInput({
       if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
         e.preventDefault();
         restore(e.inputType === 'historyUndo' ? history.current?.undo() : history.current?.redo());
-      } else before.current = read(el);
+      } else before.current = readField(el);
     };
     const onInput = (e: Event) => {
-      const after = read(el);
+      const after = readField(el);
       // What an input method composes is one step, noted when it is done (see `settle`).
       if (!composed.current) {
         history.current?.record(before.current ?? after, after, (e as InputEvent).inputType ?? '');
@@ -327,10 +309,10 @@ function TitleInput({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || el.value === content || composed.current) return;
-    const was = read(el);
+    const was = readField(el);
     el.value = content;
     el.setSelectionRange(carried(was.text, content, was.start), carried(was.text, content, was.end));
-    history.current?.reset(read(el));
+    history.current?.reset(readField(el));
   }, [content]);
 
   /**
@@ -342,7 +324,7 @@ function TitleInput({
     const el = ref.current;
     if (!el || !from || composed.current !== from) return;
     composed.current = null;
-    const now = read(el);
+    const now = readField(el);
     if (now.text !== from.text) history.current?.record(from, now, 'insertCompositionText');
   };
 
@@ -406,7 +388,7 @@ function TitleInput({
       onKeyDown={onKeyDown}
       onCompositionStart={(e) => {
         settle(composed.current);
-        composed.current = read(e.currentTarget);
+        composed.current = readField(e.currentTarget);
       }}
       onCompositionEnd={() => {
         const from = composed.current;

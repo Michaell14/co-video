@@ -5,6 +5,28 @@ export interface TextState {
   end: number;
 }
 
+export const readField = (el: HTMLTextAreaElement): TextState => ({
+  text: el.value,
+  start: el.selectionStart,
+  end: el.selectionEnd,
+});
+
+/** Where a position in `before` lies once the text has become `after`: what is around it stays around it. */
+export function carried(before: string, after: string, position: number): number {
+  // What stood right before it was taken away, as an undo of typing does. "a on up" becomes "a up" by " on" or
+  // by "on " as well, and the cursor says which it was.
+  const back = position + after.length - before.length;
+  if (back >= 0 && back < position && before.slice(0, back) + before.slice(position) === after) return back;
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head++;
+  let tail = 0;
+  const most = Math.min(before.length, after.length) - head;
+  while (tail < most && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  if (position <= head) return position;
+  if (position >= before.length - tail) return position + after.length - before.length;
+  return after.length - tail;
+}
+
 /** The kinds of input that go on from where the last one left the caret: typing and erasing. */
 const RUNS = new Set(['insertText', 'deleteContentBackward', 'deleteContentForward']);
 

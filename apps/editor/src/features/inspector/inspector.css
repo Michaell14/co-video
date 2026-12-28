@@ -28,6 +28,9 @@
   color: var(--fg-1);
   font-size: var(--text-sm);
 }
+.insp__all > .icon-btn {
+  margin-left: auto;
+}
 /* Beside the name of a section that is for all of them. */
 .insp__of {
   margin-left: 6px;

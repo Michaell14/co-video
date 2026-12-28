@@ -2,6 +2,8 @@
 import { SPOKEN_STYLES, type Clip, type ID, type Project } from '@tandem/core';
 import { currentSession } from '../../session/hooks';
 import { captionsBeside, useAllCaptions } from '../../state/allCaptions';
+import { cmd } from '../../state/commands';
+import { isCaptionTrack } from '../../state/edits';
 import { sayDone } from '../../state/sayDone';
 import { sharedWords, showWordsIn, SPOKEN_NAMES } from '../../state/spokenWords';
 import { toast, type MenuEntry } from '../../ui/core';
@@ -28,5 +30,11 @@ export function wordEntries(p: Project, c: Clip, selection: readonly ID[]): Menu
         else if (said) toast(said, 'info');
       },
     })),
+    'separator',
+    isCaptionTrack(p.tracks[c.trackId]) && {
+      label: 'All captions as a list',
+      wide: true,
+      onSelect: () => cmd.showCaptions(),
+    },
   ];
 }

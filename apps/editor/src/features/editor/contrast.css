@@ -35,6 +35,10 @@
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }
+  /* The caption the playhead is on. */
+  .capt__line[aria-current]::before {
+    background: Highlight;
+  }
   /* These show a colour, which is what they are for. */
   .words__sample {
     forced-color-adjust: none;

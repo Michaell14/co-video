@@ -1073,8 +1073,15 @@ half as long again as that of a plain title, and the next word 0.05 to 0.2 ms, a
 drawing of its own. What is kept is bounded by number and by size (`genBudget`), so 2,000 captions
 hold no more than 200.
 
-`splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Enter and Backspace in a list of
-captions.
+`splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Ctrl+Enter and Backspace in the list
+of captions (`features/captions/CaptionList.tsx`). Every line there is a text field that writes into its clip
+as it is typed in, so there is nothing to save and two people can be in one line. The history is that of the
+project and not one of the field: a word is a step (`typingSteps.ts`), and Ctrl+Z takes back a word, a split
+or a join in the order they were made, with the cursor where it was (`carried` in `typingHistory.ts`). A line
+that is left without a word takes its caption along. Only the lines that are seen are in the page, and the one Tab comes to (`rows.ts`): with a field for each of 2,000
+captions a frame of the film took half as long again on the machine this was tried on, also where
+`content-visibility` hid them, and with thirty it takes no longer than without the list. The heights are guessed
+until a line has been seen, and what is on the screen stays where it is when a guess was wrong.
 
 What titles, shapes and solids look like is set for as many as are selected (`features/inspector/TextSection.tsx`,
 `ShapeSections.tsx`). `shared` (`several.tsx`) says what they have in a setting and whether they differ in it, and
@@ -1906,8 +1913,11 @@ the device still is not there when the recording runs, the picture does not wait
   the comments, and in small windows the library and the timeline as well. Only the open tab is
   drawn. What has to outlast that is kept elsewhere: how far a panel was scrolled in `places.ts`, a
   begun comment in the drafts of the session, the zoom of the timeline in `state/ui.ts`. Commands
-  open a tab with `cmd.showPanel`, never by setting the state themselves. Which comments somebody
-  has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
+  open a tab with `cmd.showPanel`, never by setting the state themselves. The list of captions is a tab
+  as well, in the workspace Edit and only while the open timeline has captions (`listsCaptions` in
+  `state/captionList.ts`). When the last one goes, the inspector is there, and an undo brings the list back.
+  In a window for one panel at a time it gets no tab: it lies over the inspector and leads back to it. A
+  phone has none. Which comments somebody has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
 - **A phone is not a small window.** `isPhone` (`features/share/device.ts`) asks for a finger and a small
   screen, and `data-phone` on the page says so to the styles. Only a phone is offered less: `wide` on an
   entry of a menu leaves it out there, the workspace is always Edit, and there are no handles on the

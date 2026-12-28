@@ -85,6 +85,11 @@ you do is kept in this browser.
 **Bring them in.** Drop a subtitle file (`.srt` or `.vtt`) into the window. Every line becomes a title on a
 track called “Captions”.
 
+**Read and correct them.** The tab **Captions**, on the right beside the inspector, has all of them as a list.
+Click into a line and type. `Enter` goes to the next line. `Ctrl+Enter` makes two captions of one, where the
+cursor stands, and `Backspace` at the start of a line joins it to the one before. On a Mac it is `⌘` instead of
+`Ctrl`.
+
 **Make them look the way you like.** Click one of them. On the right, under “Text”, the switch **All
 captions** is on. Choose a font, a size or a colour there, and all of them change. Under “Text style” you find
 the outline, the shadow and the box. To move them up or down, drag one in the picture: the others go along.

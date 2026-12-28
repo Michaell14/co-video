@@ -64,6 +64,7 @@ import {
   useSession,
   useTimelineSettings,
 } from '../../session/hooks';
+import { captionTracks } from '../../state/captionList';
 import { cmd, getTimelineWidth, setTimelineWidth } from '../../state/commands';
 import { gapBefore } from '../../state/gaps';
 import { mark } from '../../state/keepMarks';
@@ -1584,6 +1585,11 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
           wide: true,
           onSelect: () => cmd.exportSubtitles(t.id),
         },
+      captionTracks(project).some((x) => x.id === t.id) && {
+        label: 'Captions as a list',
+        wide: true,
+        onSelect: () => cmd.showCaptions(t.id),
+      },
       'separator',
       edit({
         label: 'Delete track',

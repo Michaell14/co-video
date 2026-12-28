@@ -236,6 +236,10 @@ at the same time.
   step, and a drag in the picture takes them all along. The words and the times stay each caption’s own.
   Several titles, shapes or solids are set together in the same way: select them, and what they differ in
   stands there as “—” until you set it
+- **A list of all captions**: the tab “Captions” beside the inspector is there while the film has any. It has
+  a line for each, with its time, to be read and corrected as one text. `Enter` goes to the next line,
+  `Ctrl+Enter` splits one at the cursor, `Backspace` at its start joins it to the one before, and a click
+  puts the playhead there. Several people can write in it, each in a line of their own or in the same one
 - **Words as they are spoken**: a title or the captions can show the word that is being said in a colour or
   in a box, or bring the words one by one. Without times of their own the words follow their length
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles

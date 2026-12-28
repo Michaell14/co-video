@@ -4,7 +4,7 @@
  * only when what it selected has changed.
  */
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
-import type { Clip, ID, Project } from '@tandem/core';
+import type { Clip, ID, Project, Track } from '@tandem/core';
 import { usePlayer, useSession } from '../../session/hooks';
 import { useUI } from '../../state/ui';
 
@@ -37,9 +37,9 @@ export function useLiveSelect<T>(select: (p: Project) => T): T {
   );
 }
 
-/** The clips that `select` finds, as one array that stays the same while none of them changes. */
-export function useLiveList(select: (p: Project) => Clip[]): Clip[] {
-  const last = useRef<Clip[]>([]);
+/** The clips or tracks that `select` finds, as one array that stays the same while none of them changes. */
+export function useLiveList<T extends Clip | Track>(select: (p: Project) => T[]): T[] {
+  const last = useRef<T[]>([]);
   return useLiveSelect((p) => {
     const found = select(p);
     const same = found.length === last.current.length && found.every((c, i) => c === last.current[i]);

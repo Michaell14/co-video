@@ -163,6 +163,12 @@ const ROW_COMMANDS: Command[] = [
     run: () => cmd.showRow('font'),
   },
   {
+    id: 'captions-list',
+    title: 'Show all captions as a list',
+    group: 'View',
+    run: () => cmd.showCaptions(),
+  },
+  {
     id: 'edit-words',
     title: 'Show the words as they are spoken',
     group: 'Picture',

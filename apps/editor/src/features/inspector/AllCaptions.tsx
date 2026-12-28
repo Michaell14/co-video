@@ -1,8 +1,11 @@
 /** The switch "All 124 captions" in the panel of one caption, and what says which sections it is for. */
 import type { ReactNode } from 'react';
+import { TableOfContents } from 'lucide-react';
 import type { Clip } from '@tandem/core';
 import { captionsBeside, useAllCaptions } from '../../state/allCaptions';
-import { Labelled, LabelText, Switch } from '../../ui/core';
+import { cmd } from '../../state/commands';
+import { IconButton, Labelled, LabelText, Switch } from '../../ui/core';
+import { isPhone } from '../share/device';
 import { useLiveList } from './live';
 
 export interface Along {
@@ -27,6 +30,11 @@ export function AllCaptionsSwitch({ count }: { count: number }) {
   return (
     <Labelled className="insp__all">
       <LabelText>{named(count)}</LabelText>
+      {!isPhone() && (
+        <IconButton label="Show all captions as a list" onClick={() => cmd.showCaptions()}>
+          <TableOfContents />
+        </IconButton>
+      )}
       <Switch
         checked={on}
         onChange={(next) => useAllCaptions.setState({ on: next })}
