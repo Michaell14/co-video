@@ -460,6 +460,8 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   says?: string;
   keys?: string;
   active?: boolean;
+  /** It is for several things, and on for some of them only. */
+  mixed?: boolean;
   small?: boolean;
   tipPlace?: 'top' | 'bottom';
   /** Why it cannot be pressed now; see `offProps`. */
@@ -472,6 +474,7 @@ export function IconButton({
   says,
   keys,
   active,
+  mixed,
   small,
   tipPlace,
   off,
@@ -488,8 +491,8 @@ export function IconButton({
       aria-label={says ?? label}
       aria-description={hint}
       aria-keyshortcuts={keys && ariaKeys(keys, isMac)}
-      aria-pressed={active}
-      data-active={active ? 'true' : undefined}
+      aria-pressed={mixed ? 'mixed' : active}
+      data-active={active && !mixed ? 'true' : undefined}
       className={cx('icon-btn', small && 'icon-btn--sm', className)}
       {...rest}
       {...(off && offProps(off))}
@@ -2077,29 +2080,38 @@ export function Select<T extends string | number>({
 
 // ─────────────────────────────────────────────────── switch / segmented ──
 
+/** What is said of a switch that stands for several things, and is on for some of them only. */
+const SOME_ON = 'On for some of them.';
+
 export function Switch({
   checked,
   onChange,
   label,
   hint,
+  mixed,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: string;
   /** What it does, in a sentence for the tooltip and for whoever has it read out. */
   hint?: string;
+  /** It stands for several things, and is on for some of them only: a press turns it on for all. */
+  mixed?: boolean;
 }) {
   const name = useName(label);
+  const said = [mixed && SOME_ON, hint].filter(Boolean).join(' ');
   return (
     <button
       type="button"
       role="switch"
-      aria-checked={checked}
-      aria-description={hint}
-      {...(hint && tip(hint))}
+      // A switch has no third state for a screen reader: it is off, and the description says the rest.
+      aria-checked={checked && !mixed}
+      aria-description={said || undefined}
+      data-mixed={mixed ? '' : undefined}
+      {...(said && tip(said))}
       {...name}
       className="switch"
-      onClick={() => onChange(!checked)}
+      onClick={() => onChange(mixed || !checked)}
     />
   );
 }
@@ -2111,7 +2123,8 @@ export function Segmented<T extends string>({
   block,
   ariaLabel,
 }: {
-  value: T;
+  /** What is chosen. Null where it stands for several things that differ: nothing is marked then. */
+  value: T | null;
   /** An option without a `label` is an icon alone: its `tip` is then its name as well. */
   options: { value: T; label?: ReactNode; icon?: ReactNode; tip?: string; keys?: string }[];
   onChange: (v: T) => void;
@@ -2125,7 +2138,7 @@ export function Segmented<T extends string>({
   const [thumb, setThumb] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (el) setThumb({ x: el.offsetLeft, w: el.offsetWidth });
+    setThumb(el ? { x: el.offsetLeft, w: el.offsetWidth } : null);
   }, [value, options.length]);
   // A control that fills its box shares the width out among its segments again whenever the box
   // changes (a panel made wider or narrower), and one in a bar loses its words there: the thumb is put
@@ -2176,7 +2189,13 @@ export function ColorField({
   onChange,
   onStart,
   onEnd,
-}: { value: string; onChange: (v: string) => void } & GestureProps) {
+  mixed,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  /** It stands for several things of different colours: what is chosen here all of them get. */
+  mixed?: boolean;
+} & GestureProps) {
   const hexRef = useRef<HTMLInputElement>(null);
   const entry = useEntry(hexRef, (hex) => {
     let v = hex.trim();
@@ -2218,7 +2237,11 @@ export function ColorField({
   }, []);
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0, flex: 1 }}>
-      <div className="swatch" style={{ background: value }}>
+      <div
+        className="swatch"
+        data-mixed={mixed ? '' : undefined}
+        style={mixed ? undefined : { background: value }}
+      >
         <input
           ref={picker}
           type="color"
@@ -2242,7 +2265,7 @@ export function ColorField({
           id={hexId}
           aria-label={row ? 'hex' : 'Colour hex'}
           aria-labelledby={row && `${row} ${hexId}`}
-          value={entry.text ?? value.toUpperCase()}
+          value={entry.text ?? (mixed ? '—' : value.toUpperCase())}
           data-dirty={entry.text !== null ? '' : undefined}
           spellCheck={false}
           onChange={(e) => entry.edit(e.target.value)}

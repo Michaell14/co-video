@@ -1,17 +1,12 @@
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
   ArrowDown,
   ArrowUp,
-  CaseUpper,
   CloudOff,
   CloudUpload,
   CopyCheck,
   CopyPlus,
   CornerRightDown,
   FileWarning,
-  Italic,
   Link2,
   Minus,
   Palette,
@@ -42,8 +37,6 @@ import {
   clipEnd,
   clipLabel,
   DEFAULT_MASK,
-  DEFAULT_SHAPE,
-  DEFAULT_TEXT,
   effectsOf,
   formatTimecode,
   fxPath,
@@ -61,7 +54,6 @@ import {
   setEffectParam,
   shapeOf,
   speedRange,
-  TEXT_ANIMATIONS,
   TRANSITION_CATEGORIES,
   TRANSITIONS,
   withoutMask,
@@ -73,12 +65,9 @@ import {
   type Project,
   type ProjectSettings,
   type RampPoint,
-  type ShapeProps,
-  type TextProps,
   type Transition,
 } from '@tandem/core';
-import { isNeutralGrade, regrow, typed } from '@tandem/engine';
-import { FONTS, fontByFamily, type FontChoice } from '../../fonts';
+import { isNeutralGrade } from '@tandem/engine';
 import {
   currentSession,
   useArriving,
@@ -92,7 +81,7 @@ import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setScale, withParts, type Parts } from '../../state/props';
 import { onlyCompound, usesOf } from '../../state/sequences';
-import { FIT_NAMES, frameOf } from '../../state/shape';
+import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import { keepStretches, stretchesOf } from '../../state/stretches';
 import {
@@ -107,7 +96,6 @@ import {
   type Retime,
   type SpeedGesture,
 } from '../../state/timing';
-import { whyTitleWent } from '../../state/titleLost';
 import { useUI } from '../../state/ui';
 import {
   FIRST_ALREADY,
@@ -131,8 +119,6 @@ import {
   TextField,
   tip,
   toast,
-  type OptionSearch,
-  type SelectOption,
 } from '../../ui/core';
 import { handFocus, usingKeyboard } from '../../ui/layers';
 import { spokenValue } from '../../ui/spoken';
@@ -140,13 +126,11 @@ import { panPlace } from '../audio/pan';
 import { usePlace } from '../editor/places';
 import { usesText } from '../library/compounds';
 import { decodeNotice, soundLossNotice } from '../library/fault';
-import { find } from '../search/find';
-import { asFont, noMatch } from '../search/things';
 import { isPhone } from '../share/device';
 import { clipName, KIND_NAME } from '../timeline/describe';
 import { compoundTrouble, speedGates, TROUBLE_SAID, troubleInside } from './compound';
+import { sectionFor, useAlong } from './AllCaptions';
 import {
-  ColorField,
   FieldSubject,
   KeyframeButton,
   KeyframeNav,
@@ -166,6 +150,9 @@ import { SpeechRow } from './SpeechRow';
 import { LookSection } from './LookSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
+import { chosen, shared } from './several';
+import { ShapeSection, SolidSection } from './ShapeSections';
+import { TextSections } from './TextSection';
 import { besideOf, pointAt, rampRange, removePoint, shownPoints, type RampRange } from './rampPoints';
 import './inspector.css';
 
@@ -319,18 +306,6 @@ function useAskedRow(): void {
   }, [row]);
 }
 
-/**
- * The label of a row in a group that a switch turns on: the colour of the outline, of the shadow.
- * On screen the group is plain from where the row stands. Read out, the row is on its own, and a
- * panel would hold three controls called Colour: there its name begins with the group's.
- */
-const part = (of: string, label: string): ReactNode => (
-  <>
-    <span className="sr-only">{of} </span>
-    {label}
-  </>
-);
-
 // ───────────────────────────────────────────────────────────────── clips ──
 
 function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: Clip[] }) {
@@ -339,7 +314,12 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
   const audio = clips.filter((c) => c.type === 'audio');
   const timed = clips.filter((c) => (c.type === 'video' || c.type === 'audio') && !c.freeze);
   const transformable = visual.filter((c) => c.type !== 'adjustment');
-  const first = clips[0];
+  const titles = clips.filter((c) => c.type === 'text' && c.text);
+  const shapes = clips.filter((c) => c.type === 'shape' && c.shape);
+  const solids = clips.filter((c) => c.type === 'solid');
+  // With one caption selected, the letters and the place are those of all captions of its track.
+  const along = useAlong(clips);
+  const placed = along.count ? along.clips : transformable;
   const compound = useLiveSelect((p) =>
     onlyCompound(
       p,
@@ -350,11 +330,23 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
     <div className="rows">
       <ClipSection clips={clips} settings={settings} />
       {compound && <CompoundSection clip={compound} settings={settings} />}
-      {first.type === 'text' && first.text && clips.length === 1 && <TextSection clip={first} />}
-      {first.type === 'shape' && first.shape && clips.length === 1 && <ShapeSection clip={first} />}
-      {first.type === 'solid' && clips.length === 1 && <SolidSection clip={first} />}
-      {transformable.length > 0 && <TransformSection clips={transformable} settings={settings} />}
-      {visual.length > 0 && <CompositeSection clips={visual} />}
+      {titles.length > 0 && (
+        <TextSections
+          one={clips.length === 1 ? titles[0] : null}
+          along={along.count ? along : { clips: titles, count: 0 }}
+        />
+      )}
+      {shapes.length > 0 && <ShapeSection clips={shapes} />}
+      {solids.length > 0 && <SolidSection clips={solids} />}
+      {placed.length > 0 && (
+        <TransformSection clips={placed} settings={settings} title={sectionFor(along, 'Transform')} />
+      )}
+      {visual.length > 0 && (
+        <CompositeSection
+          clips={along.count ? along.clips : visual}
+          title={sectionFor(along, 'Opacity & Blend')}
+        />
+      )}
       {media.length > 0 && <CropSection clips={media} />}
       {visual.length > 0 && <MaskSection clips={visual} />}
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
@@ -716,7 +708,15 @@ function SyncTrouble({ clips }: { clips: Clip[] }) {
   );
 }
 
-function TransformSection({ clips, settings }: { clips: Clip[]; settings: ProjectSettings }) {
+function TransformSection({
+  clips,
+  settings,
+  title,
+}: {
+  clips: Clip[];
+  settings: ProjectSettings;
+  title: ReactNode;
+}) {
   const ids = clips.map((c) => c.id);
   const [linked, setLinked] = useState(true);
   const first = clips[0];
@@ -738,7 +738,7 @@ function TransformSection({ clips, settings }: { clips: Clip[]; settings: Projec
   return (
     <Section
       id="transform"
-      title="Transform"
+      title={title}
       actions={
         <IconButton small label="Reset transform" onClick={reset}>
           <RotateCcw />
@@ -897,6 +897,7 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
           precision={1}
           suffix="%"
           defaultValue={1}
+          mixed={clips.some((c) => Math.abs(Math.abs(valueOf(c, 'scaleX', 1)) - v) > 1e-6)}
           ariaLabel="Scale"
         />
       </div>
@@ -904,10 +905,10 @@ function LinkedScale({ clips, onUnlink }: { clips: Clip[]; onUnlink: () => void 
   );
 }
 
-function CompositeSection({ clips }: { clips: Clip[] }) {
+function CompositeSection({ clips, title }: { clips: Clip[]; title: ReactNode }) {
   const ids = clips.map((c) => c.id);
   return (
-    <Section id="composite" title="Opacity & Blend">
+    <Section id="composite" title={title}>
       <NumericRow
         clips={clips}
         path="opacity"
@@ -924,7 +925,7 @@ function CompositeSection({ clips }: { clips: Clip[] }) {
       {clips[0].type !== 'adjustment' && (
         <Row label="Blend mode" name="blend">
           <Select<BlendMode>
-            value={clips[0].blend}
+            value={chosen(shared(clips, (c) => c.blend))}
             options={BLEND_MODES}
             onChange={(blend) => patchClips(ids, { blend })}
           />
@@ -1583,493 +1584,6 @@ function EffectsSection({ clip }: { clip: Clip }) {
           </div>
         );
       })}
-    </Section>
-  );
-}
-
-// ────────────────────────────────────────────────────────────────── text ──
-
-const fontOption = (f: FontChoice): SelectOption<string> => ({
-  value: f.family,
-  label: f.label,
-  group: f.category,
-  style: { fontFamily: `"${f.family}"` },
-});
-const FONT_OPTIONS = FONTS.map(fontOption);
-const FONT_SEARCH: OptionSearch<string> = {
-  label: 'Search fonts',
-  find: (query) => find(FONTS, query, asFont).map(fontOption),
-  none: (query) => noMatch('fonts', query),
-};
-
-function TextSection({ clip }: { clip: Clip }) {
-  const t = clip.text!;
-  const session = useSession();
-  const shape = () => frameOf(session.store.root());
-  const seq = useLiveSelect((p) => p.seq);
-  const ids = [clip.id];
-  const set = (parts: Parts<TextProps>, merge = false) =>
-    patchClips(ids, (c) => ({ text: withParts(c.text ?? DEFAULT_TEXT, parts) }), merge);
-  const font = fontByFamily(t.font) ?? FONTS[0];
-  const num = (
-    label: ReactNode,
-    value: number,
-    apply: (v: number) => Parts<TextProps>,
-    min: number,
-    max: number,
-    opts: { scale?: number; suffix?: string; precision?: number; def?: number } = {},
-  ) => (
-    <Row label={label}>
-      <Slider
-        value={value}
-        min={min}
-        max={max}
-        onChange={(v) => set(apply(v), true)}
-        onStart={beginGesture}
-        defaultValue={opts.def}
-        valueText={(v) => spokenValue(v, { precision: 2, ...opts })}
-      />
-      <NumberField
-        value={value}
-        onChange={(v) => set(apply(v), true)}
-        onStart={beginGesture}
-        min={min}
-        max={max}
-        step={(max - min) / 300}
-        scale={opts.scale ?? 1}
-        precision={opts.precision ?? 2}
-        suffix={opts.suffix}
-        defaultValue={opts.def}
-      />
-    </Row>
-  );
-  return (
-    <>
-      <Section id="text" title="Text">
-        <TextField
-          value={t.content}
-          onChange={(content) =>
-            patchClips(
-              ids,
-              (c) => (c.text ? { text: { ...c.text, ...typed(c, content, shape()) } } : {}),
-              true,
-            )
-          }
-          onFocus={beginGesture}
-          multiline
-          rows={3}
-          ariaLabel="Text content"
-          placeholder="Type something"
-          onLost={() => whyTitleWent(clip.id, seq)}
-        />
-        <Row label="Font">
-          <Select
-            value={font.family}
-            options={FONT_OPTIONS}
-            search={FONT_SEARCH}
-            onChange={(family) => {
-              const next = fontByFamily(family)!;
-              const nearest = (a: number, b: number) =>
-                Math.abs(b - t.weight) < Math.abs(a - t.weight) ? b : a;
-              set({
-                font: family,
-                ...(!next.weights.includes(t.weight) && { weight: next.weights.reduce(nearest) }),
-              });
-            }}
-          />
-        </Row>
-        <Row label="Weight">
-          <Select
-            value={t.weight}
-            options={font.weights.map((w) => ({ value: w, label: WEIGHT_NAMES[w] ?? String(w) }))}
-            onChange={(weight) => set({ weight })}
-          />
-          <IconButton label="Italic" active={t.italic} onClick={() => set({ italic: !t.italic })}>
-            <Italic />
-          </IconButton>
-          <IconButton label="Uppercase" active={t.uppercase} onClick={() => set({ uppercase: !t.uppercase })}>
-            <CaseUpper />
-          </IconButton>
-        </Row>
-        {num('Size', t.size, (size) => ({ size }), 0.01, 0.5, {
-          scale: 1000,
-          precision: 0,
-          def: DEFAULT_TEXT.size,
-        })}
-        <Row label="Align">
-          <Segmented
-            value={t.align}
-            options={[
-              { value: 'left', icon: <AlignLeft />, tip: 'Align left' },
-              { value: 'center', icon: <AlignCenter />, tip: 'Align centre' },
-              { value: 'right', icon: <AlignRight />, tip: 'Align right' },
-            ]}
-            onChange={(align) => set({ align })}
-          />
-        </Row>
-        <Row label="Colour">
-          <ColorField
-            value={t.color.slice(0, 7)}
-            onChange={(color) => set({ color }, true)}
-            onStart={beginGesture}
-          />
-        </Row>
-        {num('Line height', t.lineHeight, (lineHeight) => ({ lineHeight }), 0.7, 2.5, {
-          def: DEFAULT_TEXT.lineHeight,
-        })}
-        {num('Tracking', t.letterSpacing, (letterSpacing) => ({ letterSpacing }), -0.1, 0.6, {
-          scale: 100,
-          precision: 0,
-          def: 0,
-        })}
-        <Row label="Wrap width">
-          <Switch
-            checked={t.boxWidth !== null}
-            onChange={(on) => set({ boxWidth: on ? 0.8 : null })}
-            label="Wrap text"
-          />
-          {t.boxWidth !== null && (
-            <NumberField
-              value={t.boxWidth}
-              onChange={(boxWidth) => set({ boxWidth }, true)}
-              onStart={beginGesture}
-              min={0.05}
-              max={1}
-              step={0.002}
-              scale={100}
-              precision={0}
-              suffix="%"
-            />
-          )}
-        </Row>
-        <Row label="Grow upwards">
-          <Switch
-            checked={t.grow === 'up'}
-            onChange={(up) => patchClips(ids, (c) => regrow(c, up ? 'up' : 'middle', shape()))}
-            label="Grow upwards"
-            hint="More lines push the text up. Its lower edge stays where it is."
-          />
-        </Row>
-      </Section>
-      <Section id="text-style" title="Text style" defaultCollapsed>
-        <Row label="Gradient">
-          <Switch
-            checked={t.gradient.enabled}
-            onChange={(enabled) => set({ gradient: { enabled } })}
-            label="Gradient fill"
-          />
-        </Row>
-        {t.gradient.enabled && (
-          <div className="subrows">
-            <Row label={part('Gradient', 'From')}>
-              <ColorField
-                value={t.gradient.from}
-                onChange={(from) => set({ gradient: { from } }, true)}
-                onStart={beginGesture}
-              />
-            </Row>
-            <Row label={part('Gradient', 'To')}>
-              <ColorField
-                value={t.gradient.to}
-                onChange={(to) => set({ gradient: { to } }, true)}
-                onStart={beginGesture}
-              />
-            </Row>
-            {num(part('Gradient', 'Angle'), t.gradient.angle, (angle) => ({ gradient: { angle } }), 0, 360, {
-              precision: 0,
-              suffix: '°',
-            })}
-          </div>
-        )}
-        <Row label="Outline">
-          <Switch
-            checked={t.stroke.enabled}
-            onChange={(enabled) => set({ stroke: { enabled } })}
-            label="Outline"
-          />
-        </Row>
-        {t.stroke.enabled && (
-          <div className="subrows">
-            <Row label={part('Outline', 'Colour')}>
-              <ColorField
-                value={t.stroke.color}
-                onChange={(color) => set({ stroke: { color } }, true)}
-                onStart={beginGesture}
-              />
-            </Row>
-            {num(part('Outline', 'Width'), t.stroke.width, (width) => ({ stroke: { width } }), 0, 0.3, {
-              scale: 100,
-              precision: 1,
-            })}
-          </div>
-        )}
-        <Row label="Shadow">
-          <Switch
-            checked={t.shadow.enabled}
-            onChange={(enabled) => set({ shadow: { enabled } })}
-            label="Shadow"
-          />
-        </Row>
-        {t.shadow.enabled && (
-          <div className="subrows">
-            <Row label={part('Shadow', 'Colour')}>
-              <ColorField
-                value={t.shadow.color}
-                onChange={(color) => set({ shadow: { color } }, true)}
-                onStart={beginGesture}
-              />
-            </Row>
-            {num(part('Shadow', 'Opacity'), t.shadow.opacity, (opacity) => ({ shadow: { opacity } }), 0, 1, {
-              scale: 100,
-              precision: 0,
-              suffix: '%',
-            })}
-            {num(part('Shadow', 'Blur'), t.shadow.blur, (blur) => ({ shadow: { blur } }), 0, 1, {
-              scale: 100,
-              precision: 0,
-            })}
-            {num(part('Shadow', 'Offset X'), t.shadow.x, (x) => ({ shadow: { x } }), -0.5, 0.5, {
-              scale: 100,
-              precision: 0,
-            })}
-            {num(part('Shadow', 'Offset Y'), t.shadow.y, (y) => ({ shadow: { y } }), -0.5, 0.5, {
-              scale: 100,
-              precision: 0,
-            })}
-          </div>
-        )}
-        <Row label="Background">
-          <Switch
-            checked={t.bg.enabled}
-            onChange={(enabled) => set({ bg: { enabled } })}
-            label="Background box"
-          />
-        </Row>
-        {t.bg.enabled && (
-          <div className="subrows">
-            <Row label={part('Background', 'Colour')}>
-              <ColorField
-                value={t.bg.color}
-                onChange={(color) => set({ bg: { color } }, true)}
-                onStart={beginGesture}
-              />
-            </Row>
-            {num(part('Background', 'Opacity'), t.bg.opacity, (opacity) => ({ bg: { opacity } }), 0, 1, {
-              scale: 100,
-              precision: 0,
-              suffix: '%',
-            })}
-            {num(part('Background', 'Padding X'), t.bg.padX, (padX) => ({ bg: { padX } }), 0, 2, {
-              scale: 100,
-              precision: 0,
-            })}
-            {num(part('Background', 'Padding Y'), t.bg.padY, (padY) => ({ bg: { padY } }), 0, 2, {
-              scale: 100,
-              precision: 0,
-            })}
-            {num(part('Background', 'Corners'), t.bg.radius, (radius) => ({ bg: { radius } }), 0, 1.5, {
-              scale: 100,
-              precision: 0,
-            })}
-          </div>
-        )}
-      </Section>
-      <Section id="text-anim" title="Animation">
-        <Row label="In">
-          <Select
-            value={t.animIn.type}
-            options={TEXT_ANIMATIONS.map((a) => ({ value: a.id, label: a.name }))}
-            onChange={(type) => set({ animIn: { type } })}
-          />
-          <NumberField
-            value={t.animIn.duration}
-            onChange={(d) => set({ animIn: { duration: Math.round(d) } }, true)}
-            ariaLabel="In, length"
-            onStart={beginGesture}
-            min={1}
-            max={clip.duration}
-            step={0.25}
-            precision={0}
-            suffix="f"
-          />
-        </Row>
-        <Row label="Out">
-          <Select
-            value={t.animOut.type}
-            options={TEXT_ANIMATIONS.map((a) => ({ value: a.id, label: a.name }))}
-            onChange={(type) => set({ animOut: { type } })}
-          />
-          <NumberField
-            value={t.animOut.duration}
-            onChange={(d) => set({ animOut: { duration: Math.round(d) } }, true)}
-            ariaLabel="Out, length"
-            onStart={beginGesture}
-            min={1}
-            max={clip.duration}
-            step={0.25}
-            precision={0}
-            suffix="f"
-          />
-        </Row>
-      </Section>
-    </>
-  );
-}
-
-const WEIGHT_NAMES: Record<number, string> = {
-  300: 'Light',
-  400: 'Regular',
-  500: 'Medium',
-  600: 'Semibold',
-  700: 'Bold',
-  800: 'Extrabold',
-  900: 'Black',
-};
-
-function ShapeSection({ clip }: { clip: Clip }) {
-  const sh = clip.shape!;
-  const ids = [clip.id];
-  const set = (parts: Parts<ShapeProps>, merge = false) =>
-    patchClips(ids, (c) => ({ shape: withParts(c.shape ?? DEFAULT_SHAPE, parts) }), merge);
-  const open = sh.kind === 'line' || sh.kind === 'arrow';
-  const num = (
-    label: string,
-    key: 'w' | 'h' | 'strokeWidth' | 'radius' | 'sides',
-    min: number,
-    max: number,
-    scale = 100,
-    precision = 0,
-  ) => (
-    <Row label={label}>
-      <Slider
-        value={sh[key]}
-        min={min}
-        max={max}
-        onChange={(v) => set({ [key]: key === 'sides' ? Math.round(v) : v }, true)}
-        onStart={beginGesture}
-        valueText={(v) => spokenValue(v, { scale, precision })}
-      />
-      <NumberField
-        value={sh[key]}
-        onChange={(v) => set({ [key]: key === 'sides' ? Math.round(v) : v }, true)}
-        onStart={beginGesture}
-        min={min}
-        max={max}
-        step={(max - min) / 300}
-        scale={scale}
-        precision={precision}
-      />
-    </Row>
-  );
-  return (
-    <Section id="shape" title="Shape">
-      <Row label="Type">
-        <Select
-          value={sh.kind}
-          options={[
-            { value: 'rect', label: 'Rectangle' },
-            { value: 'ellipse', label: 'Ellipse' },
-            { value: 'triangle', label: 'Triangle' },
-            { value: 'star', label: 'Star' },
-            { value: 'polygon', label: 'Polygon' },
-            { value: 'line', label: 'Line' },
-            { value: 'arrow', label: 'Arrow' },
-          ]}
-          onChange={(kind) => set({ kind })}
-        />
-      </Row>
-      {num('Width', 'w', 0.01, 1.5)}
-      {num('Height', 'h', 0.01, 1.5)}
-      {!open && (
-        <>
-          <Row label="Fill">
-            <Switch checked={sh.fillEnabled} onChange={(fillEnabled) => set({ fillEnabled })} label="Fill" />
-            {sh.fillEnabled && !sh.gradient.enabled && (
-              <ColorField value={sh.fill} onChange={(fill) => set({ fill }, true)} onStart={beginGesture} />
-            )}
-          </Row>
-          <Row label="Gradient">
-            <Switch
-              checked={sh.gradient.enabled}
-              onChange={(enabled) => set({ gradient: { enabled } })}
-              label="Gradient fill"
-            />
-          </Row>
-          {sh.gradient.enabled && (
-            <div className="subrows">
-              <Row label={part('Gradient', 'From')}>
-                <ColorField
-                  value={sh.gradient.from}
-                  onChange={(from) => set({ gradient: { from } }, true)}
-                  onStart={beginGesture}
-                />
-              </Row>
-              <Row label={part('Gradient', 'To')}>
-                <ColorField
-                  value={sh.gradient.to}
-                  onChange={(to) => set({ gradient: { to } }, true)}
-                  onStart={beginGesture}
-                />
-              </Row>
-            </div>
-          )}
-        </>
-      )}
-      <Row label="Stroke">
-        <ColorField value={sh.stroke} onChange={(stroke) => set({ stroke }, true)} onStart={beginGesture} />
-      </Row>
-      {num('Stroke width', 'strokeWidth', 0, 0.08, 1000, 0)}
-      {sh.kind === 'rect' && num('Corners', 'radius', 0, 1)}
-      {(sh.kind === 'star' || sh.kind === 'polygon') && num('Points', 'sides', 3, 16, 1, 0)}
-    </Section>
-  );
-}
-
-function SolidSection({ clip }: { clip: Clip }) {
-  const sh = clip.shape ?? DEFAULT_SHAPE;
-  const ids = [clip.id];
-  const set = (parts: Parts<ShapeProps>, merge = false) =>
-    patchClips(ids, (c) => ({ shape: withParts(c.shape ?? DEFAULT_SHAPE, parts) }), merge);
-  return (
-    <Section id="solid" title="Solid">
-      <Row label="Colour">
-        <ColorField value={sh.fill} onChange={(fill) => set({ fill }, true)} onStart={beginGesture} />
-      </Row>
-      <Row label="Gradient">
-        <Switch
-          checked={sh.gradient.enabled}
-          onChange={(enabled) => set({ gradient: { enabled } })}
-          label="Gradient"
-        />
-      </Row>
-      {sh.gradient.enabled && (
-        <div className="subrows">
-          <Row label={part('Gradient', 'From')}>
-            <ColorField
-              value={sh.gradient.from}
-              onChange={(from) => set({ gradient: { from } }, true)}
-              onStart={beginGesture}
-            />
-          </Row>
-          <Row label={part('Gradient', 'To')}>
-            <ColorField
-              value={sh.gradient.to}
-              onChange={(to) => set({ gradient: { to } }, true)}
-              onStart={beginGesture}
-            />
-          </Row>
-          <Row label={part('Gradient', 'Angle')}>
-            <Slider
-              value={sh.gradient.angle}
-              min={0}
-              max={360}
-              onChange={(angle) => set({ gradient: { angle } }, true)}
-              onStart={beginGesture}
-              valueText={(v) => spokenValue(v, { suffix: '°' })}
-            />
-          </Row>
-        </div>
-      )}
     </Section>
   );
 }

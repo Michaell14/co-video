@@ -696,6 +696,19 @@ describe('a row of the inspector that is asked for by name', () => {
     expect(targets(p, 'volume', [], 120)).toEqual({ select: ['music'] });
   });
 
+  it('is for the title on top where its letters are asked for, whatever film is under it', () => {
+    const p = film([{ op: 'addClip', clip: makeClip('text', 'v3', { id: 'over', start: 5, duration: 10 }) }]);
+    const said = applyEdits(p, [{ op: 'updateClip', id: 'over', patch: { text: DEFAULT_TEXT } }]);
+    expect(targets(said, 'font', ['one', 't'])).toEqual({ select: ['one', 't'] });
+    expect(targets(said, 'font', ['one'])).toEqual({ locked: false });
+    expect(targets(said, 'font', [], 10)).toEqual({ select: ['over'] });
+    expect(targets(said, 'font', [], 2)).toEqual({ select: ['t'] });
+    expect(targets(said, 'font', [], 500)).toEqual({ locked: false });
+    const lock = (id: ID): Edit => ({ op: 'updateTrack', id, patch: { locked: true } });
+    expect(targets(applyEdits(said, [lock('v3')]), 'font', [], 10)).toEqual({ select: ['t'] });
+    expect(targets(applyEdits(said, [lock('v3'), lock('v2')]), 'font', [], 10)).toEqual({ locked: true });
+  });
+
   it('is for those of the selected clips that have a look, where its strength is asked for', () => {
     const given = applyEdits(film(), [
       { op: 'updateClip', id: 'two', patch: withLook(film().clips.two, 'winter') },

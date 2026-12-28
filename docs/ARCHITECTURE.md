@@ -1076,6 +1076,14 @@ hold no more than 200.
 `splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Enter and Backspace in a list of
 captions.
 
+What titles, shapes and solids look like is set for as many as are selected (`features/inspector/TextSection.tsx`,
+`ShapeSections.tsx`). `shared` (`several.tsx`) says what they have in a setting and whether they differ in it, and
+every control of the kit has a `mixed` for that. A control writes the one setting it is for into each of them
+(`patchClips`, `withParts`), which is some twenty bytes for a caption: a drag over 2,000 of them can go to
+everybody as it is made. The switch “All captions” (`state/allCaptions.ts`) only says which clips that are:
+`captionsBeside` the one that is selected. It lives for the visit and is not in the project, because it is about
+what somebody is doing and not about the film.
+
 ### Colour
 
 The working encoding is display-referred gamma (the sRGB curve, extended above 1.0), with Rec.709

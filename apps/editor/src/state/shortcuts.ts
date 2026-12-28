@@ -157,6 +157,12 @@ const SOUND_COMMANDS: Command[] = [
  */
 const ROW_COMMANDS: Command[] = [
   {
+    id: 'edit-letters',
+    title: 'Change the font, size and colour of titles',
+    group: 'Picture',
+    run: () => cmd.showRow('font'),
+  },
+  {
     id: 'edit-size',
     title: 'Change the size of the selected clips',
     group: 'Picture',

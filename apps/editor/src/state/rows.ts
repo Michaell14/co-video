@@ -26,9 +26,11 @@ interface Row {
 }
 
 const placed = (c: Clip): boolean => hasPicture(c) && c.type !== 'adjustment';
+const isTitle = (c: Clip): boolean => c.type === 'text' && !!c.text;
 
 /** The rows by the property they show, which is also what the panel marks them with (`data-row`). */
 export const ROWS = {
+  font: { section: 'text', has: isTitle, without: 'Select a title or a caption to change its letters.' },
   scaleX: {
     section: 'transform',
     has: placed,
@@ -79,8 +81,8 @@ export type RowTargets = { select: ID[] } | { locked: boolean };
 /**
  * The clips to show a row for: the selection, where one of its clips has it, with the linked sound
  * of its clips when it is the volume that is meant. With nothing selected it is what a look would go
- * on with the playhead at `frame`, or its linked sound; and for the volume of a film that is silent,
- * the one sound that is heard there, where it is one.
+ * on with the playhead at `frame`, or its linked sound; for the letters the title that is on top there;
+ * and for the volume of a film that is silent, the one sound that is heard there, where it is one.
  */
 export function rowTargets(p: Project, row: RowName, selection: readonly ID[], frame: number): RowTargets {
   const { has, shared }: Row = ROWS[row];
@@ -92,6 +94,7 @@ export function rowTargets(p: Project, row: RowName, selection: readonly ID[], f
   const chosen = withSound(selection.filter((id) => p.clips[id]));
   const having = chosen.filter((id) => has(p.clips[id]));
   if (chosen.length) return having.length ? { select: shared ? having : chosen } : { locked: false };
+  if (has === isTitle) return titleAt(p, frame);
   const { clips, locked } = lookTargets(p, [], frame);
   const found = withSound(clips);
   if (found.some((id) => has(p.clips[id]))) return { select: found };
@@ -105,4 +108,17 @@ export function rowTargets(p: Project, row: RowName, selection: readonly ID[], f
     return { locked: heard.length === 1 };
   }
   return { locked };
+}
+
+/** The title that is seen on top at `frame`, of the tracks that can be worked on. */
+function titleAt(p: Project, frame: number): RowTargets {
+  const at = pictureFrame(p, frame);
+  const there = tracksOf(p)
+    .video.filter((t) => !t.hidden)
+    .flatMap((track) => {
+      const clip = clipAt(p, track.id, at);
+      return clip?.enabled && isTitle(clip) ? [{ track, clip }] : [];
+    });
+  const top = there.findLast(({ track }) => !track.locked);
+  return top ? { select: [top.clip.id] } : { locked: there.length > 0 };
 }

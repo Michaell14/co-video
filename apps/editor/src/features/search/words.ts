@@ -158,7 +158,9 @@ export const WORDS: Record<string, string> = {
   'cmd:trim-start': 'shorten, shorter, cut the beginning, remove the beginning, cut off the start',
   'cmd:trim-end': 'shorten, shorter, cut the end, remove the end, cut off the end',
   'cmd:edit-text':
-    'edit text, change text, font, typeface, wording, spelling, mistake in a title, text animation, animate text',
+    'edit text, change text, wording, spelling, mistake in a title, text animation, animate text',
+  'cmd:edit-letters':
+    'text style, text size, text colour, typeface, lettering, bold, italic, caption style, subtitle style, style captions, all captions, all subtitles',
   'cmd:ripple-delete': 'remove and close gap, delete and close, remove without gap, extract',
   'cmd:close-gap': 'remove gap, empty space, black gap, hole',
   'cmd:ripple-mode': 'close gaps automatically, what follows moves along, no gaps',

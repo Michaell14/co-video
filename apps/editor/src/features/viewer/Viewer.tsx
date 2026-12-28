@@ -28,9 +28,10 @@ import {
   useSessionMeta,
   useThrottledFrame,
 } from '../../session/hooks';
+import { pictureDrag, type PictureDrag } from '../../state/allCaptions';
 import { cmd } from '../../state/commands';
 import { keepMarks } from '../../state/keepMarks';
-import { beginGesture, setClipValues } from '../../state/props';
+import { beginGesture } from '../../state/props';
 import { saidIn } from '../../state/said';
 import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
@@ -272,6 +273,8 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const drag = useRef<{
     mode: DragMode;
     id: string;
+    /** What writes it: a caption can take the others of its track along. */
+    to: PictureDrag;
     startX: number;
     startY: number;
     x: number;
@@ -332,6 +335,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
     drag.current = {
       mode,
       id: layer.clip.id,
+      to: pictureDrag(session, layer.clip.id, useUI.getState().selection),
       startX: x,
       startY: y,
       x: layer.v.x,
@@ -395,7 +399,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
         else nx = d.x;
       }
       setGuides({ v: snapV, h: snapH });
-      setClipValues([d.id], { x: nx, y: ny });
+      d.to.set({ x: nx, y: ny });
     } else if (d.mode === 'rotate') {
       const angle = Math.atan2(y - d.py, x - d.px);
       d.rot += (angleStep(d.angle, angle) * 180) / Math.PI;
@@ -405,17 +409,14 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
       // still looks the same however it is counted, so it keeps to the range the inspector offers.
       const clip = project.clips[d.id];
       const deg = clip && hasKeyframes(clip, 'rotation') ? turned : wrapDegrees(turned);
-      setClipValues([d.id], { rotation: Math.round(deg * 10) / 10 });
+      d.to.set({ rotation: Math.round(deg * 10) / 10 });
     } else {
       const k = Math.max(0.01, Math.hypot(x - d.px, y - d.py) / d.dist);
       const r = (v: number) => Math.round(v * 1000) / 1000;
       if (d.mode === 'scale')
-        setClipValues(
-          [d.id],
-          e.shiftKey ? { scaleX: r(d.sx * k) } : { scaleX: r(d.sx * k), scaleY: r(d.sy * k) },
-        );
-      else if (d.mode === 'scale-x') setClipValues([d.id], { scaleX: r(d.sx * k) });
-      else setClipValues([d.id], { scaleY: r(d.sy * k) });
+        d.to.set(e.shiftKey ? { scaleX: r(d.sx * k) } : { scaleX: r(d.sx * k), scaleY: r(d.sy * k) });
+      else if (d.mode === 'scale-x') d.to.set({ scaleX: r(d.sx * k) });
+      else d.to.set({ scaleY: r(d.sy * k) });
     }
   };
 
@@ -425,6 +426,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
     (e.currentTarget as Element).releasePointerCapture(e.pointerId);
     drag.current = null;
     setGuides({ v: false, h: false });
+    d.to.end();
     if (d.click) useUI.getState().select(d.click.select === null ? [] : [d.click.select]);
   };
 

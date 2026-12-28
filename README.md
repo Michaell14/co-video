@@ -231,6 +231,11 @@ at the same time.
   that a file gives its captions are left out. They stay on the shots they are written to: a cut that
   closes takes along those it leaves nothing of, and says how many, and a shot at another speed with
   ripple editing on shows them for as long as its words take
+- **One look for all captions**: select one caption, and the inspector has the switch “All 124 captions”,
+  which is on. Font, size, colour, outline, box and place then change in every caption of the track, in one
+  step, and a drag in the picture takes them all along. The words and the times stay each caption’s own.
+  Several titles, shapes or solids are set together in the same way: select them, and what they differ in
+  stands there as “—” until you set it
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two

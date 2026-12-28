@@ -80,6 +80,18 @@ Did something go wrong? <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last step, a
 when you press it again (<kbd>Cmd</kbd>+<kbd>Z</kbd> on a Mac). You never have to save. Everything
 you do is kept in this browser.
 
+### When your film has captions
+
+**Bring them in.** Drop a subtitle file (`.srt` or `.vtt`) into the window. Every line becomes a title on a
+track called “Captions”.
+
+**Make them look the way you like.** Click one of them. On the right, under “Text”, the switch **All
+captions** is on. Choose a font, a size or a colour there, and all of them change. Under “Text style” you find
+the outline, the shadow and the box. To move them up or down, drag one in the picture: the others go along.
+Turn the switch off when only this one is to be different.
+
+### Where the rest is
+
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.
 **Back to projects** in that menu leads to the first page. All your projects are there. Press one to
 open it. The three dots in its corner are the menu of the project.

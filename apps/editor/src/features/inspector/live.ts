@@ -37,17 +37,20 @@ export function useLiveSelect<T>(select: (p: Project) => T): T {
   );
 }
 
-/** The clips with these ids that exist, as one array that stays the same while none of them changes. */
-export function useLiveClips(ids: readonly ID[]): Clip[] {
+/** The clips that `select` finds, as one array that stays the same while none of them changes. */
+export function useLiveList(select: (p: Project) => Clip[]): Clip[] {
   const last = useRef<Clip[]>([]);
   return useLiveSelect((p) => {
-    const found: Clip[] = [];
-    for (const id of ids) if (p.clips[id]) found.push(p.clips[id]);
+    const found = select(p);
     const same = found.length === last.current.length && found.every((c, i) => c === last.current[i]);
     if (!same) last.current = found;
     return last.current;
   });
 }
+
+/** The clips with these ids that exist, as one array that stays the same while none of them changes. */
+export const useLiveClips = (ids: readonly ID[]): Clip[] =>
+  useLiveList((p) => ids.map((id) => p.clips[id]).filter(Boolean));
 
 /**
  * Re-render as the playhead moves, at most `hz` times a second while it plays, for as long as
