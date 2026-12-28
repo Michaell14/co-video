@@ -44,6 +44,10 @@ const CONTACT_MS = 10_000;
 /** A server that has just failed to show who it is is not asked again by the next in line. */
 const FAILED_MS = 1000;
 
+/** What a server is called where nobody has said whose it is. `serverName.ts` knows more. */
+export const placeOf = ({ explicit }: { explicit: boolean }): string =>
+  explicit ? 'the computer this project is on' : 'the server';
+
 /** The server answered, and the answer was no. (A network failure is a plain `TypeError`.) */
 export class ApiError extends Error {
   constructor(
@@ -60,6 +64,10 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/** Said of an answer that has no words of the server's own. Its number would tell nobody anything. */
+const noAnswer = ({ explicit }: { explicit: boolean }): string =>
+  `The ${explicit ? 'computer this project is on' : 'server'} could not do this just now. Try again in a moment.`;
 
 /**
  * The server a project is on did not answer, or what answers there is not that server. A
@@ -396,7 +404,7 @@ export class Server {
       const body = await (this.explicit ? readJson(res, JSON_MAX) : res.json()).catch(() => null);
       const said = errorOf(body);
       if (said === null) this.lose();
-      const text = said ?? `Request failed (${res.status})`;
+      const text = said ?? noAnswer(this);
       throw new ApiError(this.explicit ? text.slice(0, ERROR_MAX) : text, res.status, said !== null);
     }
     return res;
@@ -521,7 +529,10 @@ export class Server {
       { headers: { Authorization: `Bearer ${token}` }, ...(signal && { signal }) },
       true,
     );
-    if (!res.ok) throw new Error(`Could not load version (${res.status})`);
+    if (!res.ok) {
+      const said = await errorIn(res);
+      throw new ApiError(said ?? noAnswer(this), res.status, said !== null);
+    }
     if (!this.explicit) return new Uint8Array(await res.arrayBuffer());
     const data = await readAtMost(res, VERSION_MAX).catch((err: unknown) => {
       throw this.interrupted(err, signal);

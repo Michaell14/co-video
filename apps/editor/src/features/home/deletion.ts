@@ -44,7 +44,7 @@ export function whyNotDeleted(err: unknown, { full, short }: ServerName): string
       return `${server} says that this project has already been deleted. You can still delete it from this device.`;
     if (err.status === 429)
       return `${server} has taken as many deletions from this address as it does in an hour. Nothing was deleted: try again later.`;
-    return `${server} could not delete the project (${err.status}). ${UNCHANGED} Try again.`;
+    return `${server} could not delete the project just now. ${UNCHANGED} Try again in a moment.`;
   }
   if (err instanceof Error && err.name === 'TimeoutError')
     return `${atStart(full)} did not answer in time, so the project may or may not be deleted there. ${UNCHANGED} Try again to make sure.`;

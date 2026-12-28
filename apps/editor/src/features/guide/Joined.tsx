@@ -1,9 +1,10 @@
 /** The row for whoever opens a project through somebody's link for the first time. */
 import { useEffect, useState } from 'react';
 import { isRandomUserName, type Role } from '@tandem/core';
-import { usePeers, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { usePeers, useProject, useServerName, useSession, useSessionMeta } from '../../session/hooks';
 import { UNNAMED } from '../../session/presence';
 import { typedName } from '../../session/registry';
+import { whyFailed } from '../../session/serverName';
 import { Button, TextField, toast } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { isPhone } from '../share/device';
@@ -47,6 +48,7 @@ function useSharedBy(): string | null {
 export function Joined({ role }: { role: Exclude<Role, 'owner'> }) {
   const session = useSession();
   const { user } = useSessionMeta();
+  const server = useServerName();
   const phone = isPhone();
   const project = useProject((p) => p.settings.name);
   const by = useSharedBy();
@@ -68,7 +70,9 @@ export function Joined({ role }: { role: Exclude<Role, 'owner'> }) {
 
   /** The address of the page has the key taken out of it by now, so it is asked for. */
   const send = (): void =>
-    void session.inviteLink(role).then(sendToMyself, (err) => toast((err as Error).message, 'error'));
+    void session
+      .inviteLink(role)
+      .then(sendToMyself, (err) => toast(whyFailed(err, server, 'Could not create a link'), 'error'));
 
   return (
     <section className="guiderow" aria-label="About this project" data-joined>

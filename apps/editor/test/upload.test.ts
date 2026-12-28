@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useServers } from '../../server/test/helpers';
 import type { Api, Project } from '../../server/test/helpers';
-import { MediaStore } from '../src/session/mediaStore';
+import { MediaStore, whyNotSent, whyNotTaken } from '../src/session/mediaStore';
 import type { MediaStatus, TransferResult } from '../src/session/mediaStore';
 
 // Every request carries as much as the last here. How that goes by the line is for `pace.test.ts`.
@@ -338,7 +338,7 @@ describe('uploading to the server', () => {
         ...full,
         `PUT ${size - rest}+${rest} -> 500`,
       ]);
-      expect(up.status()).toMatchObject({ uploading: null, transferError: 'Upload failed (500)' });
+      expect(up.status()).toMatchObject({ uploading: null, transferError: NOT_NOW });
       await expectNotServed(project, 'asset_stuck', size);
 
       // Nothing is left to send, and the asset is still not uploaded: the server has to be asked to
@@ -346,7 +346,7 @@ describe('uploading to the server', () => {
       up.log.length = 0;
       expect(await up.upload()).toBe('retry');
       expect(up.log).toEqual([`HEAD -> 200 offset ${size} complete 0`, `PUT ${size}+0 -> 500`]);
-      expect(up.status()).toMatchObject({ uploading: null, transferError: 'Upload failed (500)' });
+      expect(up.status()).toMatchObject({ uploading: null, transferError: NOT_NOW });
       await expectNotServed(project, 'asset_stuck', size);
       expect(failures()).toEqual(['EISDIR', 'EISDIR']);
 
@@ -641,6 +641,8 @@ const answer = (status: number, offset?: string | number, complete?: string): Re
   });
 const nothingStored = (): Response => answer(200, 0, '0');
 const ASKED = 'HEAD -> 200 offset 0 complete 0';
+/** Said of whatever the server could not do at the moment. */
+const NOT_NOW = 'The server could not take this file just now. It is tried again by itself';
 const NOT_UNDERSTOOD = 'Upload failed (answer not understood)';
 const LONGER = 'Upload failed (the server holds a longer file)';
 const NO_PROGRESS = 'Upload made no progress';
@@ -917,27 +919,45 @@ describe('uploading, and what an attempt leaves behind', () => {
   const TAKEN_WHOLE = 'PUT 0+1000 -> 204 offset 1000 complete 1';
 
   it.each([
-    [403, 'failed'],
-    [413, 'failed'],
-    [408, 'retry'],
-    [429, 'retry'],
-    [503, 'retry'],
-  ] as const)('ends as the answer %i calls for (%s), and runs anew the next time', async (status, result) => {
-    let refusing = true;
-    const up = await scripted(SIZE, nothingStored, () =>
-      refusing ? answer(status) : answer(204, SIZE, '1'),
-    );
+    [403, 'failed', 'The server does not take files with the link you have. Ask for one that lets you edit'],
+    [
+      413,
+      'failed',
+      'This file is larger than the server takes, so nobody else has it. Convert it to a smaller one and add that',
+    ],
+    [416, 'failed', 'The server did not take this file, so nobody else has it'],
+    [408, 'retry', NOT_NOW],
+    [429, 'retry', NOT_NOW],
+    [503, 'retry', NOT_NOW],
+  ] as const)(
+    'ends as the answer %i calls for (%s), and runs anew the next time',
+    async (status, result, said) => {
+      let refusing = true;
+      const up = await scripted(SIZE, nothingStored, () =>
+        refusing ? answer(status) : answer(204, SIZE, '1'),
+      );
 
-    expect(await up.upload()).toBe(result);
-    expect(up.log).toEqual([ASKED, `PUT 0+1000 -> ${status}`]);
-    expect(up.status()).toMatchObject({ uploading: null, transferError: `Upload failed (${status})` });
+      expect(await up.upload()).toBe(result);
+      expect(up.log).toEqual([ASKED, `PUT 0+1000 -> ${status}`]);
+      expect(up.status()).toMatchObject({ uploading: null, transferError: said });
 
-    // The queue tries again by itself, or the person asks for it: either way a new upload.
-    refusing = false;
-    up.log.length = 0;
-    expect(await up.upload()).toBe('done');
-    expect(up.log).toEqual([ASKED, TAKEN_WHOLE, 'uploaded']);
-    expect(up.status()).toMatchObject({ uploading: null, transferError: null });
+      // The queue tries again by itself, or the person asks for it: either way a new upload.
+      refusing = false;
+      up.log.length = 0;
+      expect(await up.upload()).toBe('done');
+      expect(up.log).toEqual([ASKED, TAKEN_WHOLE, 'uploaded']);
+      expect(up.status()).toMatchObject({ uploading: null, transferError: null });
+    },
+  );
+
+  it('has words for whatever a server can answer, for a file that goes there and for one that is to come', () => {
+    for (const place of ['the server', 'the computer this project is on'])
+      for (const say of [whyNotTaken, whyNotSent])
+        for (const status of [400, 401, 403, 404, 408, 410, 413, 416, 429, 500, 502, 503, 507, 530]) {
+          const words = say(status, place);
+          expect(words).toMatch(/^[A-Z][^0-9]+[^.]$/);
+          expect(words.toLowerCase()).toContain(place);
+        }
   });
 
   it('goes on trying while the disk of the server is full, and says that it is', async () => {
@@ -960,7 +980,7 @@ describe('uploading, and what an attempt leaves behind', () => {
     );
 
     expect(await up.upload()).toBe('retry');
-    expect(up.status().transferError).toBe('Upload failed (503)');
+    expect(up.status().transferError).toBe(NOT_NOW);
 
     // The file has got there by another way since, and the question alone ends the next attempt.
     complete = true;

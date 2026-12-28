@@ -817,7 +817,7 @@ test.describe('sharing and review', () => {
     await expect(save).toBeDisabled();
     await expect(listed.nth(1).getByRole('button', { name: 'Restore' })).toBeDisabled();
     loads.answer(500);
-    await expect(page.locator('.toast', { hasText: 'Could not load version (500)' })).toBeVisible();
+    await expect(page.locator('.toast', { hasText: /^The server could not do this just now/ })).toBeVisible();
     // Nothing happened, and the keyboard is where it was to ask again.
     await expect(restore).toBeFocused();
     await expect(restore).not.toHaveAttribute('aria-busy');
