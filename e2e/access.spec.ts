@@ -163,6 +163,7 @@ ${['Edit', 'Colour', 'Audio'].map((w) => `    - button "${w}"${w === workspace ?
       - textbox "Clip name"
       - textbox "Start": 00:00:00:00
       - textbox "Duration": 00:00:04:00
+      - heading "Arrange & Move" [level=3]
       - heading "Transform" [level=3]:
         - button "Transform" [expanded]
       - button "Reset transform"

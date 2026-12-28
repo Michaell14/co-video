@@ -477,6 +477,35 @@ test.describe('the panels of a phone', () => {
     expect(faults(errors)).toEqual([]);
   });
 
+  test('moves a picture slowly and puts it into a corner, with room for a finger', async ({ page }) => {
+    const errors = await start(page);
+    await page.evaluate(() => {
+      const t = (window as any).tandem;
+      const c: any = Object.values(t.session.store.get().clips).find((c: any) => c.name === 'aurora.mp4');
+      t.ui.getState().select([c.id]);
+    });
+    const lies = () =>
+      tandem(page, (t) => {
+        const c: any = Object.values(t.session.store.get().clips).find((c: any) => c.name === 'aurora.mp4');
+        return { x: c.x, y: c.y, moves: Object.keys(c.keyframes).length };
+      });
+    await dockTab(page, 'Inspector').tap();
+    await page.getByRole('button', { name: 'Arrange & Move' }).tap();
+    const ways = page.locator('.way');
+    await expect(ways).toHaveCount(9);
+    const small = await ways.evaluateAll((all) =>
+      all.map((e) => e.getBoundingClientRect()).filter((b) => b.width < 44 || b.height < 44),
+    );
+    expect(small).toEqual([]);
+    await ways.filter({ hasText: 'Zoom in' }).tap();
+    expect((await lies()).moves).toBe(4);
+    await ways.filter({ hasText: 'In the corner' }).tap();
+    await page.getByRole('button', { name: 'Top right' }).tap();
+    const { x, y, moves } = await lies();
+    expect(x > 0.2 && y < -0.2 && moves === 0).toBe(true);
+    expect(faults(errors)).toEqual([]);
+  });
+
   test('and its dialogs keep to the width of the screen, upright and sideways', async ({ page }) => {
     test.setTimeout(180_000);
     const errors = await start(page);

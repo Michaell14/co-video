@@ -36,6 +36,12 @@ export const ROWS = {
     has: isTitle,
     without: 'Select a title or a caption to choose how its words are shown.',
   },
+  arrange: {
+    section: 'arrange',
+    has: isFilm,
+    without: 'Select videos or pictures to arrange them on one screen.',
+  },
+  slow: { section: 'arrange', has: isFilm, without: 'Select a video or a picture to let it move slowly.' },
   scaleX: {
     section: 'transform',
     has: placed,

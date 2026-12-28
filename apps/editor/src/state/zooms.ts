@@ -3,18 +3,23 @@
  * screens call for them. The keyframes and the places are planned in `moves.ts` of packages/core.
  */
 import {
+  applyEdits,
   arrange,
+  arrangementOf,
   canMove,
   fpsOf,
   isZoomed,
   MOST_TOGETHER,
   slowMoves,
   SOFT,
+  standStill,
+  tracksOf,
   zoomBack,
   zoomTo,
   type ArrangeOptions,
   type Arrangement,
   type Clip,
+  type Edit,
   type ID,
   type Left,
   type MoveResult,
@@ -95,7 +100,7 @@ function zoom(s: WorkHost, id: ID, done: string, already: string, plan: (p: Proj
   };
 }
 
-const NO_PICTURE = 'Choose a video or a picture first.';
+export const NO_PICTURE = 'Choose a video or a picture first.';
 
 function whyNot(left: readonly Left[], already: string, short: string): string {
   if (left.some((l) => l.why === 'nothing to do')) return already;
@@ -134,6 +139,24 @@ export function slowMovesIn(s: WorkHost, ids: readonly ID[], kind: SlowMove, opt
   };
 }
 
+/** Let the pictures among `ids` stand still again: a slow move goes, and a zoom with it. */
+export function stillIn(s: WorkHost, ids: readonly ID[]): Worked {
+  const no = mayNot(s);
+  if (no) return not(no);
+  const r = standStill(s.store.get(), ids);
+  if (!r.edits.length) return not(whyNot(r.left, 'Nothing moves here.', NO_PICTURE));
+  if (!made(s, r.edits)) return not(TOOK_NOTHING);
+  const n = r.changed.length;
+  return {
+    done: true,
+    ids: r.changed,
+    said: sentences(
+      n === 1 ? 'The picture stands still again.' : `${n} pictures stand still again.`,
+      lockedStay(r.left.filter((l) => l.why === 'locked').length),
+    ),
+  };
+}
+
 const ARRANGED: Record<Arrangement, (n: number) => string> = {
   corner: (n) => (n === 1 ? 'The picture is in the corner now.' : `${n} pictures are in the corners now.`),
   beside: (n) => (n === 1 ? 'The picture has one side now.' : `${n} pictures are side by side now.`),
@@ -142,14 +165,16 @@ const ARRANGED: Record<Arrangement, (n: number) => string> = {
   whole: (n) => (n === 1 ? 'The picture fills the film again.' : `${n} pictures fill the film again.`),
 };
 
+export const tooManyFor = (how: Arrangement): string =>
+  `Choose up to ${MOST_TOGETHER + (how === 'corner' ? 1 : 0)} clips for one screen.`;
+
 /** Put the pictures among `ids` in a corner, side by side, one above the other or in four, or whole again. */
 export function arrangeIn(s: WorkHost, ids: readonly ID[], how: Arrangement, opts?: ArrangeOptions): Worked {
   const no = mayNot(s);
   if (no) return not(no);
   const p = s.store.get();
   const r = arrange(p, ids, how, opts);
-  if (r.tooMany)
-    return not(`Choose up to ${MOST_TOGETHER + (how === 'corner' ? 1 : 0)} clips for one screen.`);
+  if (r.tooMany) return not(tooManyFor(how));
   if (!r.edits.length) return not(r.left.some((l) => l.why === 'locked') ? LOCKED : NO_PICTURE);
   if (!made(s, r.edits)) return not(TOOK_NOTHING);
   const alone = r.uneven / fpsOf(p.settings);
@@ -158,7 +183,8 @@ export function arrangeIn(s: WorkHost, ids: readonly ID[], how: Arrangement, opt
     ids: r.changed,
     said: sentences(
       ARRANGED[how](r.changed.length),
-      r.moved.length > 0 && 'They begin together now.',
+      r.moved.length > 0 &&
+        (r.changed.length === 1 ? 'Both begin at the same time now.' : 'They begin together now.'),
       r.replaced.length > 0 && 'Moves that would lead a picture out of its place are gone.',
       r.straightened.length > 0 && 'A picture that was askew stands straight now.',
       alone >= 0.1 && `For ${some(Number(alone.toFixed(1)), 'second', 'seconds')} not all of them are there.`,
@@ -167,9 +193,42 @@ export function arrangeIn(s: WorkHost, ids: readonly ID[], how: Arrangement, opt
   };
 }
 
-/** Whether something can be arranged there: what decides whether it is offered. */
-export const canArrange = (p: Project, ids: readonly ID[]): boolean =>
-  ids.some((id) => {
-    const c = p.clips[id] as Clip | undefined;
-    return !!c && canMove(c) && !isLocked(p, c);
+/**
+ * Let pictures that share a screen change places: each goes where the next one is, and with one in a
+ * corner of another the small one is the large one then. Their order on the tracks says who is next.
+ */
+export function changePlacesIn(s: WorkHost, ids: readonly ID[]): Worked {
+  const no = mayNot(s);
+  if (no) return not(no);
+  const p = s.store.get();
+  const now = arrangementOf(p, ids);
+  if (!now || now.how === 'whole') return not('Arrange them on one screen first.');
+  const lanes = tracksOf(p).video.map((t) => t.id);
+  const order = ids
+    .filter((id) => canMoveIn(p, id))
+    .sort((a, b) => lanes.indexOf(p.clips[a].trackId) - lanes.indexOf(p.clips[b].trackId));
+  if (order.length < 2) return not(TWO_FIRST);
+  if (order.some((id) => isLocked(p, p.clips[id]))) return not(LOCKED);
+  const edits: Edit[] = [];
+  if (now.how === 'corner') {
+    order.push(order.shift()!);
+    edits.push(...arrange(p, order.slice(0, 1), 'whole').edits);
+  }
+  const r = arrange(applyEdits(p, edits), order, now.how, {
+    asGiven: true,
+    corner: now.corner,
+    first: now.first + 1,
   });
+  edits.push(...r.edits);
+  if (!r.edits.length || !made(s, edits)) return not(TOOK_NOTHING);
+  return {
+    done: true,
+    ids: order,
+    said: sentences(
+      'They have changed places.',
+      now.moving && 'Moves that would lead a picture out of its place are gone.',
+    ),
+  };
+}
+
+export const TWO_FIRST = 'Select two pictures or more first.';

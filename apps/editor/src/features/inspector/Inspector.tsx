@@ -149,6 +149,7 @@ import { endTogether, PictureTrouble } from './PictureTrouble';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
 import { LookSection } from './LookSection';
+import { MoveSection } from './MoveSection';
 import { ProjectSettingsForm } from './ProjectSettings';
 import { RampChips, RampGraph, type RampGraphHandle } from './RampGraph';
 import { chosen, shared } from './several';
@@ -341,6 +342,7 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       )}
       {shapes.length > 0 && <ShapeSection clips={shapes} />}
       {solids.length > 0 && <SolidSection clips={solids} />}
+      {media.length > 0 && <MoveSection clips={media} />}
       {placed.length > 0 && (
         <TransformSection clips={placed} settings={settings} title={sectionFor(along, 'Transform')} />
       )}

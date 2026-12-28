@@ -246,6 +246,12 @@ at the same time.
   larger and press `Enter`: from the playhead on the picture goes there in as many seconds as you say, and
   “Zoom back” ends it where you press it. The frame is drawn where the zoom really goes, says how many times
   as large it will be and when that can look soft, and goes on over the cuts of a recording
+- **Slow moves**: a video or a picture comes slowly closer, goes away or slides to one side for as long as
+  it is seen. Select a row of pictures, press one of them, and they go in turns: one closer, the next one
+  away. “Still” takes the move off again
+- **Several pictures on one screen**: select two to four and press “Side by side”, “Top to bottom” or “Four”,
+  or put one into a corner of the other. Those that lie one after the other begin together then, with their
+  sound, on tracks of their own. “Change places” lets them swap, and “Whole” ends it
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two

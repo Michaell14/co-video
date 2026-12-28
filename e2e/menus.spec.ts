@@ -255,7 +255,10 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
     'Original size',
     'Zoom in…',
     'Zoom back',
+    'Slow move…',
     'Mask…',
+    'In the corner',
+    'Whole again',
   ]);
   await close(page);
   await menuOf(page, 'film');

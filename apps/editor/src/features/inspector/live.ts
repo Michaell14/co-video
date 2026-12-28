@@ -37,6 +37,20 @@ export function useLiveSelect<T>(select: (p: Project) => T): T {
   );
 }
 
+/**
+ * What `select` works out of the project, as one object that stays the same while it says the same. For
+ * something small: it is compared by what is written in it.
+ */
+export function useLiveFact<T>(select: (p: Project) => T): T {
+  const last = useRef<{ says: string; fact: T } | null>(null);
+  return useLiveSelect((p) => {
+    const fact = select(p);
+    const says = JSON.stringify(fact);
+    if (last.current?.says !== says) last.current = { says, fact };
+    return last.current.fact;
+  });
+}
+
 /** The clips or tracks that `select` finds, as one array that stays the same while none of them changes. */
 export function useLiveList<T extends Clip | Track>(select: (p: Project) => T[]): T[] {
   const last = useRef<T[]>([]);

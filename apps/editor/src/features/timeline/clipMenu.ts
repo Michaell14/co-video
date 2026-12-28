@@ -21,13 +21,14 @@ import {
   type Project,
   type RampShape,
 } from '@tandem/core';
+import { ARRANGED_NAMES, picturesNow, waysFor, whyNotNow } from '../../state/arranging';
 import { partsInWords } from '../../state/attributes';
 import { cmd, frame, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
 import { driftOf } from '../../state/inSync';
 import { commit } from '../../state/props';
-import { startZoom, zoomBack } from '../../state/seeCommands';
+import { arrangeSelected, startZoom, zoomBack } from '../../state/seeCommands';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
@@ -177,11 +178,13 @@ function speed(c: Clip): MenuEntry[] {
  * How the picture lies in the film: how it fits, and what is done to it from there. What comes in later
  * about the picture of a clip goes in here.
  */
-function pictureIn(p: Project, c: Clip): MenuEntry[] {
+function pictureIn(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
   // It is about this clip, and about the frame that is on show.
   const at = frame();
   const elsewhere = !isAt(c, at) && NOT_ON_THIS;
   const locked = p.tracks[c.trackId]?.locked && LOCKED_TRACK;
+  // Several are arranged together, and the rest is about the one that was asked.
+  const pictures = picturesNow(p, [...new Set([c.id, ...selection])], at);
   return [
     { heading: 'Fit' },
     ...FIT_NAMES.map(({ value, label }) => ({
@@ -197,7 +200,15 @@ function pictureIn(p: Project, c: Clip): MenuEntry[] {
       off: locked || elsewhere || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
       onSelect: () => zoomBack(c.id),
     },
+    { label: 'Slow move…', onSelect: () => cmd.showRow('slow') },
     { label: 'Mask…', onSelect: () => cmd.showRow('mask') },
+    'separator',
+    { heading: 'Arrange' },
+    ...waysFor(pictures.ids.length).map((how) => ({
+      label: ARRANGED_NAMES[how],
+      off: whyNotNow(p, pictures, how),
+      onSelect: () => arrangeSelected(how),
+    })),
   ];
 }
 
@@ -311,7 +322,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     // there is for its picture stands in the inspector, as its menu has no row to spare.
     (c.type === 'video' || c.type === 'image') &&
       !isCompound(c) &&
-      edit({ label: 'Picture', items: () => pictureIn(p, c) }),
+      edit({ label: 'Picture', items: () => pictureIn(p, c, selection) }),
     !picture && edit({ label: 'Sound', items: () => sound(p, c, selection) }),
     picture &&
       edit({

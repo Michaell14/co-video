@@ -1,20 +1,22 @@
 /**
- * The commands that move pictures: zooming in on a place and back. They are part of `cmd`
- * (`commands.ts`), which spreads them in; what they do to the project is in `zooms.ts`.
+ * The commands that move pictures: zooming in on a place and back, slow moves, and several pictures on
+ * one screen. What they do to the project is in `zooms.ts`, and what is offered when in `zoomFrame.ts`
+ * and `arranging.ts`.
  */
-import type { ID } from '@tandem/core';
+import { arrangementOf, clipEnd, type Arrangement, type Corner, type ID, type SlowMove } from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
 import { toast } from '../ui/core';
 import { handFocus } from '../ui/layers';
 import { isPhone } from '../features/share/device';
+import { picturesNow, useArranging, whyNotSo } from './arranging';
 import { cmd, editing, frame } from './commands';
 import { sayDone } from './sayDone';
 import type { Command } from './shortcuts';
 import { useUI } from './ui';
 import type { Worked } from './works';
 import { arrives, FIRST_PLACE, useZoomFrame, zoomNow, type ZoomNow } from './zoomFrame';
-import { zoomBackIn, zoomToIn } from './zooms';
+import { arrangeIn, changePlacesIn, slowMovesIn, stillIn, zoomBackIn, zoomToIn } from './zooms';
 
 const ui = () => useUI.getState();
 export const ZOOM_NEEDS_ROOM = 'Zooming in on a place needs a larger screen.';
@@ -92,7 +94,119 @@ export function pressZoom(): void {
   else startZoom();
 }
 
+/** One notice at a time tells of the pictures that were moved or arranged: a press on the next way takes its place. */
+const ABOUT = 'arranging';
+
+/** Say what came of something that was done to several pictures, or why nothing did. */
+function tell(s: Session, r: Worked, play = false): void {
+  if (!r.done) {
+    if (r.said) toast(r.said, 'info', undefined, undefined, ABOUT);
+    return;
+  }
+  useArranging.setState({ used: true });
+  const clips = r.ids.map((id) => s.store.get().clips[id]).filter(Boolean);
+  const { player } = s;
+  // How a slow move looks is seen in the film only. It is offered and not simply played, because it takes
+  // as long as the pictures last.
+  const way = play &&
+    player &&
+    clips.length > 0 &&
+    !player.getState().playing && {
+      label: 'Play',
+      run: () => player.playWay(Math.min(...clips.map((c) => c.start)), Math.max(...clips.map(clipEnd)) - 1),
+    };
+  sayDone(s, r.said, 'success', way || undefined, ABOUT);
+}
+
+/** Arrange the selected pictures, or put them into `corner`. */
+export function arrangeSelected(how: Arrangement, corner?: Corner): void {
+  editing((s) => {
+    const p = s.store.get();
+    const now = picturesNow(p, ui().selection, frame(), s.getMeta());
+    const why = whyNotSo(now, how);
+    if (why) return void toast(why, 'info', undefined, undefined, ABOUT);
+    if (corner) useArranging.setState({ corner });
+    const is = arrangementOf(p, now.ids);
+    // What is so already takes no step of the history.
+    if (is?.how === how && !is.moving && (how !== 'corner' || !corner || is.corner === corner)) return;
+    leaveZoom();
+    tell(s, arrangeIn(s, now.ids, how, { corner: useArranging.getState().corner }));
+  });
+}
+
+/** Let the pictures that share the screen change places. */
+export function changePlaces(): void {
+  editing((s) =>
+    tell(s, changePlacesIn(s, picturesNow(s.store.get(), ui().selection, frame(), s.getMeta()).ids)),
+  );
+}
+
+/** Let the selected pictures move slowly, or with null stand still. */
+export function moveSlowly(kind: SlowMove | null): void {
+  editing((s) => {
+    const { ids, why } = picturesNow(s.store.get(), ui().selection, frame(), s.getMeta());
+    if (why) return void toast(why, 'info', undefined, undefined, ABOUT);
+    leaveZoom();
+    if (kind) tell(s, slowMovesIn(s, ids, kind, { turns: useArranging.getState().turns }), true);
+    else tell(s, stillIn(s, ids));
+  });
+}
+
 export const SEE_COMMANDS: Command[] = [
-  { id: 'zoom-place', title: 'Zoom in on a place in the picture', group: 'Picture', run: () => startZoom() },
-  { id: 'zoom-back', title: 'Zoom back out of the picture', group: 'Picture', run: () => zoomBack() },
+  { id: 'zoom-place', title: 'Zoom in on a place', group: 'Picture', run: () => startZoom() },
+  { id: 'zoom-back', title: 'Zoom back out', group: 'Picture', run: () => zoomBack() },
+  {
+    id: 'slow-move',
+    title: 'Let the selected pictures move slowly',
+    group: 'Picture',
+    run: () => cmd.showRow('slow'),
+  },
+  {
+    id: 'slow-in',
+    title: 'Slow zoom into the selected pictures',
+    group: 'Picture',
+    run: () => moveSlowly('in'),
+  },
+  {
+    id: 'slow-out',
+    title: 'Slow zoom out of the selected pictures',
+    group: 'Picture',
+    run: () => moveSlowly('out'),
+  },
+  {
+    id: 'arrange-corner',
+    title: 'Put the selected picture small in a corner',
+    group: 'Picture',
+    run: () => arrangeSelected('corner'),
+  },
+  {
+    id: 'arrange-beside',
+    title: 'Show the selected pictures side by side',
+    group: 'Picture',
+    run: () => arrangeSelected('beside'),
+  },
+  {
+    id: 'arrange-above',
+    title: 'Show the selected pictures one above the other',
+    group: 'Picture',
+    run: () => arrangeSelected('above'),
+  },
+  {
+    id: 'arrange-four',
+    title: 'Show four pictures at once',
+    group: 'Picture',
+    run: () => arrangeSelected('four'),
+  },
+  {
+    id: 'arrange-whole',
+    title: 'Show the selected pictures whole again',
+    group: 'Picture',
+    run: () => arrangeSelected('whole'),
+  },
+  {
+    id: 'arrange-change',
+    title: 'Let the arranged pictures change places',
+    group: 'Picture',
+    run: () => changePlaces(),
+  },
 ];

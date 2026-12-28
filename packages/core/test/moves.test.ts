@@ -4,6 +4,7 @@ import {
   SOFT,
   applyEdits,
   arrange,
+  arrangementOf,
   canMove,
   clipEnd,
   clipsOnTrack,
@@ -21,8 +22,11 @@ import {
   piecesAfter,
   placeWithin,
   poseAt,
+  slowMoveAmong,
+  slowMoveOf,
   slowMoves,
   splitClips,
+  standStill,
   tracksOf,
   zoomBack,
   zoomTo,
@@ -450,6 +454,48 @@ describe('slow moves', () => {
   });
 });
 
+describe('the slow move a clip has', () => {
+  it('is told by what is seen of it, and is none for a zoom and for a clip that stands still', () => {
+    const { p, id } = one();
+    expect(slowMoveOf(p.clips[id])).toBeNull();
+    for (const kind of ['in', 'out', 'left', 'right', 'up', 'down'] as const)
+      expect(slowMoveOf(applyEdits(p, slowMoves(p, [id], kind).edits).clips[id])).toBe(kind);
+    expect(slowMoveOf(zoomed(p, id, 20).clips[id])).toBeNull();
+    // A zoom to a point beside the middle goes sideways as well.
+    const aside = slowMoves(p, [id], 'in', { towards: { x: 0.9, y: 0.9 } });
+    expect(slowMoveOf(applyEdits(p, aside.edits).clips[id])).toBe('in');
+  });
+
+  it('is told for several clips together, in turns or all the same way', () => {
+    const f = fixture();
+    const a = addClip(f.p, f.v1.id, 0, 100);
+    const b = addClip(a.p, f.v1.id, 100, 100);
+    const c = addClip(b.p, f.v1.id, 200, 100);
+    const ids = [c.clip.id, a.clip.id, b.clip.id];
+    const p = c.p;
+    const given = (turns: boolean): Project => applyEdits(p, slowMoves(p, ids, 'left', { turns }).edits);
+    expect(slowMoveAmong(p, ids)).toBeNull();
+    expect(slowMoveAmong(given(true), ids)).toEqual({ kind: 'left', turns: true });
+    expect(slowMoveAmong(given(false), ids)).toEqual({ kind: 'left', turns: false });
+    // By itself the second one goes to the right, and one that was left out spoils the picture.
+    expect(slowMoveAmong(given(true), [b.clip.id])).toEqual({ kind: 'right', turns: true });
+    const some = applyEdits(p, slowMoves(p, ids.slice(1), 'left').edits);
+    expect(slowMoveAmong(some, ids)).toBeNull();
+  });
+
+  it('is taken off with every other move, and the clip lies as it did', () => {
+    const { p, id } = one({ x: 0.1 });
+    const own: Keyframe[] = [{ t: 0, v: 0.5, e: 'linear' }];
+    const q0 = applyEdits(p, [{ op: 'updateClip', id, patch: { keyframes: { opacity: own } } }]);
+    for (const q of [zoomed(q0, id, 20), applyEdits(q0, slowMoves(q0, [id], 'in').edits)]) {
+      const r = standStill(q, [id]);
+      expect(r).toMatchObject({ changed: [id], replaced: [id] });
+      expect(applyEdits(q, r.edits).clips[id]).toEqual(q0.clips[id]);
+    }
+    expect(standStill(q0, [id])).toMatchObject({ edits: [], left: [{ id, why: 'nothing to do' }] });
+  });
+});
+
 describe('an easing cut in two', () => {
   it('goes through the same values as before', () => {
     const all: Easing[] = [
@@ -614,5 +660,62 @@ describe('several clips on one screen', () => {
     ]);
     const q = applyEdits(early, arrange(early, ids, 'beside').edits);
     expect([picture(q, ids[1]).start, picture(q, sounds[1]).start]).toEqual([20, 0]);
+  });
+
+  it('changes who is large and who is small without a track being added each time', () => {
+    const { p, ids } = after();
+    let q = applyEdits(p, arrange(p, ids, 'corner').edits);
+    const tracks = tracksOf(q).video.length;
+    for (const order of [[ids[1], ids[0]], ids, [ids[1], ids[0]]]) {
+      const whole = applyEdits(q, arrange(q, [order[0]], 'whole').edits);
+      q = applyEdits(whole, arrange(whole, order, 'corner', { asGiven: true }).edits);
+      expect(order.map((id) => lane(q, id))).toEqual([0, 1]);
+      expect(arrangementOf(q, ids)).toMatchObject({ how: 'corner', corner: 'bottom-right' });
+      expect(tracksOf(q).video).toHaveLength(tracks);
+    }
+    // Where another clip lies in the way, the small one goes to a track above instead.
+    const [v1] = tracksOf(q).video;
+    const blocked = addClip(q, v1.id, 100, 100);
+    const long = applyEdits(blocked.p, [{ op: 'updateClip', id: ids[0], patch: { duration: 150 } }]);
+    const r = applyEdits(long, arrange(long, ids, 'corner', { asGiven: true }).edits);
+    expect(lane(r, ids[1])).toBeGreaterThan(lane(r, ids[0]));
+    expect(lane(r, ids[0])).toBe(1);
+  });
+
+  it('tells how clips are arranged, and in which order', () => {
+    const { p, v1, v2 } = fixture();
+    const a = addClip(p, v1.id, 0, 100);
+    const b = addClip(a.p, v2.id, 0, 100);
+    const ids = [b.clip.id, a.clip.id];
+    const q0 = b.p;
+    expect(arrangementOf(q0, ids)).toEqual({ how: 'whole', first: 0, moving: false });
+    for (const how of ['beside', 'above'] as const)
+      for (const first of [0, 1]) {
+        const q = applyEdits(q0, arrange(q0, ids, how, { first }).edits);
+        expect(arrangementOf(q, ids)).toEqual({ how, first, moving: false });
+        // A slow move leaves a picture where it lies, and arranging it again would end the move.
+        const moved = applyEdits(q, slowMoves(q, ids, 'in').edits);
+        expect(arrangementOf(moved, ids)).toEqual({ how, first, moving: true });
+      }
+    const four = applyEdits(q0, arrange(q0, ids, 'four', { first: 3 }).edits);
+    expect(arrangementOf(four, ids)).toMatchObject({ how: 'four', first: 3 });
+    for (const corner of ['bottom-right', 'top-left'] as const) {
+      const q = applyEdits(q0, arrange(q0, ids, 'corner', { corner }).edits);
+      expect(arrangementOf(q, ids)).toMatchObject({ how: 'corner', corner });
+      expect(arrangementOf(q, [b.clip.id])).toMatchObject({ how: 'corner', corner });
+      expect(arrangementOf(q, [a.clip.id])).toMatchObject({ how: 'whole' });
+    }
+    // Moved by hand it is none any more, and neither are two that are not seen together.
+    const beside = applyEdits(q0, arrange(q0, ids, 'beside').edits);
+    const by = applyEdits(beside, [{ op: 'updateClip', id: ids[0], patch: { x: 0.2 } }]);
+    expect(arrangementOf(by, ids)).toBeNull();
+    const later = applyEdits(beside, [{ op: 'updateClip', id: ids[0], patch: { start: 100 } }]);
+    expect(arrangementOf(later, ids)).toBeNull();
+  });
+
+  it('counts a picture on a blurred copy of itself as whole, and nothing that has no picture', () => {
+    const { p, id } = one({ fit: 'blur' });
+    expect(arrangementOf(p, [id])).toMatchObject({ how: 'whole' });
+    expect(arrangementOf(emptyProject(), ['gone'])).toBeNull();
   });
 });

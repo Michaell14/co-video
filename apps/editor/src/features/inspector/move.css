@@ -1,0 +1,135 @@
+/* The rows of the section "Arrange & Move" (MoveSection.tsx): drawings side by side, as in "Words". */
+.ways {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+.ways--arrange {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.way {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 3px 5px;
+  border-radius: var(--r-md);
+  color: var(--fg-2);
+  font-size: var(--text-2xs);
+  line-height: 1.2;
+  text-align: center;
+}
+.way:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+.way[aria-pressed='true'] {
+  background: var(--bg-4);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--fg-1);
+}
+.way:focus-visible {
+  box-shadow: var(--ring);
+}
+.way[aria-disabled='true'] {
+  opacity: 0.45;
+}
+.way__screen {
+  display: block;
+  width: 100%;
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.way__part {
+  fill: currentColor;
+  opacity: 0.75;
+}
+.way__view {
+  fill: currentColor;
+  opacity: 0.3;
+  transform-origin: 24px 13.5px;
+}
+.way__arrow {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Where the view begins, and where it goes while the pointer is on it. */
+.way__scene[data-goes='out'] .way__view {
+  transform: scale(1.35);
+}
+.way__scene[data-goes='left'] .way__view {
+  transform: translateX(5px);
+}
+.way__scene[data-goes='right'] .way__view {
+  transform: translateX(-5px);
+}
+.way__scene[data-goes='up'] .way__view {
+  transform: translateY(3px);
+}
+.way__scene[data-goes='down'] .way__view {
+  transform: translateY(-3px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .way:is(:hover, :focus-visible) .way__view {
+    transition: transform 1.6s linear;
+  }
+  .way:is(:hover, :focus-visible) [data-goes='in'] .way__view {
+    transform: scale(1.35);
+  }
+  .way:is(:hover, :focus-visible) [data-goes='out'] .way__view {
+    transform: none;
+  }
+  .way:is(:hover, :focus-visible) [data-goes='left'] .way__view {
+    transform: translateX(-5px);
+  }
+  .way:is(:hover, :focus-visible) [data-goes='right'] .way__view {
+    transform: translateX(5px);
+  }
+  .way:is(:hover, :focus-visible) [data-goes='up'] .way__view {
+    transform: translateY(-3px);
+  }
+  .way:is(:hover, :focus-visible) [data-goes='down'] .way__view {
+    transform: translateY(3px);
+  }
+}
+/* The four corners, each as the screen with the small picture in it. */
+.corners {
+  display: flex;
+  gap: 4px;
+}
+.corners__at {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  padding: 3px;
+  border-radius: var(--r-md);
+  color: var(--fg-2);
+}
+.corners__at:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+.corners__at[aria-pressed='true'] {
+  background: var(--bg-4);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--fg-1);
+}
+.corners__at:focus-visible {
+  box-shadow: var(--ring);
+}
+[data-phone] .way {
+  padding-bottom: 8px;
+}
+[data-phone] .corners__at {
+  width: 56px;
+  min-height: 44px;
+}
+[data-phone] .ways__change {
+  min-height: 44px;
+}

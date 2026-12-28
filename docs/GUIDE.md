@@ -111,6 +111,14 @@ appears. Drag it onto what you want to see larger, pull a corner to make it smal
 **Zoom here**. The film plays the way there once. Go to where it is to end and press the same button, which
 says **Zoom back** now. Far in, a picture gets soft: the frame says when.
 
+**Bring photos to life.** Click a photo or a video. On the right, open **Arrange & Move** and press **Zoom in**
+under “Slow move”. It comes closer for as long as it is seen. Select several photos first (hold
+<kbd>Shift</kbd>) and they take turns: one comes closer, the next one goes away. **Still** ends it.
+
+**Two films on one screen.** Select both, one after the other or one above the other, and press **Side by
+side**, **Top to bottom** or **In the corner** under “Arrange”. For the corner there are four to choose from,
+and **Change places** makes the small one the large one. Up to four fit on one screen. **Whole** ends it.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

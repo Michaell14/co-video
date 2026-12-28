@@ -250,13 +250,23 @@ export const WORDS: Record<string, string> = {
   'cmd:fit-all-blur':
     'blurred background, blur background, black bars, remove bars, whole project, background',
   'cmd:zoom-place':
-    'punch in, zoom effect, close up, magnify, magnifying glass, enlarge, ken burns, pan and zoom, crop in, push in, focus on, make a part larger, screen recording',
+    'punch in, zoom effect, close up, magnify, magnifying glass, enlarge, pan and zoom, crop in, push in, focus on, make a part larger, screen recording',
   'cmd:zoom-back': 'zoom out, punch out, pull out, end the zoom, whole picture again',
-  'cmd:edit-size':
-    'scale, bigger, larger, smaller, enlarge, shrink, resize, picture in picture, pip, split screen, side by side, slow zoom',
+  'cmd:slow-move':
+    'ken burns, slide, pan, left, right, up, down, photo animation, animate photos, slideshow, camera move, still',
+  'cmd:slow-in': 'ken burns, push in, move in, closer, photo animation, animate',
+  'cmd:slow-out': 'ken burns, pull out, move away, photo animation, animate',
+  'cmd:arrange-corner':
+    'picture in picture, pip, face cam, facecam, webcam, reaction, overlay, inset, talking head, gaming',
+  'cmd:arrange-beside':
+    'split screen, two up, duet, collage, before and after, comparison, compare, left and right',
+  'cmd:arrange-above': 'split screen, top and bottom, duet, collage, stacked, reaction, rows',
+  'cmd:arrange-four': 'split screen, one screen, grid, collage, quad, quarters, 2x2, multi',
+  'cmd:arrange-whole': 'full screen, full frame, fill the frame, end the split screen, reset',
+  'cmd:arrange-change': 'swap, switch, exchange, other way round, order',
+  'cmd:edit-size': 'scale, bigger, larger, smaller, enlarge, shrink, resize',
   'cmd:edit-rotation': 'turn, tilt, straighten, level, upside down, sideways, angle',
-  'cmd:edit-position':
-    'position, place, left, right, up, down, centre, x and y, offset, split screen, side by side',
+  'cmd:edit-position': 'position, place, left, right, up, down, centre, x and y, offset',
   'cmd:edit-flip': 'mirror, mirrored, back to front, horizontally, vertically, reflect',
   'cmd:edit-blend':
     'blend mode, blending, screen, multiply, overlay, lighten, darken, add light, remove black, remove white, double exposure',

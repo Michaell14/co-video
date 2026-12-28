@@ -124,6 +124,9 @@ one: `movesOf` reads the moves off the keyframes, and what somebody changes by h
   above `SOFT` the editor can say so.
 - `arrange` puts clips in a corner, side by side, one above the other or in four, on the tracks that
   takes. Clips that are not seen together start together. A crop that somebody made is kept.
+- What is chosen in the section “Arrange & Move” is read off the clips as well: `arrangementOf` compares
+  how each lies with where `arrange` would put it, and `slowMoveAmong` tells a slow move by its two linear
+  keyframes. So it is right after an undo, after somebody else's work, and for what was set by hand.
 
 In the editor `state/zooms.ts` is what a screen calls for these, `state/hiding.ts` for hidden areas and
 `state/spokenWords.ts` for words as they are spoken. Each call makes one step of the project as it is by
