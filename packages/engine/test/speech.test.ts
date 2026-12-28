@@ -177,6 +177,19 @@ describe('listening for somebody who speaks', () => {
     expect(finder.known('a')).toBeNull();
   });
 
+  it('does not wait for a server that does not answer once the file is given up', async () => {
+    for (const id of ['a', 'b']) files[id] = { parts: [{ at: 0, x: talk(1, [[0.2, 0.8]]) }] };
+    const open = vi.fn((id: string) => (id === 'a' ? new Promise(() => {}) : library.open(id)));
+    const finder = new SpeechFinder({ patience: null, open } as unknown as MediaLibrary);
+    finder.of('a');
+    const other = finder.ready(['b']);
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    finder.leave(['a']);
+    await other;
+    expect(finder.known('b')).toHaveLength(1);
+    expect(finder.known('a')).toBeNull();
+  }, 5000);
+
   it('counts from where the media begins, and keeps the places behind a gap and a change of the decoder', async () => {
     files.a = {
       start: 0.5,

@@ -21,7 +21,7 @@ import {
   type SoundPrint,
   matchOf,
 } from './align';
-import { Patiently } from './graph';
+import { Patiently, unlessAborted } from './graph';
 import { type EarAnswer, type EarAsk, type EarJob, Hands } from './hands';
 import type { Sounding } from './retimed';
 import { Sound, soundEnd } from './sound';
@@ -266,7 +266,8 @@ async function withWorks<T>(signal: AbortSignal | undefined, work: (works: Works
     const stop = (): void => works.close(signal!.reason);
     signal?.addEventListener('abort', stop);
     try {
-      return await work(works);
+      // What it waits for can be a server that does not answer: nobody who has given it up waits with it.
+      return await unlessAborted(work(works), signal);
     } catch (err) {
       if (again || !(err instanceof WorkerLost)) throw err;
     } finally {

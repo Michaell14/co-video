@@ -18,7 +18,7 @@ import {
 } from '@tandem/core';
 import type { MediaLibrary } from '../media/library';
 import { pageTurn } from '../turn';
-import { Patiently } from './graph';
+import { Patiently, unlessAborted } from './graph';
 import { type NoisePlace, type NoisePrint, type Quiet, quietOf } from './noise';
 import { PrintWorks } from './prints';
 import type { Sounding } from './retimed';
@@ -249,15 +249,18 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     // Whoever asked goes on first: it may ask for more in the same breath.
     await Promise.resolve();
     for (let id = this.first(); id !== undefined; id = this.first()) {
-      let left = false;
-      const stopped = (): boolean => left || this.disposed;
+      const given = new AbortController();
+      const stopped = (): boolean => given.signal.aborted || this.disposed;
       this.gone = () => {
-        left = true;
+        given.abort();
         this.works?.close();
       };
+      // What is given up can hang on a server that does not answer: those behind it do not wait with it.
+      const orGone = <T>(listening: Promise<T>): Promise<T | null> =>
+        unlessAborted(listening, given.signal).catch(() => null);
       let spans = this.known(id);
       if (!spans) {
-        const heard = await this.listen(id, stopped);
+        const heard = await orGone(this.listen(id, stopped));
         if (this.disposed) break;
         // It changed in the meantime: once more.
         if (!heard) continue;
@@ -269,7 +272,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         this.part = SPEECH_PART;
         this.version++;
         this.tell(true);
-        const print = await this.listenToNoise(id, spans, stopped);
+        const print = await orGone(this.listenToNoise(id, spans, stopped));
         if (this.disposed) break;
         if (!print) continue;
         this.prints.set(id, print);
@@ -434,7 +437,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
       return nothing(true);
     } finally {
       works.close();
-      this.works = null;
+      if (this.works === works) this.works = null;
     }
   }
 }

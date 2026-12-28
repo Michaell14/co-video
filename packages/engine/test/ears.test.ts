@@ -287,6 +287,15 @@ describe('finding the beats of a file', () => {
     expect(await findBeats(library, 'gone')).toEqual({ beats: null, why: 'missing' });
   });
 
+  it('is given up at once while the server with the file does not answer, and so is lining up', async () => {
+    const slow = { ...library, open: () => new Promise(() => {}) } as unknown as MediaLibrary;
+    const giving = new AbortController();
+    const { signal } = giving;
+    const both = [findBeats(slow, 'song', { signal }), alignFiles(slow, ['first', 'third'], { signal })];
+    setTimeout(() => giving.abort('enough'), 5);
+    for (const one of both) await expect(one).rejects.toBe('enough');
+  }, 5000);
+
   it('is given up at once, with the reason, in the middle of the file', async () => {
     const giving = new AbortController();
     let blocks = 0;
