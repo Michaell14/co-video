@@ -115,13 +115,16 @@ function endSitting(): void {
 /** Take the line away. What is certain and what is not is still known if it is asked for again. */
 export const closeCaptionBar = (): void => useCaptionBar.setState({ mode: null, tapping: null });
 
-/** The end of tapping along: back to those that are still to be checked, if there are any. */
+/** The end of tapping along: back to those that are still to be checked, if there are any, and to the one that was looked at. */
 export const endTapping = (p: Project): void =>
-  useCaptionBar.setState((now) => ({
-    mode: toCheck(p, now).length ? 'check' : null,
-    tapping: null,
-    at: null,
-  }));
+  useCaptionBar.setState((now) => {
+    const left = toCheck(p, now);
+    return {
+      mode: left.length ? 'check' : null,
+      tapping: null,
+      at: left.some((c) => c.id === now.at) ? now.at : null,
+    };
+  });
 
 /** The captions on a track, in order. */
 export const captionsOn = (p: Project, track: ID): Clip[] =>

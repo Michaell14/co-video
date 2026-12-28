@@ -296,7 +296,7 @@ export async function tapCaptions(id?: ID): Promise<void> {
   const along = tapAlong(s, { track: trackId, tracks, frame: start });
   cmd.closeSource();
   ui().clearSelection();
-  useCaptionBar.setState({ mode: 'tap', at: null, tapping: { along, presses: [], slow: false } });
+  useCaptionBar.setState({ mode: 'tap', tapping: { along, presses: [], slow: false } });
   cmd.seek(before(s, start));
   s.player.play();
 }
@@ -382,7 +382,7 @@ export function leaveTapping(): void {
   if (!n) return;
   const again = (): void => {
     if (currentSession() !== s || bar().track !== track) return;
-    useCaptionBar.setState({ mode: 'tap', at: null, tapping });
+    useCaptionBar.setState({ mode: 'tap', tapping });
     cmd.seek(before(s, tapping.presses[n - 1]));
   };
   toast(

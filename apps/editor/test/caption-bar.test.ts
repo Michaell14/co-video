@@ -79,10 +79,13 @@ describe('the captions that are still to be checked', () => {
 
   it('are gone through again after tapping along, if there are any left', () => {
     const at = sitting();
-    useCaptionBar.setState({ mode: 'tap' });
+    useCaptionBar.setState({ mode: 'tap', at: 'c2' });
     endTapping(at.store.get());
-    expect(useCaptionBar.getState().mode).toBe('check');
+    // Back to the one that was looked at, as long as it is still in doubt.
+    expect(useCaptionBar.getState()).toMatchObject({ mode: 'check', at: 'c2' });
     put(at.s, 'c2');
+    endTapping(at.store.get());
+    expect(useCaptionBar.getState()).toMatchObject({ mode: 'check', at: null });
     put(at.s, 'c4');
     endTapping(at.store.get());
     expect(useCaptionBar.getState().mode).toBeNull();
