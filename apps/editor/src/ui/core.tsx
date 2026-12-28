@@ -22,6 +22,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { isPhone } from '../features/share/device';
 import { ariaKeys } from '../state/keys';
 import { useDrag } from './dnd';
+import { watchHolds } from './hold';
 import {
   focusables,
   handFocus,
@@ -1834,8 +1835,10 @@ export function ContextMenuLayer() {
   const [state, setState] = useState<{ x: number; y: number; items: MenuEntry[] } | null>(null);
   useEffect(() => {
     openCtx = setState;
+    const unwatch = watchHolds();
     return () => {
       openCtx = () => {};
+      unwatch();
     };
   }, []);
   const close = useCallback(() => setState(null), []);

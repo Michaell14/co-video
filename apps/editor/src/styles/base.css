@@ -44,6 +44,8 @@ body {
   overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
+  /* An iPhone offers to save the picture that a finger rests on. Here that opens a menu. */
+  -webkit-touch-callout: none;
 }
 
 button,
@@ -77,6 +79,7 @@ textarea {
 
 a {
   color: inherit;
+  -webkit-touch-callout: default;
 }
 
 ::selection {

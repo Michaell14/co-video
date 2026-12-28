@@ -541,6 +541,150 @@ test.describe('several clips on a tablet', () => {
   });
 });
 
+/**
+ * An iPhone sends no `contextmenu`, and neither does the browser of these tests to a page that is touched. So
+ * whatever opens here would open there.
+ */
+test.describe('a finger that rests', () => {
+  /** Hold what `at` finds until its menu is there, which stays when the finger is lifted. */
+  async function holds(page: Page, at: Locator, place?: Point): Promise<Locator> {
+    const finger = await fingers(page);
+    const menu = page.getByRole('menu');
+    await expect(menu).toHaveCount(0);
+    const { x, y, width, height } = (await at.boundingBox())!;
+    await finger.down(place ? [x + place[0], y + place[1]] : [x + width / 2, y + height / 2]);
+    await expect(menu).toHaveCount(1);
+    await finger.up();
+    await page.waitForTimeout(300);
+    await expect(menu).toHaveCount(1);
+    return menu;
+  }
+  const away = async (page: Page) => {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+
+  test.describe('on a tablet', () => {
+    test.use(TABLET);
+
+    test('opens every menu that the right button of a mouse opens', async ({ page }) => {
+      const errors = trackErrors(page);
+      await interview(page, quietFile().file);
+      const starts = await film(page);
+
+      const tile = page.locator('.asset', { hasText: 'testsrc-long.mp4' });
+      await expect((await holds(page, tile, [30, 40])).getByRole('menuitem').first()).toHaveText(
+        'Add to timeline',
+      );
+      await away(page);
+      // The file is still in its place, and neither opened nor in the hand of anybody.
+      await expect(page.locator('.source__screen')).toHaveCount(0);
+      await expect(page.locator('.drag-ghost')).toHaveCount(0);
+
+      const head = page.getByRole('group', { name: 'Track A1 Voice' });
+      await holds(page, head, [60, 12]);
+      await expect(menuEntry(page, 'Rename')).toBeVisible();
+      await away(page);
+      await holds(page, page.locator('.ruler'), [300, 14]);
+      // In the menu there is none to ask for, and a row that is pressed slowly is pressed.
+      const row = (await menuEntry(page, 'Add marker here').boundingBox())!;
+      const finger = await fingers(page);
+      await finger.down([row.x + 30, row.y + 10]);
+      await page.waitForTimeout(700);
+      await finger.up();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      const marks = () => tandem(page, (t) => Object.keys(t.session.store.get().markers).length);
+      await expect.poll(marks).toBe(1);
+
+      // On a button it is not a press of that button.
+      await tandem(page, (t) => t.ui.getState().select(['v1']));
+      const mark = page.getByRole('button', { name: 'Toggle keyframe for Rotation' });
+      await holds(page, mark);
+      await expect(menuEntry(page, 'Linear')).toBeVisible();
+      await away(page);
+      await expect(mark).toHaveAttribute('data-animated', 'false');
+
+      // Nor does the level go where the finger rested.
+      await tandem(page, (t) => t.cmd.openWorkspace('audio'));
+      const fader = page.locator('.strip .fader').first();
+      const sounds = () => tandem(page, (t) => JSON.stringify(t.session.store.get().tracks));
+      const before = await sounds();
+      await holds(page, fader, [20, 40]);
+      await expect(menuEntry(page, /volume point/).first()).toBeVisible();
+      await away(page);
+      expect(await sounds()).toBe(before);
+      const { x, y } = (await fader.boundingBox())!;
+      // Later than a double-click, which would put it back to 0 dB.
+      await page.waitForTimeout(400);
+      await finger.tap([x + 20, y + 40]);
+      await expect.poll(sounds).not.toBe(before);
+      expect(await film(page)).toEqual(starts);
+
+      // A card of a project on the first page.
+      await page.goto('/');
+      await holds(page, page.locator('.pcard').first());
+      await expect(menuEntry(page, 'Duplicate')).toBeVisible();
+      await away(page);
+      await expect(page).toHaveURL(/\/$/);
+      expect(faults(errors)).toEqual([]);
+    });
+  });
+
+  test.describe('on a phone', () => {
+    test.use(PHONE);
+
+    test('opens one menu, also where the phone says by itself that it rests', async ({ page }) => {
+      await start(page);
+      await dockTab(page, 'Library').tap();
+      const tile = page.locator('.asset', { hasText: 'aurora.mp4' });
+      const { x, y } = (await tile.boundingBox())!;
+      const at: Point = [x + 30, y + 40];
+      /** What a phone sends that is not one of Apple. */
+      const says = () =>
+        page.evaluate(([x, y]) => {
+          const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch' };
+          return document.elementFromPoint(x, y)!.dispatchEvent(new PointerEvent('contextmenu', init));
+        }, at);
+      const finger = await fingers(page);
+      const menu = page.getByRole('menu');
+      await finger.down(at);
+      await page.waitForTimeout(200);
+      expect(await says()).toBe(false);
+      await expect(menu).toHaveCount(1);
+      await page.waitForTimeout(500);
+      await finger.up();
+      await expect(menu).toHaveCount(1);
+      await expect(menuEntry(page, 'Add to timeline')).toBeVisible();
+      await away(page);
+      // Others say it as the finger is lifted, when the menu is there already.
+      await holds(page, tile, [30, 40]);
+      await says();
+      await expect(menu).toHaveCount(1);
+      await away(page);
+    });
+
+    test('is not one that looks through the library', async ({ page }) => {
+      await start(page);
+      const finger = await fingers(page);
+      await tandem(page, (t) => t.ui.getState().select([]));
+      await dockTab(page, 'Library').tap();
+      await page.getByRole('tab', { name: 'Effects' }).tap();
+      const tile = page.locator('.dock__body [data-tile]').first();
+      const { x, y, width, height } = (await tile.boundingBox())!;
+      const from: Point = [x + width / 2, y + height / 2];
+      await finger.drag(from, [0, -90]);
+      // Nothing hangs at the finger, and the next tap is not where something is dropped.
+      await expect(page.locator('.drag-ghost')).toHaveCount(0);
+      const whole = await tandem(page, (t) => JSON.stringify(t.session.store.get().clips));
+      await dockTab(page, 'Timeline').tap();
+      await finger.tap(await on(page, 'fractal.mp4'));
+      await expect.poll(() => selected(page)).toEqual(['fractal.mp4']);
+      expect(await tandem(page, (t) => JSON.stringify(t.session.store.get().clips))).toBe(whole);
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    });
+  });
+});
+
 test.describe('the panels of a phone', () => {
   test.use(PHONE);
 

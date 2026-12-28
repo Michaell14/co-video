@@ -331,7 +331,7 @@ If the link lets you change things, you can cut the film in **Timeline**:
   longer or shorter.
 - **Hold longer** for everything else there is to do with it. For more than one clip, choose **Select
   several** there: each tap then adds a clip or takes it away, until you press **Done**.
-- To add a file, press its **+** in **Library**.
+- To add a file, press its **+** in **Library**. Hold a file to see what else there is to do with it.
 
 Colour, sound and export need a computer. Nobody has tried this on a real phone yet.
 

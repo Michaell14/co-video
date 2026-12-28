@@ -1920,7 +1920,10 @@ the device still is not there when the recording runs, the picture does not wait
   moves the view, a tap is a click, and a finger that has rested on a selected clip is let through, so
   that from there on it is the same drag as that of a mouse, with the same snapping and the same step of
   undo. A finger has no key to hold: `Select several` in the menu of a held clip makes every press a
-  click with Shift for as long as something is selected (`state/selecting.ts`). Full screen is the
+  click with Shift for as long as something is selected (`state/selecting.ts`). Safari on an iPhone never
+  sends a `contextmenu`, so `ui/hold.ts` makes one for a finger that rests, wherever it does: whoever has
+  a menu offers it from `onContextMenu` alone, and what the press had begun hears a `pointercancel`. A drag
+  or a control that acts on `pointerdown` has to give back there what it did. Full screen is the
   picture alone on the page (`alone` in `state/ui.ts`), because an iPhone has no other.
 - **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
   one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,

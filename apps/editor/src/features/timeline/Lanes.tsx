@@ -135,7 +135,8 @@ import { whyNoEdit } from '../../state/why';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { CARRIED_BELOW, insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { bringFocus } from '../../ui/focus';
-import { isTextEntry, lastPointer, usingKeyboard } from '../../ui/layers';
+import { byFinger } from '../../ui/hold';
+import { isTextEntry, usingKeyboard } from '../../ui/layers';
 import {
   faultChip,
   pictureLossChip,
@@ -2512,7 +2513,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     pointerType: 'touch',
     currentTarget: ref.current!,
   });
-  useTouch(ref, {
+  const askedByFinger = useTouch(ref, {
     // The volume line of a track lies open to a finger where somebody has asked for it.
     passes: (at) => !!lineUnder({ ...at, shiftKey: false }, true),
     holdable: (at) => {
@@ -2586,8 +2587,14 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
         else if (clip.seqId != null) cmd.openCompound(clip.id);
       }}
       onContextMenu={(e) => {
-        // A finger that rests has the menu from `touch.ts`, on phones that send this and on those that do not.
-        if (e.button === 2 && lastPointer() === 'touch') return void e.preventDefault();
+        // A finger that rests covers the small things on a clip. Only a point of a volume line has a menu for it.
+        if (byFinger(e.nativeEvent) && !lineUnder(e, true)?.hit.key) {
+          const { target, clientX, clientY } = e;
+          const onLine = drag.current?.kind === 'line' && !drag.current.moved;
+          if (onLine) offer(e, under({ target, clientX, clientY, pointerType: 'touch' })?.id, true);
+          else if (askedByFinger.current() || e.isTrusted) e.preventDefault();
+          return;
+        }
         const clipEl = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]');
         const { pointerType } = e.nativeEvent as PointerEvent;
         const id = under({ target: e.target, clientX: e.clientX, clientY: e.clientY, pointerType })?.id;
@@ -2597,7 +2604,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           openClipMenu(clipEl, id);
           return;
         }
-        const line = lineUnder(e);
+        const line = lineUnder(e, byFinger(e.nativeEvent));
         if (line?.hit.key) {
           const { track, hit } = line;
           const { t } = line.hit.key;
