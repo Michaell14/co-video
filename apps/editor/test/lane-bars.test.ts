@@ -11,6 +11,7 @@ import {
   type Edit,
   type Project,
 } from '@tandem/core';
+import { onContrast } from '../src/features/timeline/canvasTheme';
 import { barFaults, type BarMarks } from '../src/features/timeline/laneBars';
 import { LanePainter, type LanePicture } from '../src/features/timeline/lanePainter';
 import { isBar } from '../src/features/timeline/layout';
@@ -73,7 +74,7 @@ const shapes = (drawn: Drawn[], color: RegExp, call = 'fillRect'): string[] =>
 const BODY = /barBase|--bg-3/;
 const BLUE_STRIP = /rgba\(0, 0, 158, 1\)/;
 
-beforeEach(stubPage);
+beforeEach(() => stubPage());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('a clip too narrow for an element', () => {
@@ -197,6 +198,40 @@ describe('a clip too narrow for an element', () => {
   });
 });
 
+describe('a contrast theme', () => {
+  it('gives every narrow clip an edge, and says of the lanes that they are to be painted anew', () => {
+    const p = film(
+      ...[0, 10, 20, 40].map((start) => put(`c${start}`, 'video', 'v1', start)),
+      put('wide', 'video', 'v1', 60, { duration: 30 }),
+    );
+    const EDGE = /--tl-bar-edge/;
+    expect(shapes(painted(p, 2).on.drawn, EDGE, 'strokeRect')).toEqual([]);
+
+    let switched = (): void => {};
+    const theme = {
+      addEventListener: (_: string, fn: () => void) => (switched = fn),
+      removeEventListener() {},
+    };
+    vi.stubGlobal('matchMedia', () => theme);
+    const again = vi.fn();
+    const off = onContrast(again);
+    stubPage(true);
+    switched();
+    expect(again).toHaveBeenCalledTimes(1);
+    const { on } = painted(p, 2, { selected: new Set(['c0']) });
+    // Those that touch are one shape, and one that is too narrow for two lines is one.
+    expect(shapes(on.drawn, EDGE, 'strokeRect')).toEqual(['0.5-5.5 0.5+63', '12.5-16.5 0.5+63']);
+    expect(shapes(on.drawn, EDGE)).toEqual(['8-10 0+64']);
+    // The colour that marks can be as dark as the lane. The other one goes along with it.
+    expect(shapes(on.drawn, /--tl-bar-selected-edge/)).toEqual(['0-2 0+64']);
+
+    stubPage();
+    switched();
+    expect(shapes(painted(p, 2).on.drawn, EDGE, 'strokeRect')).toEqual([]);
+    off();
+  });
+});
+
 describe('what is marked on bars', () => {
   const p = film(...Array.from({ length: 40 }, (_, i) => put(`c${i}`, 'video', 'v1', i * 10)));
 
@@ -205,13 +240,13 @@ describe('what is marked on bars', () => {
     const peers = new Map([['c5', { color: '#ff00ff' }]]);
     const { on } = painted(p, 2, { selected, peers });
     // Six pixels wide: an outline and a wash. Two: filled.
-    expect(shapes(on.drawn, /--fg-1/, 'strokeRect')).toEqual(['0.75-5.25 0.75+62.5']);
-    expect(shapes(on.drawn, /--fg-1/)).toEqual(['0-6 0+64', '20-22 0+64']);
+    expect(shapes(on.drawn, /--tl-bar-selected/, 'strokeRect')).toEqual(['0.75-5.25 0.75+62.5']);
+    expect(shapes(on.drawn, /--tl-bar-selected/)).toEqual(['0-6 0+64', '20-22 0+64']);
     expect(shapes(on.drawn, /#ff00ff/)).toEqual(['10-12 0+64']);
     // One that both have is ringed in the colour of whoever looks.
     const both = painted(p, 2, { selected: new Set(['c5']), peers }).on;
-    const rings = both.of('fillRect').filter((d) => /--fg-1|#ff00ff/.test(d.fill));
-    expect(rings.map((d) => d.fill)).toEqual(['#ff00ff', expect.stringContaining('--fg-1')]);
+    const rings = both.of('fillRect').filter((d) => /--tl-bar-selected|#ff00ff/.test(d.fill));
+    expect(rings.map((d) => d.fill)).toEqual(['#ff00ff', expect.stringContaining('--tl-bar-selected')]);
   });
 
   it('is what is wrong with one, at least two pixels wide', () => {
@@ -235,7 +270,7 @@ describe('what is marked on bars', () => {
       ...picture,
       marks: { ...picture.marks, selected: new Set([...selected, 'c10']) },
     });
-    expect(shapes(on.drawn, /--fg-1/, 'strokeRect')).toEqual(['0.75-21.25 0.75+62.5']);
+    expect(shapes(on.drawn, /--tl-bar-selected/, 'strokeRect')).toEqual(['0.75-21.25 0.75+62.5']);
   });
 });
 

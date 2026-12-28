@@ -197,7 +197,7 @@ describe('the stretches that are painted', () => {
 });
 
 describe('a lane that is painted', () => {
-  beforeEach(stubPage);
+  beforeEach(() => stubPage());
   afterEach(() => vi.unstubAllGlobals());
 
   /** From where to where the canvas was cleared, which each painting of a stretch begins with. */

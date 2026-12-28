@@ -207,6 +207,7 @@ export function drawBars(
     media,
   );
   ctx.globalAlpha = 1;
+  if (theme.barEdge) for (const run of seen) frame(ctx, run, g.height, theme.barEdge);
   for (const { from, to, look } of [...peers, ...selected].filter(painted)) {
     const w = to - from;
     ctx.fillStyle = look;
@@ -219,10 +220,30 @@ export function drawBars(
     ctx.fillRect(from, 0, w, g.height);
     ctx.globalAlpha = 1;
   }
+  if (theme.selectedEdge)
+    for (const run of selected.filter(painted)) frame(ctx, run, g.height, theme.selectedEdge);
   for (const { from, to, look } of faults.filter(painted)) {
     ctx.fillStyle = look === 'gone' ? theme.offlineLabel : theme.warn;
     ctx.fillRect(from, 0, to - from, g.top || LOW_FAULT);
   }
+}
+
+/** A line around a stretch, or all of it in that colour where the two sides of the line would meet. */
+function frame(
+  ctx: CanvasRenderingContext2D,
+  { from, to }: { from: number; to: number },
+  height: number,
+  color: string,
+): void {
+  const w = to - from;
+  if (w < APART) {
+    ctx.fillStyle = color;
+    ctx.fillRect(from, 0, w, height);
+    return;
+  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(from + 0.5, 0.5, w - 1, height - 1);
 }
 
 /**

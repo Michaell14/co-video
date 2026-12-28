@@ -12,6 +12,7 @@
   --tl-clip-r-narrow: var(--r-xs);
   --tl-ruler-label: color-mix(in srgb, var(--fg-2) 85%, transparent);
   --tl-tick: color-mix(in srgb, var(--fg-1) 28%, transparent);
+  --tl-bar-selected: var(--fg-1);
   --tl-tick-minor: var(--line-2);
   --tl-thumb-shade: color-mix(in srgb, var(--bg-0) 18%, transparent);
   --tl-fade-shade: color-mix(in srgb, var(--bg-0) 55%, transparent);

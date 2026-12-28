@@ -776,6 +776,29 @@ for (const colorScheme of ['dark', 'light'] as const)
         return [content, outlineStyle, position];
       }),
     ).toEqual(['""', 'solid', 'absolute']);
+    // Clips too narrow for an element are painted, with the same edge around them.
+    await select(page, null);
+    const zoomed = await tandem(page, (t) => t.ui.getState().ppf);
+    await tandem(page, (t) => t.ui.getState().set({ ppf: 0.05, scrollX: 0 }));
+    await expect(page.getByRole('option', { name: /^dusk/ })).toHaveCount(0);
+    await drawn(page);
+    const painted = page.locator('.lane[data-kind="video"] .lane__canvas').last();
+    /** How bright the painted clip at the start of the lane is at its edge, and inside it. */
+    const light = () =>
+      painted.evaluate((canvas: HTMLCanvasElement) => {
+        const dpr = canvas.width / canvas.clientWidth;
+        const at = (x: number) => {
+          const [r, g, b] = canvas
+            .getContext('2d')!
+            .getImageData(Math.floor(x * dpr), canvas.height / 2, 1, 1).data;
+          return (r + g + b) / 3;
+        };
+        return [at(0.5), at(2.5)];
+      });
+    const [edge, inside] = await light();
+    expect(edge - inside).toBeGreaterThan(80);
+    await seen('a narrow clip that is selected', painted, () => select(page, 'video'));
+    await tandem(page, (t, ppf) => t.ui.getState().set({ ppf }), zoomed);
     await tab('Media').click();
     // Where the colour is what is shown, the system leaves it as it is.
     const kept = (selector: string) =>

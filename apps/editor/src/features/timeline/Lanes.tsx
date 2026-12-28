@@ -147,6 +147,7 @@ import {
 import { filesLoad, lengthOf } from '../library/pool';
 import { editEntry, useCanEdit } from './access';
 import { beatNear } from './beatMarks';
+import { onContrast } from './canvasTheme';
 import {
   chipsOf,
   chipsThatFit,
@@ -2912,7 +2913,9 @@ const LaneCanvas = memo(function LaneCanvas(picture: LanePicture) {
     // A canvas that the graphics device has lost is empty when it comes back.
     const restored = () => painter.arrived(null);
     canvas?.addEventListener('contextrestored', restored);
+    const contrast = onContrast(restored);
     return () => {
+      contrast();
       film();
       wave();
       canvas?.removeEventListener('contextrestored', restored);

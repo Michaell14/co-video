@@ -143,6 +143,12 @@
     outline: 1px solid var(--fg-1);
     outline-offset: -1px;
   }
+  /* Those too narrow for a line of their own are painted on the canvas of the lane, in the same colours. */
+  .tl {
+    --tl-bar-edge: var(--fg-1);
+    --tl-bar-selected: Highlight;
+    --tl-bar-selected-edge: HighlightText;
+  }
   .clip[data-selected='true']::after {
     box-shadow: inset 0 0 0 4px HighlightText;
     outline: 3px solid Highlight;
