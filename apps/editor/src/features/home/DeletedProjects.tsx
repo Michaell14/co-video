@@ -21,6 +21,18 @@ import './deleted.css';
 const SMALL = 1e6;
 const room = (bytes: number): string => (bytes < SMALL ? 'Under 1 MB' : formatBytes(bytes));
 
+/**
+ * What deleting these for good means. A project whose link was refused may be on its server still, and
+ * what goes with it here is the only way there that this device has.
+ */
+function forGoodMeans(projects: readonly ProjectEntry[]): string {
+  const one = projects.length === 1;
+  const what = `${one ? 'The project and its media are' : 'The projects and their media are'} deleted from this device`;
+  if (projects.some(({ id }) => registry.linkAside(id)))
+    return `${what}, and so is any link that was refused. This cannot be undone.`;
+  return `${what}. ${one ? 'It exists' : 'They exist'} nowhere else, so this cannot be undone.`;
+}
+
 /** How much room each project takes, as far as that is known by now. */
 function useSizes(projects: readonly ProjectEntry[]): ReadonlyMap<string, number> {
   const [sizes, setSizes] = useState<ReadonlyMap<string, number>>(new Map());
@@ -72,7 +84,7 @@ export function DeletedProjects() {
     const one = projects.length === 1;
     const sure = await confirm({
       title: one ? `Delete “${name}” for good?` : `Delete all ${projects.length} projects for good?`,
-      message: `${one ? 'The project and its media are' : 'The projects and their media are'} deleted from this device. ${one ? 'It exists' : 'They exist'} nowhere else, so this cannot be undone.`,
+      message: forGoodMeans(projects),
       confirmLabel: 'Delete for good',
       danger: true,
     });
@@ -167,8 +179,7 @@ function DeletedProject({
   const forGood = async () => {
     const sure = await confirm({
       title: `Delete “${p.name}” for good?`,
-      message:
-        'The project and its media are deleted from this device. It exists nowhere else, so this cannot be undone.',
+      message: forGoodMeans([p]),
       confirmLabel: 'Delete for good',
       danger: true,
     });

@@ -200,6 +200,32 @@ test('all of them are deleted for good at once, and nothing else is', async ({ p
   await expect(card(page, 'Three')).toHaveCount(1);
 });
 
+test('of a project whose link was refused it does not say that it exists nowhere else', async ({ page }) => {
+  const id = await localProject(page, 'Refused');
+  // The link is kept aside, as the session leaves it after a refusal: the project is a local one for now.
+  await page.evaluate(
+    (id) =>
+      localStorage.setItem(
+        'tandem.links-aside.v1',
+        JSON.stringify({ [id]: { token: 'a.b', role: 'editor', refusedAt: Date.now() } }),
+      ),
+    id,
+  );
+  await goHome(page);
+  await page.reload();
+  await remove(page, 'Refused');
+  await head(page).click();
+  const asked = page.getByRole('dialog', { name: 'Delete “Refused” for good?' });
+  for (const press of ['Delete for good…', 'Delete all for good…']) {
+    await page.getByRole('button', { name: press }).click();
+    await expect(asked).toContainText('and so is any link that was refused. This cannot be undone.');
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+  }
+  // And brought back it still has the way to its server.
+  await row(page, 'Refused').getByRole('button', { name: 'Bring back' }).click();
+  await expect(card(page, 'Refused').locator('.pcard__refused')).toContainText('Link refused');
+});
+
 test('a project that is deleted while another tab works on it has that tab’s last changes', async ({
   page,
 }) => {
