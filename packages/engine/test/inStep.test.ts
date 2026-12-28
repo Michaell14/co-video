@@ -81,6 +81,59 @@ describe('a sound', () => {
     expect(new InStep(48000, 5).next(6, 480).silence).toBe(48000);
   });
 
+  /** The silence in a sound of ten seconds without a hole. `late` tells when a piece is looked at that arrives then. */
+  const silenceIn = (late: (arrived: number) => number): number => {
+    const clock = new OwnClock();
+    const step = new InStep(48000, 0.5);
+    let silence = 0;
+    for (let n = 0; n < 1000; n++) {
+      const at = clock.at(300 + n / 100, late(n / 100 + 0.01));
+      if (n >= 50) silence += step.next(at, 480).silence;
+    }
+    return silence;
+  };
+
+  it('gets none where the computer only came to its pieces late', () => {
+    // Nothing is looked at between the one moment and the other, and then all that has waited at once.
+    for (const [from, to] of [
+      [0.9, 1.6],
+      [0.95, 3.4],
+      [6.2, 7.5],
+    ])
+      expect({ from, silence: silenceIn((t) => (t > from && t < to ? to : t)) }).toEqual({
+        from,
+        silence: 0,
+      });
+  });
+
+  it('gets none where the computer is behind with all of them for seconds', () => {
+    // As when a recording begins and everything is set up: a quarter of a second, until it has caught up.
+    for (const [from, to] of [
+      [0.8, 3],
+      [1.1, 7],
+    ])
+      expect({ from, silence: silenceIn((t) => (t > from && t < to ? t + 0.25 : t)) }).toEqual({
+        from,
+        silence: 0,
+      });
+  });
+
+  it('does not take for done what cannot be: what is too much of it goes a sample at a time', () => {
+    const step = new InStep(48000, 0);
+    let written = 0;
+    let off = 0;
+    for (let n = 0; n < 12000; n++) {
+      // A second was told 300 ms too late, and the next ones by less and less.
+      const at = n / 100 + (n < 100 ? 0.3 : n < 200 ? 0 : 0.1);
+      const { silence, stretch } = step.next(at, 480);
+      expect(silence).toBeGreaterThanOrEqual(0);
+      written += silence;
+      off = written / 48000 - at;
+      written += 480 + stretch;
+    }
+    expect(Math.abs(off)).toBeLessThan(0.006);
+  });
+
   it('is drawn out by one sample without a step in it', () => {
     const wave = Float32Array.from({ length: 480 }, (_, i) => Math.sin(i / 8));
     for (const length of [479, 481]) {

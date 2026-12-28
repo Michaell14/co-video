@@ -15,18 +15,19 @@ const BACK = 0.003;
 /** So many seconds are looked back on to tell how a source's own time lies to the clock. */
 const LOOK_BACK = 9;
 
-const median = (list: readonly number[]): number => [...list].sort((a, b) => a - b)[list.length >> 1];
-
 /**
  * Turns the times that a source gives its pieces into those of the clock that is read when they arrive.
  *
- * A piece arrives a little after it was taken, sometimes a lot. The one that was quickest within a second
- * tells best how the two lie to each other, and the middle one of several seconds is taken.
+ * A piece arrives a little after it was taken, sometimes a lot, and never before. So the one that was
+ * quickest within several seconds tells best how the two lie to each other. A computer that has too much
+ * to do is behind with all of them for seconds, as when a recording begins. A mean, or the middle one,
+ * would take them all for later than they were.
  *
  * The first few pieces of a sound are often told a time that is still to come, by up to seconds. That is
  * found out when the time of a source goes back, which it does only then or when another window is shared.
  */
 export class OwnClock {
+  /** How far the quickest piece of each second lay behind its own time. */
   private least: number[] = [];
   private second = -Infinity;
   private before = -Infinity;
@@ -51,7 +52,7 @@ export class OwnClock {
   }
 
   private get offset(): number {
-    return median(this.least);
+    return Math.min(...this.least);
   }
 }
 
@@ -89,9 +90,10 @@ export class InStep {
     const missing = at - this.from - this.written / this.rate;
     let silence = 0;
     if (missing - this.due > HOLE) {
-      // All of what is missing, so that nothing remains to be brought back.
-      silence = Math.round(missing * this.rate);
-      this.due = 0;
+      // All of what is missing, so that nothing remains to be brought back. Where there was too much of it
+      // before there may be none missing even now, and what is written already cannot be taken away.
+      silence = Math.max(0, Math.round(missing * this.rate));
+      this.due = missing - silence / this.rate;
     } else this.due += (missing - this.due) * BELIEVED;
     const off = Math.abs(this.due);
     this.bringing = off > (this.bringing ? CLOSE : OFF);

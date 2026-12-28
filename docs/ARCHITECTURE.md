@@ -1330,11 +1330,12 @@ file of its own. The page only asks the browser. What is taken goes straight to 
 (`media/captureWriter.ts`), which encodes it and writes it to the device as it comes, into
 `tandem-recordings/<id>` of the browser's own files.
 
-- **One clock** (`media/inStep.ts`). Each source counts time for itself. The piece that arrived quickest
-  within a second tells how its time lies to the clock of the worker, and the middle one of nine seconds is
-  taken. All files begin at the same moment: the frame that was on the screen then is written at 0, and a
-  sound is cut there. A sound is kept as long as the time that went by: holes are filled with silence, and a
-  crystal that runs fast or slow is made up for by one sample in a piece of ten milliseconds, now and then.
+- **One clock** (`media/inStep.ts`). Each source counts time for itself. No piece arrives before it was
+  taken, so the one that arrived quickest within nine seconds tells how its time lies to the clock of the
+  worker, also on a computer that is behind with all of them for a while. All files begin at the same
+  moment: the frame that was on the screen then is written at 0, and a sound is cut there. A sound is kept
+  as long as the time that went by: holes are filled with silence, and a crystal that runs fast or slow is
+  made up for by one sample in a piece of ten milliseconds, now and then.
 - **A crash costs seconds.** A picture is written as Matroska or WebM with a key frame every two seconds, and
   each such stretch can be read by itself. A sound is a WAV whose header is put right every second. A lock is
   held while the worker lives, and while the project takes the files in, so whatever has none was left behind
