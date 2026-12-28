@@ -96,6 +96,22 @@ open it. The three dots in its corner are the menu of the project.
 The curve is that of the two keyframes the playhead stands between. Press a keyframe on the clip in the
 timeline to see the way that begins there.
 
+### Record your screen or yourself
+
+1. Put the green line where the recording is to go. Press **Record…** beside **Import media**. Once there are
+   files in the library, it is the small ring beside the **+**.
+2. Switch on what you want: the screen, the sound of the computer, your camera, your microphone. Press
+   **Start**. The browser asks which screen, window or tab it may show, and whether it may use the camera and
+   the microphone.
+3. It counts from 3 to 1, and then it records. Go to the window you want to show. In the title of the
+   Tandem tab you see how long it has been running.
+4. Come back to Tandem and press **Stop**. The recording lies on the timeline, each part in a clip of its
+   own. Your camera is small, in a corner of the screen: drag it in the picture to another place.
+
+A long recording needs room: an hour of a large screen can take 3 GB, and for a moment twice that. If the
+browser or the computer goes down meanwhile, open the project again: a line at the top offers what was
+recorded until then. This works in Chrome and Edge on a computer.
+
 ### More than a film
 
 **Only the sound**, for a podcast or to send a song: press **Export** and choose the card **Audio

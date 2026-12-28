@@ -25,6 +25,8 @@ export interface CaptureAsk {
   microphone?: boolean | string;
   /** Frames a second of the screen, 30 without a word on it. */
   frameRate?: 30 | 60;
+  /** Asked to give up something else on the device when it is too full to begin. Says whether it did. */
+  makeRoom?: (missing: number) => Promise<boolean>;
 }
 
 /** Why something cannot be recorded: a sentence to show as it is. */
@@ -219,7 +221,9 @@ export class Recording {
     const it = new Recording(crypto.randomUUID());
     try {
       if (ask.screen || ask.computerSound) await it.shareScreen(ask);
-      const free = await roomNow();
+      let free = await roomNow();
+      if (free !== null && free < LEAST_ROOM && (await ask.makeRoom?.(LEAST_ROOM - free)))
+        free = await roomNow();
       if (free !== null && free < LEAST_ROOM)
         throw new CaptureRefused(
           'There is hardly any room left on this device, so a recording would break off soon. Delete something first.',
@@ -387,6 +391,11 @@ export class Recording {
       (lock) => (this.closed ? void lock.release() : (this.awake = lock)),
       () => {},
     );
+  }
+
+  /** Something else was deleted for it while it runs: how much is `left` is to be found out anew. */
+  roomMade(): void {
+    this.say({ roomMade: true });
   }
 
   /** End it. Comes to the same as what `onEnd` was told when it had ended by itself before. */

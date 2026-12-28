@@ -19,6 +19,8 @@ export interface CaptureNote {
 
 const ALL = 'tandem-recordings';
 const NOTE = 'about.json';
+/** What whoever makes the recording wrote beside it. The note itself is the worker's, which writes it anew. */
+const BESIDE = 'beside.json';
 
 /** While somebody holds the lock of this name, the recording is being made or mended. */
 export const captureLock = (id: string): string => `tandem-recording-${id}`;
@@ -49,10 +51,30 @@ export async function readNote(folder: FileSystemDirectoryHandle): Promise<Captu
   }
 }
 
-export async function writeNote(folder: FileSystemDirectoryHandle, note: CaptureNote): Promise<void> {
-  const out = await (await folder.getFileHandle(NOTE, { create: true })).createWritable();
-  await out.write(JSON.stringify(note));
+const write = async (folder: FileSystemDirectoryHandle, name: string, what: unknown): Promise<void> => {
+  const out = await (await folder.getFileHandle(name, { create: true })).createWritable();
+  await out.write(JSON.stringify(what));
   await out.close();
+};
+
+export const writeNote = (folder: FileSystemDirectoryHandle, note: CaptureNote): Promise<void> =>
+  write(folder, NOTE, note);
+
+/**
+ * Write something down beside a recording that is being made, which `leftBehind` gives back should it be
+ * left there: what it belongs to, for whoever has to say so later.
+ */
+export async function writeBeside(id: string, what: unknown): Promise<void> {
+  const folder = await captureFolder(id);
+  if (folder) await write(folder, BESIDE, what);
+}
+
+async function readBeside(folder: FileSystemDirectoryHandle): Promise<unknown> {
+  try {
+    return JSON.parse((await (await fileIn(folder, BESIDE))?.text()) ?? 'null');
+  } catch {
+    return null;
+  }
 }
 
 export async function fileIn(folder: FileSystemDirectoryHandle, name: string): Promise<File | null> {
@@ -70,6 +92,8 @@ export interface LeftBehind {
   kinds: CaptureKind[];
   /** How many bytes it has. */
   size: number;
+  /** What was written down beside it (`writeBeside`), or null. */
+  beside: unknown;
 }
 
 /** Does `work` with a recording unless somebody is making or mending it. */
@@ -96,7 +120,10 @@ export async function leftBehind(): Promise<LeftBehind[]> {
       if (bytes) there.push(kind);
       size += bytes;
     }
-    if (there.length) out.push({ id, begun: note!.begun, kinds: there, size });
+    if (there.length) {
+      const beside = await readBeside(handle as FileSystemDirectoryHandle);
+      out.push({ id, begun: note!.begun, kinds: there, size, beside });
+    }
     // Nothing in it that anybody could want, unless another tab has begun it since the locks were asked for.
     else await unlessHeld(id, () => folder.removeEntry(id, { recursive: true }).catch(() => {}));
   }

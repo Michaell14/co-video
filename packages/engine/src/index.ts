@@ -57,6 +57,7 @@ export {
   forgetRecording,
   leftBehind,
   withRecording,
+  writeBeside,
   type CaptureKind,
   type LeftBehind,
 } from './media/captureStore';

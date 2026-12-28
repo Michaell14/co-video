@@ -4,11 +4,13 @@ import { mayLeave } from './features/editor/leaveProject';
 import { GuideLayer } from './features/guide/Guide';
 import { askForDeletedProjects, askToDeleteForEveryone } from './features/home/deletion';
 import { Home } from './features/home/Home';
+import { RecorderBar, RecorderTitle } from './features/record/RecorderBar';
 import { ConnectScreen } from './features/share/ConnectScreen';
 import { SharedScreen, UntestedBrowser, useInTheWay } from './features/share/screens';
 import { atStake } from './session/leaving';
 import { readRoute, type Route } from './session/links';
 import { sweepLeftovers } from './session/projects';
+import { useRecorderStep } from './state/recorderNow';
 import { ContextMenuLayer, TooltipLayer } from './ui/core';
 import { Notices } from './ui/Working';
 
@@ -91,6 +93,7 @@ export function App() {
   const [wasOpen, setWasOpen] = useState(false);
   if (route.screen === 'project' && !wasOpen) setWasOpen(true);
   const inTheWay = useInTheWay(route);
+  const recording = useRecorderStep();
   let screen: ReactNode;
   if (inTheWay) screen = inTheWay;
   else if (route.screen === 'project') {
@@ -117,7 +120,8 @@ export function App() {
       <GuideLayer />
       <TooltipLayer />
       <ContextMenuLayer />
-      <Notices />
+      <Notices also={(recording === 'running' || recording === 'keeping') && <RecorderBar />} />
+      {recording && <RecorderTitle />}
     </ErrorBoundary>
   );
 }

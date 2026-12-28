@@ -17,6 +17,7 @@ import { isShown, Session } from '../../session/session';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
 import { handleKeyUp, releaseKeys } from '../../state/held';
+import { endTakes, lookForRecordings, useLeftRecording } from '../../state/recorder';
 import { handleKey, handleKeyFirst } from '../../state/shortcuts';
 import { useUI, type Workspace as WorkspaceName } from '../../state/ui';
 import { Button, tip } from '../../ui/core';
@@ -35,6 +36,8 @@ import { Mixer } from '../audio/Mixer';
 import { CommandPalette, ShortcutsDialog } from '../palette/Palette';
 import { isPhone } from '../share/device';
 import { NotAvailable } from '../share/NotAvailable';
+import { LeftRecording } from '../record/LeftRecording';
+import { RecordDialog } from '../record/RecordDialog';
 import { ShareDialog } from '../share/ShareDialog';
 import { PasteAttributesDialog } from '../timeline/PasteAttributes';
 import { Timeline } from '../timeline/Timeline';
@@ -81,7 +84,8 @@ export function Editor({ link }: { link: ProjectLink }) {
         if (cancelled) return;
         opened = s;
         s.onReload = () => setReloads((n) => n + 1);
-        s.finishTake = () => cmd.keepVoiceover();
+        s.finishTake = endTakes;
+        void lookForRecordings();
         const { assets, clips } = s.store.root();
         if (!s.getMeta().unread)
           onboarding.opened(projectId, !Object.keys(assets).length && !Object.keys(clips).length);
@@ -107,7 +111,7 @@ export function Editor({ link }: { link: ProjectLink }) {
       });
     return () => {
       cancelled = true;
-      const take = cmd.keepVoiceover();
+      const take = endTakes();
       useUI.getState().set({
         selection: [],
         selectedTransition: null,
@@ -133,7 +137,7 @@ export function Editor({ link }: { link: ProjectLink }) {
         setCurrentSession(null);
         setSession(null);
       }
-      // A voiceover that was being recorded is still brought into the project it was made for.
+      // What was being recorded is still brought into the project it was made for.
       if (take) void take.finally(() => closing.abort());
       else closing.abort();
     };
@@ -263,6 +267,7 @@ function Panels() {
   const dialog = useUI((s) => s.dialog);
   const set = useUI((s) => s.set);
   const unkept = useUnkept();
+  const leftRecording = useLeftRecording();
   const fromComputer = useFileDrop();
   const { grid, a, seen, resizing, drag, reset } = useArrangement();
   const { form, stands } = a;
@@ -322,6 +327,8 @@ function Panels() {
               Reload
             </Button>
           </p>
+        ) : leftRecording && canEdit(meta.role) ? (
+          <LeftRecording recording={leftRecording} />
         ) : (
           PANELS.guide
         )}
@@ -396,6 +403,7 @@ function Panels() {
       {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
       {dialog === 'attributes' && <PasteAttributesDialog onClose={closeDialog} />}
       {dialog === 'palette' && <CommandPalette onClose={closeDialog} />}
+      {dialog === 'record' && <RecordDialog onClose={closeDialog} />}
     </div>
   );
 }

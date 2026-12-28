@@ -7,6 +7,8 @@ import { chaptersOf, copyChapters } from '../features/export/chapters';
 import { askForDeletedProjects } from '../features/home/deletion';
 import { toast } from '../ui/core';
 import { currentSession } from '../session/hooks';
+import { openRecordDialog, stopRecording } from './recorder';
+import { recorderNow } from './recorderNow';
 import type { Command } from './shortcuts';
 import { rangeOfMain } from './sequences';
 import { cmd } from './commands';
@@ -25,6 +27,22 @@ export function copyAllChapters(): void {
 }
 
 export const MAKE_COMMANDS: Command[] = [
+  {
+    id: 'record',
+    title: 'Record screen, camera or sound…',
+    group: 'File',
+    run: () => {
+      const s = currentSession();
+      if (s) openRecordDialog(s);
+    },
+  },
+  {
+    id: 'stop-recording',
+    title: 'Stop the recording',
+    group: 'File',
+    run: () =>
+      recorderNow()?.step === 'running' ? void stopRecording() : toast('Nothing is being recorded.', 'info'),
+  },
   {
     id: 'export-audio',
     title: 'Export audio only…',

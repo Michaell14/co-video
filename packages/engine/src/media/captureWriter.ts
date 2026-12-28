@@ -35,6 +35,8 @@ export type ToCapture =
   | { record: CaptureStart }
   /** From here on what comes is kept. */
   | { begin: true }
+  /** Something was deleted from the device, and there is more room than was known. */
+  | { roomMade: true }
   | { end: true }
   | { mend: string };
 
@@ -534,13 +536,13 @@ export class CaptureWriter {
   }
 
   /** Others write to the device as well, and the browser may give less room than it said. */
-  private async lookForRoom(): Promise<void> {
+  async lookForRoom(anew = false): Promise<void> {
     const { quota, usage } = (await navigator.storage.estimate?.().catch(() => null)) ?? {};
     if (quota === undefined || usage === undefined) return;
     const written = this.parts.reduce((sum, p) => sum + p.size, 0);
     // The browser may not have counted what was written just now, but it cannot be more than all of it.
     const free = quota - usage + written;
-    this.free = this.free === null ? quota - usage : Math.min(this.free, free);
+    this.free = this.free === null ? quota - usage : anew ? free : Math.min(this.free, free);
   }
 
   private lost(part: Part, broke: boolean): void {

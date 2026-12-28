@@ -1375,7 +1375,16 @@ file of its own. The page only asks the browser. What is taken goes straight to 
 
 `state/recording.ts` takes the files into the project, lays them over one another where the playhead was
 when it began (`placeRecording` of `packages/core`), and lets go of the first copy only when the project has
-its own on the device.
+its own on the device. As it begins it writes beside the recording which project, timeline and frame it is
+made for (`writeBeside`, read with `begunIn`). When a browser does say that the device is nearly full, the
+bin of deleted projects is emptied for it (`makeRoom`), and the writer is told to count anew (`roomMade`).
+
+`state/recorder.ts` is the one recording there can be, from the press on “Start” to the files in the
+project, and `state/recorderNow.ts` what is shown of it. That one knows nothing of the engine: the bar
+(`features/record/RecorderBar.tsx`) hangs in `App.tsx` with the notices, since a recording outlives the
+editor by the time its files take to be kept, and the first page is not to load the engine for it. Leaving
+or moving the project ends whatever is being recorded (`endTakes`), a voiceover as well. What was left behind
+is looked for when a project is opened, and offered in the row above the panels.
 
 ### Audio
 

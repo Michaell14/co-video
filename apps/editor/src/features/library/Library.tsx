@@ -76,6 +76,7 @@ import { usePlace } from '../editor/places';
 import { onTabListKey } from '../editor/tabs';
 import { editEntry } from '../timeline/access';
 import type { TimelineMedia } from '../timeline/mediaCache';
+import { RecordButton } from '../record/RecordButton';
 import { holds } from '../search/find';
 import { NoMatch } from '../search/NoMatch';
 import { isPhone } from '../share/device';
@@ -464,15 +465,12 @@ function MediaPool() {
         {isPhone()
           ? 'Add the videos, pictures and sound of your film.'
           : 'Drop files anywhere in the window, or'}
-        <Button
-          variant="primary"
-          icon={<Plus />}
-          onClick={() => void cmd.importMedia()}
-          off={refused}
-          style={{ marginTop: 4 }}
-        >
-          Import media
-        </Button>
+        <div className="empty__ways">
+          <Button variant="primary" icon={<Plus />} onClick={() => void cmd.importMedia()} off={refused}>
+            Import media
+          </Button>
+          <RecordButton word />
+        </div>
         <span style={{ fontSize: 11, color: 'var(--fg-3)', marginTop: 4 }}>
           Video · audio · images · .cube LUTs · .srt captions
         </span>
@@ -522,6 +520,7 @@ function MediaPool() {
           <IconButton label="Import media" keys="mod+i" onClick={() => void cmd.importMedia()} off={refused}>
             <Plus />
           </IconButton>
+          <RecordButton />
           {mayEdit && (
             <IconButton label="Remove unused media…" onClick={(e) => void removeUnusedMedia(e.currentTarget)}>
               <BrushCleaning />

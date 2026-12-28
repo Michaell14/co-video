@@ -533,6 +533,59 @@ test('a device that gets full ends the recording and keeps it', async ({ page, c
   for (const f of r.files) expect(f.asset.duration).toBeGreaterThan(2.4);
 });
 
+test('room that is made for it counts, before it begins and while it runs', async ({ page }) => {
+  const asked = await page.evaluate(async () => {
+    const { Recording } = (window as any).lab.engine;
+    let usage = 9e8;
+    navigator.storage.estimate = async () => ({ quota: 1e9, usage });
+    const missing: number[] = [];
+    const makeRoom = (made: boolean) => async (n: number) => {
+      missing.push(n);
+      if (made) usage -= n;
+      return made;
+    };
+    const open = (made: boolean) =>
+      Recording.open({ microphone: true, makeRoom: makeRoom(made) }).then(
+        (it: any) => it.cancel().then(() => 'opened'),
+        (e: Error) => e.name,
+      );
+    const out = [await open(false), await open(true), await open(true)];
+    delete (navigator.storage as any).estimate;
+    return { out, missing };
+  });
+  // The last one found the room that was made for the one before.
+  expect(asked.out).toEqual(['CaptureRefused', 'opened', 'opened']);
+  expect(asked.missing).toEqual([250 * 2 ** 20 - 1e8, 250 * 2 ** 20 - 1e8]);
+
+  await page.evaluate(async () => {
+    const it = await (window as any).lab.engine.Recording.open({ microphone: true });
+    it.onNow = (now: any) => ((window as any).left = now.left);
+    (window as any).it = it;
+    it.begin();
+  });
+  // Chromium says the same of every device, so what it says is made up, where it is asked.
+  const worker = page.workers().find((w) => w.url().includes('capture'))!;
+  const free = (mb: number) =>
+    worker.evaluate(
+      (quota) => {
+        navigator.storage.estimate = async () => ({ quota, usage: 0 });
+      },
+      mb * 2 ** 20,
+    );
+  const left = () => page.evaluate(() => (window as any).left as number | null);
+  await expect.poll(left).toBeGreaterThan(20_000);
+  await free(600);
+  await expect.poll(left).toBeLessThan(10_000);
+  const before = (await left())!;
+  // That there is more all at once is not believed: others delete and write as well.
+  await free(6000);
+  await page.waitForTimeout(3000);
+  expect(await left()).toBeLessThan(before * 1.5);
+  await page.evaluate(() => (window as any).it.roomMade());
+  await expect.poll(left).toBeGreaterThan(before * 5);
+  await page.evaluate(() => (window as any).it.cancel());
+});
+
 test('whoever refuses is told so, and what else there is can be recorded', async ({ page }) => {
   const r = await page.evaluate(async () => {
     const { lab, rec } = window as any;

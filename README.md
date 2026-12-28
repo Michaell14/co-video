@@ -265,6 +265,12 @@ at the same time.
   Apple's HEIC format, camera raw, AVI, Windows Media and the like are called what they are. The
   message stays until you close it. When you leave the project while files are still read, it comes on the
   page you are on by then, and names the project
+- **Record** the screen, your camera, a microphone and the sound of the computer, together or one alone,
+  beside “Import” in the library: each comes as a file and a clip of its own, in step with the others, and
+  a camera lies small in the corner of the screen it was recorded with. A bar shows the time and how loud you
+  are, and says when nothing is heard, when something was unplugged and when the computer cannot keep up. It
+  is written to the device as it comes: what a crash cuts off is offered the next time the editor opens, and
+  lacks its last few seconds. In Chrome and Edge on a computer
 - SVG drawings are drawn as large as they are seen, and stay sharp when they are enlarged
 - A source monitor that shows and sounds a file exactly as the timeline will, frame by frame at the
   file's own rate, with a line to drag through it and in / out marks. The keys and the buttons under
