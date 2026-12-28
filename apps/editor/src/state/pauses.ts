@@ -108,7 +108,7 @@ export function removePausesIn(s: PauseHost, request: PauseRequest): PausesTaken
   if (!plan) return not('The sound is still being listened to.');
   if (plan.refused) return not(plan.refused);
   if (plan.pauses.length && !plan.frames) return not('All of the pauses stay.');
-  if (!plan.frames) return not(`No pause here is longer than ${plan.shortest} seconds.`);
+  if (!plan.frames) return not(noPause(plan));
   const removed = removePauses(p, plan, captionLanes(p));
   commitEdits(s, withAllAlong(p, plan, removed));
   const after = s.store.get();
@@ -156,9 +156,16 @@ function withAllAlong(p: Project, { cut, room }: PausePlan, { edits, spans }: Pa
 
 export const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+/** Why there is nothing to remove, where there is a plan without a pause in it. */
+export const noPause = ({ shortest, tight }: PausePlan): string =>
+  tight
+    ? 'The pauses here are too short for so much room beside the words.'
+    : `No pause here is longer than ${lasting(shortest)}.`;
+
 /** Seconds as somebody says them: `8.4 seconds`, or `1:09`. */
 export function lasting(seconds: number): string {
-  if (seconds < 59.95) return `${seconds.toFixed(1).replace('.0', '')} seconds`;
+  const short = seconds.toFixed(1).replace('.0', '');
+  if (seconds < 59.95) return `${short} ${short === '1' ? 'second' : 'seconds'}`;
   const whole = Math.round(seconds);
   const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
   const two = (n: number): string => String(n).padStart(2, '0');

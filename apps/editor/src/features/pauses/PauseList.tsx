@@ -6,6 +6,7 @@ import { Check } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { formatClock, type Pause } from '@tandem/core';
 import { hearPause, keepPause } from '../../state/hearCommands';
+import { lasting } from '../../state/pauses';
 import { usePauses } from '../../state/pausesPanel';
 import { cx, tip } from '../../ui/core';
 
@@ -120,7 +121,7 @@ export function PauseList({
               key={pause.id}
               id={`${id}-${n}`}
               role="option"
-              aria-label={`${when}, ${lasts(pause, fps)} seconds`}
+              aria-label={`${when}, ${lasting((pause.to - pause.from) / fps)}`}
               aria-checked={!pause.kept}
               aria-selected={n === active}
               aria-setsize={pauses.length}

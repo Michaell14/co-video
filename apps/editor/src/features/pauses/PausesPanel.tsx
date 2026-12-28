@@ -20,7 +20,7 @@ import {
 import { useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { listen, takePausesOut } from '../../state/hearCommands';
-import { lasting, some } from '../../state/pauses';
+import { lasting, noPause, some } from '../../state/pauses';
 import { closePauses, usePausePlan, usePauses } from '../../state/pausesPanel';
 import { whyNoEdit } from '../../state/why';
 import { useWork, useWorkHere, whyNoWork } from '../../state/working';
@@ -53,9 +53,10 @@ function asked(p: Project, { clips, tracks }: { clips?: readonly ID[]; tracks?: 
 }
 
 /** The pauses there are, and how much shorter the film gets. */
-function found({ pauses, frames, shortest, refused }: PausePlan, fps: number): string {
+function found(plan: PausePlan, fps: number): string {
+  const { pauses, frames, refused } = plan;
   if (refused) return refused;
-  if (!pauses.length) return `No pause here is longer than ${shortest} seconds.`;
+  if (!pauses.length) return noPause(plan);
   const going = pauses.filter((pause) => !pause.kept).length;
   if (!going) return pauses.length === 1 ? 'The pause stays.' : `All ${pauses.length} pauses stay.`;
   const which =
@@ -140,7 +141,9 @@ export function PausesPanel() {
             </Button>
           </div>
         )}
-        <p className="pauses__hint">{plan && !plan.refused && !plan.pauses.length ? FEW : FINDS}</p>
+        <p className="pauses__hint">
+          {plan && !plan.refused && !plan.pauses.length && !plan.tight ? FEW : FINDS}
+        </p>
         <div className="rows">
           <Row label="Pauses longer than">
             <Slider

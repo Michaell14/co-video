@@ -153,7 +153,7 @@ describe('lining clips up by their sound', () => {
     ]);
     const { said } = lineUpIn(s, { clips: ['one', 'mic'], heard: ALL });
     expect(said).toBe(
-      'Lined up “mic.wav” with “cam.mp4”. 18 seconds from before the start of the timeline are cut off. Unlock all tracks to make room for them.',
+      'Lined up “mic.wav” with “cam.mp4”. 18 seconds from before the start of the timeline had to be cut off. Unlock all tracks to make room for them.',
     );
     expect(s.store.get().clips.mic).toMatchObject({ start: 0, sourceIn: 18, duration: 2460 });
   });

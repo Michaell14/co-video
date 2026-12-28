@@ -193,7 +193,7 @@ function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpReq
   if (room) said.push(`Everything begins ${lasting(room / fpsOf(p.settings))} later to make room.`);
   else if (plan.before && moved.length)
     said.push(
-      `${lasting(plan.before / fpsOf(p.settings))} from before the start of the timeline are cut off. Unlock all tracks to make room for them.`,
+      `${lasting(plan.before / fpsOf(p.settings))} from before the start of the timeline had to be cut off. Unlock all tracks to make room for them.`,
     );
   const apart = drift.filter(({ seconds }) => seconds >= HEARD).sort((a, b) => b.seconds - a.seconds)[0];
   if (apart)
