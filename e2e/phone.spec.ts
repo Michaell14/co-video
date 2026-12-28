@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContextOptions, type Locator, type Page } from '@playwright/test';
 import { dockTab, menuEntry, noReloads, trackErrors } from './helpers';
 import { addTitle, joins, notice, owner } from './people';
+import { interview, onPhone, quietFile } from './spoken-stage';
 
 /**
  * A phone: a small screen that is touched. It is for watching, for comments and for plain cuts, and what
@@ -9,6 +10,8 @@ import { addTitle, joins, notice, owner } from './people';
  */
 const UPRIGHT = { width: 390, height: 844 };
 const PHONE: BrowserContextOptions = { viewport: UPRIGHT, screen: UPRIGHT, hasTouch: true, isMobile: true };
+const ACROSS = { width: 1180, height: 820 };
+const TABLET: BrowserContextOptions = { viewport: ACROSS, screen: ACROSS, hasTouch: true, isMobile: true };
 
 type Point = [x: number, y: number];
 
@@ -429,6 +432,111 @@ test.describe('a finger on the timeline', () => {
     // A title is written in its field, and the keyboard of the phone lies over nothing.
     await expect(dockTab(page, 'Inspector')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('textbox', { name: 'Text content' })).toBeFocused();
+    expect(faults(errors)).toEqual([]);
+  });
+});
+
+/**
+ * Three shots `v1` to `v3` with their sound `s1` to `s3`: a finger selects two of them, does something with
+ * both, and is done.
+ */
+async function selectsSeveral(page: Page): Promise<void> {
+  const finger = await fingers(page);
+  const middle = async (id: string): Promise<Point> => {
+    const { x, y, width, height } = (await page.locator(`[data-clip="${id}"]`).boundingBox())!;
+    return [x + width / 2, y + height / 2];
+  };
+  const ids = (): Promise<string[]> => tandem(page, (t) => [...t.ui.getState().selection].sort());
+  const starts = (): Promise<number[]> =>
+    tandem(page, (t) => ['v1', 's1', 'v2', 's2'].map((id) => t.session.store.get().clips[id]?.start));
+  const holds = async (id: string) => {
+    await finger.down(await middle(id));
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    await finger.up();
+  };
+  const line = page.getByRole('group', { name: 'Select several clips' });
+  await expect(line).toHaveCount(0);
+
+  // The menu of a held clip has it on top. The clip is selected with its sound, as with a click.
+  await holds('v1');
+  await expect(page.getByRole('menuitem').first()).toHaveText('Select several');
+  await menuEntry(page, 'Select several').tap();
+  await expect(line).toHaveText('2 clips selectedDone');
+
+  // A tap adds a clip and what it is linked to, wherever it is taken from, and takes them away again.
+  await finger.tap(await middle('s3'));
+  await expect.poll(ids).toEqual(['s1', 's3', 'v1', 'v3']);
+  await finger.tap(await middle('v2'));
+  await expect(line).toContainText('6 clips selected');
+  await finger.tap(await middle('v3'));
+  await expect.poll(ids).toEqual(['s1', 's2', 'v1', 'v2']);
+
+  // Beside the clips a tap moves the playhead, and a swipe the view: neither lets go of them.
+  const { x, y } = (await page.locator('.lane[data-kind="video"]').first().boundingBox())!;
+  await finger.tap([x + 60, y + 12]);
+  await expect.poll(() => frame(page)).toBeGreaterThan(0);
+  await finger.drag(await middle('v2'), [-40, 0]);
+  await tandem(page, (t) => t.cmd.zoomFit());
+  expect(await ids()).toEqual(['s1', 's2', 'v1', 'v2']);
+
+  // Held a little longer than a tap, one of them brings the others along.
+  expect(await starts()).toEqual([0, 0, 290, 290]);
+  await tandem(page, (t) => t.ui.getState().set({ snapping: false }));
+  await tandem(page, (t) => t.session.store.commit(['v3', 's3'].map((id) => ({ op: 'removeClip', id }))));
+  await finger.drag(await middle('v2'), [40, 0], HELD);
+  await expect.poll(async () => (await starts())[0]).toBeGreaterThan(0);
+  const [first] = await starts();
+  expect(await starts()).toEqual([first, first, 290 + first, 290 + first]);
+  await expect(line).toBeVisible();
+
+  // The menu is the one for all of them, and does not ask again.
+  await holds('s2');
+  await expect(menuEntry(page, 'Select several')).toHaveCount(0);
+  await menuEntry(page, 'Sound').tap();
+  await expect(menuEntry(page, 'Line up by sound')).toBeVisible();
+  await page.keyboard.press('Escape');
+  if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  // Done: they stay selected, and a tap is what it was.
+  await line.getByRole('button', { name: 'Done' }).tap();
+  await expect(line).toHaveCount(0);
+  expect(await ids()).toEqual(['s1', 's2', 'v1', 'v2']);
+  await finger.tap(await middle('v1'));
+  await expect.poll(ids).toEqual(['s1', 'v1']);
+
+  // The last one that is taken away ends it, and so does whatever leaves nothing selected.
+  await holds('v1');
+  await menuEntry(page, 'Select several').tap();
+  await finger.tap(await middle('v1'));
+  await expect(line).toHaveCount(0);
+  await holds('v1');
+  await menuEntry(page, 'Select several').tap();
+  await finger.tap(await middle('s2'));
+  await holds('v2');
+  await menuEntry(page, /^Delete/).tap();
+  await expect.poll(async () => (await starts()).some((at) => at !== undefined)).toBe(false);
+  await expect(line).toHaveCount(0);
+}
+
+test.describe('several clips on a phone', () => {
+  test.use(PHONE);
+
+  test('are selected with a finger, tap by tap', async ({ page }) => {
+    const errors = trackErrors(page);
+    await onPhone(page, quietFile().file);
+    await selectsSeveral(page);
+    expect(faults(errors)).toEqual([]);
+  });
+});
+
+test.describe('several clips on a tablet', () => {
+  test.use(TABLET);
+
+  test('are selected with a finger, tap by tap', async ({ page }) => {
+    const errors = trackErrors(page);
+    await interview(page, quietFile().file);
+    await selectsSeveral(page);
     expect(faults(errors)).toEqual([]);
   });
 });

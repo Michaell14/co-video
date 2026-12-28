@@ -69,6 +69,7 @@ import { gapBefore } from '../../state/gaps';
 import { whyNoPausesOn } from '../../state/hearCommands';
 import { mark } from '../../state/keepMarks';
 import { beginGesture, commit } from '../../state/props';
+import { useIsSelecting } from '../../state/selecting';
 import { shortcutOf } from '../../state/shortcuts';
 import { heldPoint } from '../../state/trackPoints';
 import {
@@ -134,6 +135,7 @@ import {
 } from './layout';
 import { meterFall, watchLevels } from './levels';
 import { LostClips } from './LostClips';
+import { Selecting, touchedMenu } from './Selecting';
 import { WorkInBar } from './WorkInBar';
 import type { Session } from '../../session/session';
 import './timeline.css';
@@ -498,16 +500,12 @@ const Toolbar = memo(function Toolbar() {
   const snapping = useUI((s) => s.snapping);
   const ripple = useUI((s) => s.rippleMode);
   const linked = useUI((s) => s.linkedSelection);
-  const ppf = useUI((s) => s.ppf);
   const held = useUI((s) => s.selectedGap);
   const gap = useProject((p) => gapBefore(p, held) !== null);
   const point = useUI((s) => s.selectedPoint);
   const pointed = useProject((p) => heldPoint(p, point) !== null);
   const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap || pointed;
   const set = useUI((s) => s.set);
-  const settings = useProject((p) => p.settings);
-  const lo = Math.log(MIN_PPF);
-  const hi = Math.log(MAX_PPF);
   // A tool that edits is put down when the access to edit goes: it would do nothing in the lanes.
   useEffect(() => {
     if (!editable && (tool === 'blade' || tool === 'slip')) set({ tool: 'select' });
@@ -515,8 +513,10 @@ const Toolbar = memo(function Toolbar() {
   // Whoever is being recorded sees that they are, and the way to stop it, at every width.
   const recording = useUI((s) => !!s.recording);
   const working = useIsWorkOutside();
+  // A finger on a tablet has that in the place of the zoom.
+  const selecting = useIsSelecting();
   const bar = useRef<HTMLDivElement>(null);
-  useBar(bar, 6, `${recording} ${working}`);
+  useBar(bar, 6, `${recording} ${working} ${selecting}`);
   const more = (): MenuEntry[] => [
     { label: 'Add marker', keys: 'm', off: refused, onSelect: () => cmd.addMarker() },
     { label: 'Add title', keys: 't', off: refused, onSelect: () => cmd.addTitle() },
@@ -689,51 +689,62 @@ const Toolbar = memo(function Toolbar() {
       <div className="tl__room" />
       <WorkInBar goes={GOES.work} />
       <div className="tl__room" />
-      <ButtonRow label="Zoom">
-        <IconButton
-          label="Zoom out"
-          keys="minus"
-          tipPlace="top"
-          data-goes={GOES.zoom}
-          onClick={() => cmd.zoom(1 / 1.4)}
-        >
-          <ZoomOut />
-        </IconButton>
-        <div className="tl__zoom" data-goes={GOES.slider}>
-          <Slider
-            value={Math.log(ppf)}
-            min={lo}
-            max={hi}
-            ariaLabel="Timeline zoom"
-            valueText={(v) => inView(getTimelineWidth() / Math.exp(v), settings)}
-            onChange={(v) => {
-              const cur = useUI.getState().ppf;
-              cmd.zoom(clampPpf(Math.exp(v)) / cur);
-            }}
-          />
-        </div>
-        <IconButton
-          label="Zoom in"
-          keys="equal"
-          tipPlace="top"
-          data-goes={GOES.zoom}
-          onClick={() => cmd.zoom(1.4)}
-        >
-          <ZoomIn />
-        </IconButton>
-        <IconButton
-          label="Fit timeline"
-          keys="shift+z"
-          tipPlace="top"
-          data-goes={GOES.zoom}
-          onClick={() => cmd.zoomFit()}
-        >
-          <Maximize2 />
-        </IconButton>
-      </ButtonRow>
+      {selecting ? <Selecting /> : <Zoom />}
     </div>
   );
 });
+
+/** Closer, further away, and all of it. */
+function Zoom() {
+  const ppf = useUI((s) => s.ppf);
+  const settings = useProject((p) => p.settings);
+  const lo = Math.log(MIN_PPF);
+  const hi = Math.log(MAX_PPF);
+  return (
+    <ButtonRow label="Zoom">
+      <IconButton
+        label="Zoom out"
+        keys="minus"
+        tipPlace="top"
+        data-goes={GOES.zoom}
+        onClick={() => cmd.zoom(1 / 1.4)}
+      >
+        <ZoomOut />
+      </IconButton>
+      <div className="tl__zoom" data-goes={GOES.slider}>
+        <Slider
+          value={Math.log(ppf)}
+          min={lo}
+          max={hi}
+          ariaLabel="Timeline zoom"
+          valueText={(v) => inView(getTimelineWidth() / Math.exp(v), settings)}
+          onChange={(v) => {
+            const cur = useUI.getState().ppf;
+            cmd.zoom(clampPpf(Math.exp(v)) / cur);
+          }}
+        />
+      </div>
+      <IconButton
+        label="Zoom in"
+        keys="equal"
+        tipPlace="top"
+        data-goes={GOES.zoom}
+        onClick={() => cmd.zoom(1.4)}
+      >
+        <ZoomIn />
+      </IconButton>
+      <IconButton
+        label="Fit timeline"
+        keys="shift+z"
+        tipPlace="top"
+        data-goes={GOES.zoom}
+        onClick={() => cmd.zoomFit()}
+      >
+        <Maximize2 />
+      </IconButton>
+    </ButtonRow>
+  );
+}
 
 /**
  * The row of a phone: the cuts, and the zoom for who does not know of the two fingers. What else is done
@@ -747,12 +758,13 @@ const TouchBar = memo(function TouchBar() {
   const gap = useProject((p) => gapBefore(p, held) !== null);
   const hasSel = useUI((s) => s.selection.length > 0 || !!s.selectedTransition) || gap;
   const bar = useRef<HTMLDivElement>(null);
+  const selecting = useIsSelecting();
   const none = refused ?? (!hasSel && clipFirst());
   const more = (): MenuEntry[] => {
     const { selection, snapping, rippleMode, linkedSelection } = useUI.getState();
     const project = session.store.get();
     const clip = selection.find((id) => project.clips[id]);
-    if (clip) return clipMenu(project, clip, refused);
+    if (clip) return touchedMenu(clipMenu(project, clip, refused));
     return [
       { label: 'Add title', onSelect: () => cmd.addTitle() },
       { label: 'Add marker', onSelect: () => cmd.addMarker() },
@@ -792,17 +804,21 @@ const TouchBar = memo(function TouchBar() {
         </ButtonRow>
       )}
       <div className="tl__room" />
-      <ButtonRow label="Zoom">
-        <IconButton label="Zoom out" tipPlace="top" onClick={() => cmd.zoom(1 / 1.4)}>
-          <ZoomOut />
-        </IconButton>
-        <IconButton label="Zoom in" tipPlace="top" onClick={() => cmd.zoom(1.4)}>
-          <ZoomIn />
-        </IconButton>
-        <IconButton label="Fit timeline" tipPlace="top" onClick={() => cmd.zoomFit()}>
-          <Maximize2 />
-        </IconButton>
-      </ButtonRow>
+      {selecting ? (
+        <Selecting />
+      ) : (
+        <ButtonRow label="Zoom">
+          <IconButton label="Zoom out" tipPlace="top" onClick={() => cmd.zoom(1 / 1.4)}>
+            <ZoomOut />
+          </IconButton>
+          <IconButton label="Zoom in" tipPlace="top" onClick={() => cmd.zoom(1.4)}>
+            <ZoomIn />
+          </IconButton>
+          <IconButton label="Fit timeline" tipPlace="top" onClick={() => cmd.zoomFit()}>
+            <Maximize2 />
+          </IconButton>
+        </ButtonRow>
+      )}
     </div>
   );
 });

@@ -183,6 +183,15 @@
   height: 48px;
   padding: 0 6px;
 }
+/* On a phone that lies on its side the row has half of the screen: the words give way, and not `Done`. */
+.touchbar > .tl__several {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.touchbar > .tl__several > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* The head of a track is its name and what it is set to, and all of it opens its menu. */
 .th--one {
   padding: 0;

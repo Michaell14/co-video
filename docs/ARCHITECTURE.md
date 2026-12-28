@@ -1912,15 +1912,16 @@ the device still is not there when the recording runs, the picture does not wait
   begun comment in the drafts of the session, the zoom of the timeline in `state/ui.ts`. Commands
   open a tab with `cmd.showPanel`, never by setting the state themselves. Which comments somebody
   has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
-- **A phone is not a small window.** `isPhone` (`features/share/device.ts`) asks for a finger and a small
-  screen, and `data-phone` on the page says so to the styles. Only a phone is offered less: `wide` on an
-  entry of a menu leaves it out there, the workspace is always Edit, and there are no handles on the
-  picture. A window of a computer that is as small has the forms of the arrangement and everything in
-  them. Fingers on the lanes are heard first by `features/timeline/touch.ts`, on tablets too: a swipe
+- **A phone is not a small window.** `isPhone` (`features/share/device.ts`) asks for a finger and a
+  small screen, and `data-phone` on the page says so to the styles. Only a phone is offered less: `wide`
+  on an entry of a menu leaves it out there, the workspace is always Edit, and there are no handles on
+  the picture. A window of a computer that is as small has the forms of the arrangement and everything
+  in them. Fingers on the lanes are heard first by `features/timeline/touch.ts`, on tablets too: a swipe
   moves the view, a tap is a click, and a finger that has rested on a selected clip is let through, so
-  that from there on it is the same drag as that of a mouse, with the same snapping and the same step
-  of undo. Full screen is the picture alone on the page (`alone` in `state/ui.ts`), because an iPhone
-  has no other.
+  that from there on it is the same drag as that of a mouse, with the same snapping and the same step of
+  undo. A finger has no key to hold: `Select several` in the menu of a held clip makes every press a
+  click with Shift for as long as something is selected (`state/selecting.ts`). Full screen is the
+  picture alone on the page (`alone` in `state/ui.ts`), because an iPhone has no other.
 - **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
   one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,
   `data-comes`), and `useBar` (`ui/bar.ts`) goes up the stages until nothing runs over. It measures

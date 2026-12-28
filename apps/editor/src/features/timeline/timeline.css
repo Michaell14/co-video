@@ -67,6 +67,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* How many clips a finger has selected, and the way out of it. */
+.tl__several {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 6px;
+  color: var(--fg-1);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
 .tl__tools {
   display: flex;
   gap: 1px;

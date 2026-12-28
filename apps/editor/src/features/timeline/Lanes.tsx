@@ -125,6 +125,7 @@ import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../st
 import { useUnsureCaptions } from '../../state/captionBar';
 import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
+import { isSelecting } from '../../state/selecting';
 import { onlyCompound } from '../../state/sequences';
 import { shortcutOf, spaceOperates } from '../../state/shortcuts';
 import { areSoundAlone } from '../../state/soundAlone';
@@ -223,6 +224,7 @@ import {
 import { VolumeLine } from './VolumeLine';
 import { laneShift } from './moves';
 import { gravestGap, type LossKind } from './pictureLoss';
+import { touchedMenu } from './Selecting';
 import { gravest } from './soundLoss';
 import { useTouch, type Finger } from './touch';
 import { slipOf, slippedClip, trimText, whyNoSlip, type Trimming } from './trimLabel';
@@ -1225,8 +1227,9 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       let handle = isBar(clip, ui().ppf)
         ? undefined
         : target.closest<HTMLElement>('[data-handle]')?.dataset.handle;
-      // A finger covers the small ones. It chooses a transition, and takes a clip by its ends.
-      if (e.finger && !(e.finger === 'tap' && handle?.startsWith('trans')))
+      // A finger covers the small ones. It chooses a transition, unless it goes from clip to clip to
+      // select several, and takes a clip by its ends.
+      if (e.finger && !(e.finger === 'tap' && handle?.startsWith('trans') && !isSelecting()))
         handle = e.finger === 'start' || e.finger === 'end' ? e.finger : undefined;
       if (handle === 'trans-in' || handle === 'trans-out') {
         const side = handle === 'trans-in' ? 'in' : 'out';
@@ -1333,7 +1336,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       // takes along, with Ctrl down too, which is how a drag asks for the other kind of drop. So
       // what a click does to the selection waits until the press has turned out to be one.
       let click: 'only' | 'remove' | null = null;
-      const several = e.shiftKey || e.metaKey || e.ctrlKey;
+      const several = e.shiftKey || e.metaKey || e.ctrlKey || isSelecting();
       if (ui().workspace === 'color' && !several && !e.altKey) toGrade.current = { id: clip.id, at: f };
       if (!selectedSet.has(clip.id)) ui().select(group, several);
       else if (!several) click = 'only';
@@ -1377,14 +1380,15 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     // Empty space: marquee, or a click that moves the playhead and selects the gap it is on.
     const lane = laneAt(lanes, toY(e.clientY));
     const gap = lane && !lane.track.locked ? gapAt(p, lane.track.id, Math.floor(f)) : null;
+    const keeps = e.shiftKey || isSelecting();
     drag.current = {
       kind: 'marquee',
       x0: f * ui().ppf,
       y0: toY(e.clientY),
-      keep: e.shiftKey ? ui().selection : [],
+      keep: keeps ? ui().selection : [],
       moved: false,
       frame: atTheEnd(f),
-      gap: editable && !e.shiftKey ? (gap?.after ?? null) : null,
+      gap: editable && !keeps ? (gap?.after ?? null) : null,
     };
   };
 
@@ -2467,7 +2471,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
    * be dragged; the tap of a finger drags nothing, and what a finger holds is no press.
    */
   const pauseUnder = (e: Pressed): PauseMark | null => {
-    if (!pausesOn || tool !== 'select' || e.button !== 0) return null;
+    if (!pausesOn || tool !== 'select' || e.button !== 0 || isSelecting()) return null;
     if (e.finger ? e.finger !== 'tap' : (e.target as Element).closest('[data-handle]') || lineUnder(e))
       return null;
     const clip = under(e);
@@ -2485,12 +2489,17 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     const p = store();
     holding.current = session.canEdit ? heldBy(drag.current).map((id) => p.clips[id]) : [];
   };
-  /** The menu of the clip `id`, which is selected with it, or of the empty room where there is none. */
-  const offer = (e: Parameters<typeof openContextMenu>[0], id: ID | undefined) => {
-    if (id && !selectedSet.has(id)) ui().select(ui().linkedSelection ? withLinked(store(), [id]) : [id]);
+  /**
+   * The menu of the clip `id`, which is selected with it, or of the empty room where there is none. A finger
+   * finds in it how to select more than one, and while it does, the clip comes to those it has.
+   */
+  const offer = (e: Parameters<typeof openContextMenu>[0], id: ID | undefined, touch = false) => {
+    if (id && !selectedSet.has(id))
+      ui().select(ui().linkedSelection ? withLinked(store(), [id]) : [id], touch && isSelecting());
     const lane = laneAt(lanes, toY(e.clientY));
     const at = Math.max(0, Math.floor(toFrame(e.clientX)));
-    openContextMenu(e, id ? clipMenu(store(), id, refused()) : laneMenu(store(), lane, at, refused()));
+    const items = id ? clipMenu(store(), id, refused()) : laneMenu(store(), lane, at, refused());
+    openContextMenu(e, touch && id ? touchedMenu(items) : items);
   };
   const pressOf = (at: Finger, finger: Pressed['finger']): Pressed => ({
     ...at,
@@ -2522,7 +2531,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     hold: (at, edge) => begin(pressOf(at, edge ?? 'body')),
     carried: () => !!drag.current && begun(drag.current),
     giveBack: () => finish(null, true),
-    menu: (at) => offer({ ...at, preventDefault: () => {} }, under({ ...at, pointerType: 'touch' })?.id),
+    menu: (at) =>
+      offer({ ...at, preventDefault: () => {} }, under({ ...at, pointerType: 'touch' })?.id, true),
     limit: () => scrollLimit(store(), ui().ppf, width),
   });
 
