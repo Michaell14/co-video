@@ -282,6 +282,35 @@ test('tapping along puts each caption where the space bar was pressed', async ({
   expect(problems(errors)).toEqual([]);
 });
 
+test('no notice lies on the line under the picture, in the smallest window', async ({ page }) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  await lay(page);
+  await fromText(page, LONGER);
+  await expect(check(page)).toBeVisible();
+  await page.setViewportSize({ width: 640, height: 400 });
+  /** Something to say, and how much of the line is under what is said. */
+  const covered = async (): Promise<number> => {
+    await inPage(page, (t) => {
+      t.ui.getState().select(Object.keys(t.session.store.get().clips).slice(0, 1));
+      t.cmd.copy();
+    });
+    await expect(toast(page, 'Copied 1 clip').last()).toBeVisible();
+    return page.evaluate(() => {
+      const line = document.querySelector('.capbar')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.toast')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((n) => n.height && n.left < line.right && n.right > line.left)
+        .filter((n) => n.top < line.bottom && n.bottom > line.top).length;
+    });
+  };
+  await expect.poll(covered).toBe(0);
+  await check(page).getByRole('button', { name: 'Tap along' }).click();
+  await expect(tapping(page)).toBeVisible();
+  await expect.poll(covered).toBe(0);
+  expect(problems(errors)).toEqual([]);
+});
+
 test('the keyboard alone makes captions, taps along and leaves them', async ({ page }) => {
   const errors = trackErrors(page);
   await localProject(page);

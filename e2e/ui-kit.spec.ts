@@ -2230,6 +2230,51 @@ test.describe('small marks', () => {
 });
 
 test.describe('toasts', () => {
+  test('lie under a menu and a list, and over the window behind them', async ({ page }) => {
+    await sample(page);
+    const said = (n: number) =>
+      page.evaluate((n) => {
+        const { ui, cmd, session } = (window as any).tandem;
+        ui.getState().select(Object.keys(session.store.get().clips).slice(0, n));
+        cmd.copy();
+      }, n);
+    /** Whether what is seen in the middle of `inner`, laid over the notice, belongs to it. */
+    const onTop = (inner: string) =>
+      page.evaluate((inner) => {
+        const open = document.querySelector<HTMLElement>(inner)!;
+        const notice = document.querySelector('.toast')!.getBoundingClientRect();
+        // The place it has in the window depends on the window. Which of them is seen does not.
+        Object.assign(open.style, {
+          left: `${notice.left}px`,
+          top: `${notice.top - 20}px`,
+          transform: 'none',
+        });
+        const at = [notice.left + 20, notice.top + notice.height / 2] as const;
+        return !!document.elementFromPoint(...at)?.closest(inner);
+      }, inner);
+    await said(1);
+    await expect(page.locator('.toast', { hasText: 'Copied 1 clip' })).toBeVisible();
+    await page.getByRole('button', { name: /^Sort media/ }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    expect(await onTop('.popover')).toBe(true);
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ dialog: 'project' }));
+    await said(2);
+    await expect(page.locator('.toast', { hasText: 'Copied 2 clips' })).toBeVisible();
+    expect(
+      await page.evaluate(() => {
+        const { left, top, height } = [...document.querySelectorAll('.toast')]
+          .at(-1)!
+          .getBoundingClientRect();
+        return !!document.elementFromPoint(left + 20, top + height / 2)?.closest('.toast');
+      }),
+    ).toBe(true);
+    await page.locator('.dialog [aria-haspopup="listbox"]').first().click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    expect(await onTop('.popover')).toBe(true);
+  });
+
   test('lie on no dialog and not on the palette, however little room there is', async ({ page }) => {
     await sample(page);
     const overlaps = () =>
