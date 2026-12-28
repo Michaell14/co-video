@@ -135,10 +135,9 @@ test('is found and done with the keyboard alone, given up, and says what it want
   const stop = page.locator('.tl__toolbar').getByRole('button', { name: 'Stop' });
   await stop.focus();
   await page.keyboard.press('Enter');
-  // It ends with the file that is being opened.
-  await expect(page.locator('.working')).toContainText('Stopping…');
-  await page.evaluate(() => (window as any).hear());
+  // It ends at once, and does not wait for the file that is being opened. Nothing comes of that one either.
   await expect(page.locator('.working')).toHaveCount(0);
+  await page.evaluate(() => (window as any).hear());
   expect(await starts(page)).toEqual(WRONG);
   await expect(toast(page, 'Lined up')).toHaveCount(0);
 
