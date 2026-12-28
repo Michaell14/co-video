@@ -146,6 +146,25 @@ const CUTS_TO_BEAT: readonly (readonly [string, number | 'nearest'])[] = [
 /** What goes by what is heard in the clips. */
 const HEAR_COMMANDS: Command[] = [
   {
+    id: 'captions-from-text',
+    title: 'Captions: paste what is said…',
+    group: 'Insert',
+    run: () => ui().set({ dialog: 'captions' }),
+  },
+  {
+    id: 'caption-begins',
+    title: 'Caption: it begins here',
+    group: 'Edit',
+    run: () => void cmd.captionBegins(),
+  },
+  { id: 'caption-check', title: 'Next caption to check', group: 'Edit', run: () => cmd.checkCaption() },
+  {
+    id: 'caption-tap',
+    title: 'Tap along with the captions',
+    group: 'Edit',
+    run: () => void cmd.tapCaptions(),
+  },
+  {
     id: 'clear-voice',
     title: 'Clear voice: on or off',
     group: 'Audio',

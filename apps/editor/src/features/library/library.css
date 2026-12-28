@@ -587,6 +587,10 @@
   padding: 8px 10px;
   text-align: left;
 }
+/* One that asks something first, and cannot be dragged. */
+.gen--does {
+  cursor: pointer;
+}
 .gen svg {
   width: 18px;
   height: 18px;

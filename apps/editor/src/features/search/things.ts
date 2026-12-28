@@ -3,9 +3,11 @@ import { EFFECTS, LOOKS, TRANSITIONS, type EffectDef, type LookDef, type Transit
 import type { FontChoice } from '../../fonts';
 import { CROSSFADE } from '../../state/crossfades';
 import {
+  CAPTION_WAYS,
   GENERATORS,
   SHAPES,
   TEXT_PRESETS,
+  type CaptionWay,
   type Generator,
   type ShapeTile,
   type TextPreset,
@@ -55,6 +57,13 @@ export const asShape = (s: ShapeTile): Findable => ({
   name: s.label,
   under: ['shape:*'],
 });
+export const asCaptions = (c: CaptionWay): Findable => ({
+  key: `captions:${c.id}`,
+  name: c.name,
+  description: c.description,
+  // The commands for them have their words.
+  under: ['captions:*', `cmd:${c.id}`],
+});
 export const asGenerator = (g: Generator): Findable => ({
   key: `gen:${g.type}`,
   name: g.name,
@@ -79,6 +88,7 @@ export function countIn(tab: SearchedTab, query: string): number {
     case 'text':
       return (
         find(TEXT_PRESETS, query, asTitle).length +
+        find(CAPTION_WAYS, query, asCaptions).length +
         find(SHAPES, query, asShape).length +
         find(GENERATORS, query, asGenerator).length
       );

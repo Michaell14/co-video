@@ -20,6 +20,7 @@ import {
   type BeatsDone,
 } from './beats';
 import { cmd, frame } from './commands';
+import { isCaptionTrack } from './edits';
 import { soundsOf } from './hearCommands';
 import { useUI } from './ui';
 import { whyNoWork, work } from './working';
@@ -133,6 +134,7 @@ export function whyNoCutToBeat(s: Session, clips: readonly ID[]): string | null 
 
 /** Whether there are pictures among the clips with music under them, so that a menu offers to cut them to it. */
 export const mayCutToBeat = (s: Session, clips: readonly ID[]): boolean =>
+  clips.some((id) => !isCaptionTrack(s.store.get().tracks[s.store.get().clips[id]?.trackId])) &&
   !!(songUnder(s, clips) ?? songToMark(s, clips));
 
 // ───────────────────────────────────────────────────────────── menus ──

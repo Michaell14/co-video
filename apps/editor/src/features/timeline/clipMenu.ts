@@ -26,6 +26,7 @@ import { currentSession } from '../../session/hooks';
 import { partsInWords } from '../../state/attributes';
 import { isSong } from '../../state/beats';
 import { beatEntry, cutEntries, markEntry, mayCutToBeat, whyNoCutToBeat } from '../../state/beatCommands';
+import { isCaption, whyNoCheck } from '../../state/captionCommands';
 import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
@@ -350,6 +351,15 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
         label: 'Cut to the beat',
         off: whyNoCutToBeat(session, selection),
         items: () => cutEntries(session, selection),
+      }),
+    isCaption(p, c) &&
+      edit({
+        label: 'Captions',
+        items: [
+          { label: 'It begins here, at the playhead', onSelect: () => void cmd.captionBegins(c.id) },
+          { label: 'Tap along from this one', onSelect: () => void cmd.tapCaptions(c.id) },
+          { label: 'Next one to check', off: whyNoCheck(p), onSelect: () => cmd.checkCaption() },
+        ],
       }),
     edit(compound ? { label: 'Compound clip', items: () => compoundClip(p, compound) } : make),
     'separator',

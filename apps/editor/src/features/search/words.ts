@@ -208,6 +208,12 @@ export const WORDS: Record<string, string> = {
     'silence, silences, remove silence, cut silence, trim silence, silent parts, silence detection, auto cut, dead air, gaps in speech, breathing, breaths, jump cut, jump cuts, tighten, shorten talking, faster interview, podcast, talking head, strip silence',
   'cmd:line-up':
     'sync, synchronise, synch, sync audio, sync cameras, sync sound, match sound, multicam, multi camera, second camera, two cameras, external microphone, external sound, external recorder, recorder, lavalier, clapperboard, clap, slate, waveform, align, merge clips, double system, out of sync',
+  'captions:*': 'captions, subtitles, titles',
+  'cmd:captions-from-text':
+    'captions from text, auto captions, auto subtitles, automatic subtitles, subtitles, transcript, transcribe, transcription, speech to text, script, lyrics, spoken words, cc, closed captions',
+  'cmd:caption-begins': 'move caption, subtitle timing, subtitles off, sync subtitles, late, early, retime',
+  'cmd:caption-check': 'subtitle, wrong caption, proofread, review captions',
+  'cmd:caption-tap': 'tap to time, tap in time, subtitle timing, sync subtitles, lyrics, space bar',
   'cmd:beats':
     'beat, find the beat, beat detection, detect beats, beat markers, beat marks, beat sync, bpm, tempo, rhythm, music, song, downbeat, metronome',
   'cmd:beats-double': 'too few beats, double the beats, faster beat',

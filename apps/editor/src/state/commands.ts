@@ -175,8 +175,10 @@ import { placeCues, stackCaptions } from './captions';
 import { CROSSFADE, meansCrossfade } from './crossfades';
 import * as sound from './soundCommands';
 import * as beat from './beatCommands';
+import * as captions from './captionCommands';
 import type { BeatChange } from './beats';
 import * as hear from './hearCommands';
+import type { CaptionRequest } from './textCaptions';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
 import { commitEdits, keeperOf, withMarkers } from './follow';
@@ -3021,6 +3023,11 @@ export const cmd = {
   toggleClearVoice: (ids?: readonly ID[]): void => hear.toggleClearVoice(ids),
   removePauses: (place?: PausePlace): void => hear.removePauses(place),
   lineUp: (ids?: readonly ID[]): Promise<void> => hear.lineUp(ids),
+  // Captions from a text are in `captionCommands.ts`.
+  makeCaptions: (request: CaptionRequest): Promise<void> => captions.makeCaptions(request),
+  captionBegins: (id?: ID): Promise<void> => captions.captionBegins(id),
+  checkCaption: (dir?: -1 | 1): void => captions.checkCaption(dir),
+  tapCaptions: (id?: ID): Promise<void> => captions.tapCaptions(id),
   // What goes by the beat of the music is in `beatCommands.ts`.
   markBeats: (id?: ID): Promise<void> => beat.markTheBeats(id),
   putBeatsRight: (to: BeatChange['to'], id?: ID): void => beat.putBeatsRight(to, id),

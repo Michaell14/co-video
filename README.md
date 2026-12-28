@@ -231,6 +231,11 @@ at the same time.
   that a file gives its captions are left out. They stay on the shots they are written to: a cut that
   closes takes along those it leaves nothing of, and says how many, and a shot at another speed with
   ripple editing on shows them for as long as its words take
+- **Captions from a text**: paste what is said, and Tandem breaks it into captions and lays them under the
+  voice, lined up roughly. It does not recognise words, so the text has to be there. It says how many captions
+  may be more than a second off and goes from one of those to the next. “It begins here” puts one right and
+  lines up those after it anew. Or tap along: the film plays, and every press of the space bar begins the next
+  caption, where somebody begins to speak if that is near
 - 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two

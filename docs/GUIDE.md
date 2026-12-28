@@ -108,6 +108,23 @@ If the lines are too fast or too slow, right-click the song, choose **Beats**, a
 where a bar begins. If that is wrong, put the playhead on the right beat and choose **A bar begins at the
 playhead**.
 
+### Put captions under what is said
+
+You need the text: what you read aloud, or what you have typed while listening. Tandem does not recognise
+words. Open **Titles** at the top left, go down to **Captions** and press **From a text…**. Paste the text and
+press **Make captions**. Tandem listens to the voice and lays the captions under it, lined up roughly.
+
+Where a caption may be in the wrong place, a line under the picture says so. Press **Hear it**. If the caption
+is right, press **It is right**. If not, put the playhead where it should begin and press **It begins here**.
+The captions after it move as well.
+
+If many are wrong, press **Tap along**. The film plays, and you press the space bar whenever the caption that
+is shown begins. `Backspace` takes one back, `Enter` puts the captions there, and `Esc` leaves them as they
+were. On a phone there are buttons for that.
+
+If somebody has given you a file that ends in `.srt` or `.vtt`, press **From a file…** instead. It has the times
+in it already.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

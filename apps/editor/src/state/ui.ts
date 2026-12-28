@@ -21,7 +21,16 @@ export type Tool = 'select' | 'blade' | 'slip' | 'hand';
 export type Workspace = 'edit' | 'color' | 'audio';
 export type LibraryTab = 'media' | 'text' | 'looks' | 'effects' | 'transitions';
 export type DialogId =
-  'export' | 'share' | 'shortcuts' | 'versions' | 'palette' | 'project' | 'profile' | 'attributes' | null;
+  | 'export'
+  | 'share'
+  | 'shortcuts'
+  | 'versions'
+  | 'palette'
+  | 'project'
+  | 'profile'
+  | 'attributes'
+  | 'captions'
+  | null;
 
 /** What `Paste attributes…` can be told to paste, each part by itself, in the order it lists them. */
 export const ATTRIBUTE_PARTS = [

@@ -122,6 +122,7 @@ import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { hasPicture } from '../../state/looks';
 import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
+import { useUnsureCaptions } from '../../state/captionBar';
 import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
 import { onlyCompound } from '../../state/sequences';
@@ -2445,9 +2446,11 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     const ids = [tabStop, focus?.id, lastFocus, summoned, selectedTransition?.clipId, dropHint?.clipId];
     return new Set([...ids, ...onTop].filter((id) => id != null));
   }, [tabStop, focus?.id, lastFocus, summoned, selectedTransition?.clipId, dropHint?.clipId, onTop]);
+  // The captions that are gone through one by one, as `captionBar.ts` has them.
+  const unsure = useUnsureCaptions();
   const faults = useMemo(
-    () => barFaults(live, offline, session.thumbs, overlapping, ppf),
-    [live, offline, session, overlapping, ppf, faultsVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => barFaults(live, offline, session.thumbs, overlapping, ppf, unsure),
+    [live, offline, session, overlapping, ppf, faultsVersion, unsure], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const marks = useMemo<BarMarks>(
     () => ({ selected: selectedSet, peers: peerSel, faults, built }),
@@ -2727,6 +2730,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                     fading={fading?.id === c.id ? fading.side : null}
                     fadeMoved={fading?.id === c.id && fading.moved}
                     missing={missing}
+                    unsure={unsure.has(c.id)}
                     arrival={arrival}
                     undecodable={damaged}
                     soundLost={lost?.lost ?? null}
@@ -2950,6 +2954,8 @@ interface ClipViewProps {
   fadeMoved: boolean;
   /** The media is not in the project any more, or its file is on neither this device nor the server. */
   missing: boolean;
+  /** A caption that may be in the wrong place, while they are gone through. */
+  unsure: boolean;
   /** Somebody else is sending that file, or one inside this compound clip, at this moment. */
   arrival: Arrival | null;
   /** What the clip shows of its media cannot be decoded on this page. */
@@ -3010,6 +3016,7 @@ const ClipView = memo(function ClipView({
   fading,
   fadeMoved,
   missing,
+  unsure,
   arrival,
   undecodable,
   soundLost,
@@ -3163,6 +3170,11 @@ const ClipView = memo(function ClipView({
               {pictureLost ? pictureLossChip(pictureLost) : soundLossChip(soundLost!)}
             </span>
           )}
+          {unsure && (
+            <span className="clip__chip clip__chip--warn clip__chip--tip" data-chip="check" {...tip(UNSURE)}>
+              {w >= CHECK_W ? 'Check' : '?'}
+            </span>
+          )}
           {overlapping && (
             <span className="clip__chip clip__chip--warn">
               <Layers2 />
@@ -3264,6 +3276,9 @@ const ClipView = memo(function ClipView({
 
 /** Under this width a clip that is out of sync keeps the number and leaves the signs beside it out. */
 const DRIFT_W = 90;
+/** From this width on a word fits beside the name. */
+const CHECK_W = 120;
+const UNSURE = 'This caption may be more than a second off.';
 
 /** What the chip of a clip that is out of sync means, and where it is put right. */
 const driftTip = (clip: Clip, drift: number): string =>

@@ -33,6 +33,7 @@ import { ImportReports } from '../library/ImportReports';
 import { Library } from '../library/Library';
 import { Mixer } from '../audio/Mixer';
 import { CommandPalette, ShortcutsDialog } from '../palette/Palette';
+import { CaptionsDialog } from '../captions/CaptionsDialog';
 import { isPhone } from '../share/device';
 import { NotAvailable } from '../share/NotAvailable';
 import { ShareDialog } from '../share/ShareDialog';
@@ -395,6 +396,7 @@ function Panels() {
       {dialog === 'project' && <ProjectSettingsDialog onClose={closeDialog} />}
       {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
       {dialog === 'attributes' && <PasteAttributesDialog onClose={closeDialog} />}
+      {dialog === 'captions' && <CaptionsDialog onClose={closeDialog} />}
       {dialog === 'palette' && <CommandPalette onClose={closeDialog} />}
     </div>
   );

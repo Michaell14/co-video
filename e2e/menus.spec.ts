@@ -129,6 +129,15 @@ test('every menu stands whole in a small window, and so does every one it leads 
   await menuOf(page, 'alone');
   await lookThrough(page, 'three clips');
 
+  // A title that is a caption has an entry that leads to what there is for captions, and is cut to no beat.
+  const { trackId: words } = (await root(page)).clips.title;
+  const { name } = (await root(page)).tracks[words];
+  await select(page, []);
+  await commit(page, [{ op: 'updateTrack', id: words, patch: { name: 'Captions' } }]);
+  expect(await labels(await menuOf(page, 'title'))).toContain('Captions');
+  await lookThrough(page, 'a caption');
+  await commit(page, [{ op: 'updateTrack', id: words, patch: { name } }]);
+
   // With music under a picture, whose beats are known, there is one entry more, and one that leads on for the music.
   const { tone } = (await root(page)).clips;
   await commit(page, [

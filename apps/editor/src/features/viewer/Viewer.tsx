@@ -53,6 +53,7 @@ import { Trying } from './Trying';
 import { useFollowed } from './useFollowed';
 import { PairTitles, usePaired } from './Pair';
 import { ContextLost, MediaNotice } from './PictureNotice';
+import { CaptionBar } from '../captions/CaptionBar';
 import { SourceMonitor } from './SourceMonitor';
 import { Transport } from './Transport';
 import './viewer.css';
@@ -240,6 +241,7 @@ export function Viewer() {
       {!sourceAsset && <InsideChip />}
       <Trying />
       <SourceMonitor />
+      <CaptionBar />
       <Transport />
       {/* What is otherwise only to be seen, such as a mark that was set (see `say`). */}
       <div className="sr-only" role="status" ref={saidIn} />

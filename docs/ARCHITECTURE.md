@@ -1614,7 +1614,17 @@ the first of these and lays the rest along the speech anew. `tappedAt` turns a k
 plays into the beginning of the words it was meant for, with which nine of ten are within 0.15 seconds
 whatever way somebody speaks. Every line has the time of each of its words (`words`), as a recogniser would
 give them, so one could take the place of the line-up later. `state/textCaptions.ts` of the editor makes
-one step of each of these, on a track of its own, and says what was left out and what is uncertain.
+one step of each of these, on a track of its own, and says what was left out and what is uncertain. The times
+of the words go into the document with the caption (`saidWords`, `TextProps.words`), and one that is moved
+gets new ones. Captions of a file have none, and their own times are right: when one of them is moved or
+tapped, those behind it stay.
+
+What is in doubt is known to nobody but the browser that made the captions. `state/captionBar.ts` keeps every
+step with the captions that it put, moved and doubts, and adds up those that are not undone, so Undo brings a
+doubt back and Redo takes it away again. It ends with the track, with the timeline that is open and with the
+project. `captionCommands.ts` has the commands, `features/captions` the window and the line under the picture.
+While somebody taps along, that line takes the space bar, Backspace, Enter and Escape before anything else
+gets them, unless a field, a menu or a window is open.
 
 **The master.** What the tracks add up to goes through the project's fader and through one
 `MasterChain` (`masterChain.ts`), which is a limiter and a measure in one. It looks 5 ms ahead for

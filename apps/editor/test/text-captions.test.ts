@@ -185,6 +185,19 @@ describe('captions from a text', () => {
     expect(s.store.get().tracks).toEqual(before.tracks);
   });
 
+  it('know when each of their words is said, so that these can light up', () => {
+    const s = seat();
+    const { clips } = captionsFromText(s, { text: TEXT, ...VOICE });
+    for (const id of clips) {
+      const { duration, text } = s.store.get().clips[id];
+      const words = text!.words!;
+      expect(words.map(([, word]) => word).join(' ')).toBe(text!.content.replace('\n', ' '));
+      expect(words[0][0]).toBe(0);
+      words.forEach(([at], i) => i && expect(at).toBeGreaterThan(words[i - 1][0]));
+      expect(words.at(-1)![0]).toBeLessThan(duration);
+    }
+  });
+
   it('are broken into shorter lines in a frame that is upright', () => {
     const upright = seat(SAID, [{ op: 'settings', patch: { width: 1080, height: 1920 } }]);
     const longest = (s: Seat): number =>
@@ -305,6 +318,47 @@ describe('putting captions right', () => {
     expect(starts(s, ids)).toEqual(wrong);
   });
 
+  it('by moving one gives the words of all that move another time, and leaves those of the others', () => {
+    const { s, ids, first, right } = late();
+    const words = (id: ID) => s.store.get().clips[id].text!.words!;
+    // As if one had been longer there: its words are said later than it now lasts.
+    const slow = words(first).map(([at, word]): [number, string] => [at * 40, word]);
+    const { text } = s.store.get().clips[first];
+    s.store.commit([{ op: 'updateClip', id: first, patch: { text: { ...text!, words: slow } } }]);
+    const before = words(ids[0]);
+    moveCaption(s, first, right[ids.indexOf(first)], VOICE);
+    expect(words(ids[0])).toEqual(before);
+    for (const id of ids) expect(words(id).at(-1)![0]).toBeLessThan(s.store.get().clips[id].duration);
+    expect(words(first).map(([, word]) => word)).toEqual(slow.map(([, word]) => word));
+  });
+
+  it('leaves the others where they are if their times came with them, out of a file', () => {
+    for (const how of ['moved', 'tapped']) {
+      const { s, ids, first } = late();
+      const k = ids.indexOf(first);
+      s.store.commit(
+        ids.map((id): Edit => {
+          const { text } = s.store.get().clips[id];
+          return { op: 'updateClip', id, patch: { text: { ...text!, words: null } } };
+        }),
+      );
+      const before = starts(s, ids);
+      if (how === 'moved')
+        expect(moveCaption(s, first, before[k] - 30, VOICE).said).toBe('Moved the caption.');
+      else {
+        const { trackId } = s.store.get().clips[first];
+        const along = tapAlong(s, { track: trackId, ...VOICE, frame: before[k] });
+        along.tap(before[k] - 24);
+        expect(along.finish().said).toBe('Put 1 caption where you tapped.');
+      }
+      expect(
+        starts(s, ids).filter((at, i) => at !== before[i]),
+        how,
+      ).toHaveLength(1);
+      expect(starts(s, ids)[k], how).toBeLessThan(before[k]);
+    }
+  });
+
   it('leaves what is certain, and what is before and behind that', () => {
     const { s, ids, first, right } = late();
     const k = ids.indexOf(first);
@@ -356,7 +410,7 @@ describe('putting captions right', () => {
     expect(along.next()?.id).toBe(ids[5]);
     expect(s.store.get()).toBe(before);
     const got = along.finish();
-    expect(got.said).toBe('Put 5 captions where you tapped.');
+    expect(got.said).toBe('Put 5 captions where you tapped and lined up 3 others anew.');
     expect(clipsOnTrack(s.store.get(), trackId).map((c) => c.id)).toEqual(all);
     // Those that were tapped, and those behind them that were not.
     near(s, ids, right, 8);

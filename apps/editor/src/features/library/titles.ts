@@ -190,6 +190,22 @@ export const GENERATORS: readonly Generator[] = [
   { type: 'adjustment', name: 'Adjustment layer', description: 'Grade or add effects to everything below' },
 ];
 
+/** A way in which captions come into the film: the command that has the same words. */
+export interface CaptionWay {
+  id: 'captions-from-text' | 'import-captions';
+  name: string;
+  description: string;
+}
+
+export const CAPTION_WAYS: readonly CaptionWay[] = [
+  {
+    id: 'captions-from-text',
+    name: 'From a text…',
+    description: 'Paste what is said, and it is laid under the voice',
+  },
+  { id: 'import-captions', name: 'From a file…', description: '.srt or .vtt, with the times it has' },
+];
+
 /** In a tall frame a title for the lower part stands above what phone apps lay over the picture. */
 const LOW_IN_TALL = 0.24;
 
