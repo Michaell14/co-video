@@ -506,7 +506,9 @@ function ProjectCard({ project: p, index }: { project: ProjectEntry; index: numb
           )}
           {p.duration > 0 && <span className="pcard__dur mono">{formatClock(p.duration)}</span>}
         </div>
-        <div className="pcard__name">{p.name}</div>
+        <div className="pcard__name" dir="auto">
+          {p.name}
+        </div>
         <div className="pcard__meta">
           <Clock size={11} /> {timeAgo(p.updatedAt)}
           <span className="mono">

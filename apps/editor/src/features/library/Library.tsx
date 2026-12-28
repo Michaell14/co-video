@@ -504,6 +504,7 @@ function MediaPool() {
           </span>
           <input
             placeholder="Search media"
+            dir="auto"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
@@ -1022,7 +1023,7 @@ const AssetCard = memo(function AssetCard({
             </button>
           )}
         </div>
-        <div className="asset__name" title={asset.name}>
+        <div className="asset__name" dir="auto" title={asset.name}>
           {asset.name}
         </div>
         <div className="asset__meta mono">

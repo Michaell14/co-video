@@ -17,6 +17,7 @@ import { beginGesture, commit } from '../../state/props';
 import { useUI, type MixerDrawer, type SeqLevel } from '../../state/ui';
 import { ButtonRow, cx, Slider, tip, whenCut } from '../../ui/core';
 import { usingKeyboard } from '../../ui/layers';
+import { said } from '../../ui/said';
 import { heardInside } from '../timeline/compoundLook';
 import { trackSays } from '../timeline/describe';
 import type { Levels } from '../timeline/levels';
@@ -83,7 +84,7 @@ export function Mixer() {
       {(inside !== null || readOnly) && (
         <div className="panel__head">
           <div className="panel__title mixer__title" title={inside ?? undefined}>
-            {inside !== null && `Inside “${inside}”`}
+            {inside !== null && said(`Inside “${inside}”`)}
           </div>
           <span className="panel__spacer" />
           {readOnly && <span className="badge">{accessBadge(meta)}</span>}
@@ -176,7 +177,7 @@ function Strip({
     >
       <div className="strip__name">
         <span className="th__tag mono">{label}</span>
-        <span className="strip__of" {...whenCut(t.name)}>
+        <span className="strip__of" dir="auto" {...whenCut(t.name)}>
           {t.name}
         </span>
       </div>

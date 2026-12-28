@@ -34,6 +34,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from 'react';
 import {
   clamp,
@@ -895,6 +896,15 @@ function RangeBar({
   );
 }
 
+/** What a marker says when somebody rests on it: a name and a note, each read from its own side. */
+const markerSaid = ({ name, note }: Marker): ReactNode => (
+  <>
+    <bdi>{name}</bdi>
+    {note && ' — '}
+    {note && <bdi>{note}</bdi>}
+  </>
+);
+
 const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside }: RulerProps) {
   const session = useSession();
   const editable = useCanEdit();
@@ -1170,9 +1180,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
           data-marker={m.id}
           aria-label={`Marker ${m.name}, ${formatTimecode(m.frame, settings)}${m.note ? `: ${m.note}` : ''}`}
           style={{ left: m.frame * ppf - scrollX, ['--c' as string]: m.color }}
-          {...(editing?.marker.id === m.id
-            ? {}
-            : tip(m.note ? `${m.name} — ${m.note}` : m.name, undefined, 'top'))}
+          {...(editing?.marker.id === m.id ? {} : tip(markerSaid(m), undefined, 'top'))}
           onClick={(e) => {
             // A press of the pointer is the ruler's (it seeks, drags, and edits on the second
             // press), so only a click that no pointer made is acted on here: Enter or Space.
@@ -1195,7 +1203,13 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
             className="ruler__comment"
             aria-label={`Comment by ${c.authorName} at ${formatTimecode(c.frame, settings)}: ${c.text.slice(0, 80)}`}
             style={{ left: c.frame * ppf - scrollX, background: c.authorColor }}
-            {...tip(`${c.authorName}: ${c.text.slice(0, 80)}`, undefined, 'top')}
+            {...tip(
+              <>
+                <bdi>{c.authorName}</bdi>: <bdi>{c.text.slice(0, 80)}</bdi>
+              </>,
+              undefined,
+              'top',
+            )}
             onPointerDown={(e) => {
               hideTip();
               e.stopPropagation();
@@ -1683,6 +1697,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
               className="th__rename"
               autoFocus
               aria-label="Track name"
+              dir="auto"
               placeholder={label}
               value={renaming}
               onFocus={(e) => e.target.select()}
@@ -1712,6 +1727,7 @@ const TrackHeader = memo(function TrackHeader({ lane, onOwnHeight, onHold }: Tra
             <span
               ref={name}
               className="th__name"
+              dir="auto"
               // A name that is cut off is a stop for Tab: the keyboard asks for the rest by resting
               // there, as the pointer does.
               tabIndex={stop ? 0 : undefined}

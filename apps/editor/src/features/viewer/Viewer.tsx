@@ -676,7 +676,7 @@ function InsideChip() {
     >
       <SquareStack />
       <span className="inside__name" title={name}>
-        Inside “{name}”
+        Inside “<bdi>{name}</bdi>”
       </span>
       {uses > 1 && (
         <span className="inside__uses" {...tip(usesSentence(uses))}>

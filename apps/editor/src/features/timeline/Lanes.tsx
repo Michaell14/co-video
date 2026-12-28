@@ -3148,7 +3148,9 @@ const ClipView = memo(function ClipView({
       {roomy && !compound && (
         <div className="clip__label">
           <Icon />
-          <span className="clip__name">{label}</span>
+          <span className="clip__name" dir="auto">
+            {label}
+          </span>
           {missing && (
             <span className="clip__chip">
               <CircleAlert />
@@ -3286,7 +3288,11 @@ const ClipView = memo(function ClipView({
         <i key={t} className="clip__kf" data-handle="keyframe" data-t={t} style={{ left: t * ppf }} />
       ))}
       {overlapping && <i className="clip__overlap" />}
-      {peerColor && <span className="clip__peer">{peerName}</span>}
+      {peerColor && (
+        <span className="clip__peer" dir="auto">
+          {peerName}
+        </span>
+      )}
     </div>
   );
 });

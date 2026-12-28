@@ -455,6 +455,7 @@ export function TopBar() {
         <span className="topbar__called" data-typed={name} data-name={settings.name}>
           <input
             className="topbar__name"
+            dir="auto"
             value={name}
             aria-label="Project name"
             spellCheck={false}

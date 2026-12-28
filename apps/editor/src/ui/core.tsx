@@ -45,6 +45,7 @@ import {
   type PopoverPlace,
 } from './layers';
 import { guardTyping, whenLost } from './strayKeys';
+import { said } from './said';
 import { isDoublePress, isDrag, type Press } from './press';
 import { isSliderKey, sliderKey } from './slider';
 import { unitInWords } from './spoken';
@@ -151,7 +152,7 @@ export function TooltipLayer() {
   if (!tip) return null;
   return createPortal(
     <div ref={ref} className="tooltip" role="tooltip">
-      <span>{tip.text}</span>
+      <span>{said(tip.text)}</span>
       {tip.keys && <Kbd keys={tip.keys} />}
     </div>,
     document.body,
@@ -250,7 +251,7 @@ export const whenCut = (text: string, place: 'top' | 'bottom' = 'bottom', inside
       const of = inside ? el.querySelector(inside) : el;
       return !!of && of.scrollWidth > of.clientWidth;
     },
-    text,
+    <bdi>{text}</bdi>,
     undefined,
     place,
   );
@@ -1116,6 +1117,7 @@ export function TextField({
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           type={type}
+          dir="auto"
           value={value}
           placeholder={placeholder}
           autoFocus={autoFocus}
@@ -1527,7 +1529,7 @@ export function MenuList({
           onClick={() => setOpen(null)}
         >
           <ChevronLeft />
-          <span className="menu-item__label">{lead.label}</span>
+          <span className="menu-item__label">{said(lead.label)}</span>
         </button>
         <div className="menu-sep" role="separator" />
         <MenuEntries entries={shownEntries(submenuOf(lead))} onClose={onClose} />
@@ -1705,7 +1707,7 @@ function MenuItem({
       >
         {marks && <span className="menu-item__check">{checked && <Check />}</span>}
         {dot && <i className="menu-item__dot" style={{ background: dot }} />}
-        <span className="menu-item__label">{label}</span>
+        <span className="menu-item__label">{said(label)}</span>
         {items ? <ChevronRight className="menu-item__more" /> : keys && <Kbd keys={keys} />}
       </button>
       {anchor && (
@@ -2039,7 +2041,7 @@ export function Select<T extends string | number>({
         }}
       >
         <span id={valueId} style={current?.style}>
-          {current?.label ?? placeholder ?? '—'}
+          {said(current?.label) ?? placeholder ?? '—'}
         </span>
         <ChevronDown />
       </button>
@@ -2067,7 +2069,7 @@ export function Select<T extends string | number>({
                   >
                     <span className="menu-item__check">{o.value === value && <Check />}</span>
                     <span className="menu-item__label" style={o.style}>
-                      {o.label}
+                      {said(o.label)}
                     </span>
                   </button>
                 </div>
@@ -2356,7 +2358,7 @@ export function Dialog({
         <div className="dialog__head">
           {icon && <span className="dialog__icon">{icon}</span>}
           <h2 className="dialog__title" id={titleId}>
-            {title}
+            {said(title)}
           </h2>
           <IconButton label="Close" keys="escape" onClick={onClose}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round">
@@ -2529,7 +2531,7 @@ function ToastCard({
           <path d="M12 11v6m0-9.5v.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
         )}
       </svg>
-      <span>{t.text}</span>
+      <span>{said(t.text)}</span>
       {[t.action, t.action?.or].map(
         (a, i) =>
           a && (

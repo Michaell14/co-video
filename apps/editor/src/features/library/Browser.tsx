@@ -62,6 +62,7 @@ export function SearchBar({ things, count }: { things: string; count?: number })
         </span>
         <input
           placeholder={count ? `Search ${count} ${things}` : `Search ${things}`}
+          dir="auto"
           value={query}
           spellCheck={false}
           onChange={(e) => search(e.target.value)}

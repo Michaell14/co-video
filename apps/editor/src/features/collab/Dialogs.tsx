@@ -228,7 +228,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
               versions.map((v) => (
                 <div key={v.id} className="version">
                   <div className="grow">
-                    <b>{v.name}</b>
+                    <b dir="auto">{v.name}</b>
                     <span>
                       {savedAt(v.createdAt)} {v.author && `· ${v.author}`}
                     </span>

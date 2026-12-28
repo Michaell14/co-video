@@ -277,7 +277,9 @@ function Properties() {
   return (
     <>
       <div className="panel__head">
-        <div className="panel__title insp__title">{title}</div>
+        <div className="panel__title insp__title" dir="auto">
+          {title}
+        </div>
         {!selTrans && (one || clips.length === 1) && (
           <span className="badge">{one ? 'Compound clip' : KIND_NAME[clips[0].type]}</span>
         )}

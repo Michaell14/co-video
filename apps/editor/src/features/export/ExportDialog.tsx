@@ -804,7 +804,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <div className="exp__done" role="status" id={summary}>
             <Film />
             <div>
-              <b>{phase.name}</b>
+              <b dir="auto">{phase.name}</b>
               <span>
                 {phase.bytes !== null
                   ? `${formatBytes(phase.bytes)} · `

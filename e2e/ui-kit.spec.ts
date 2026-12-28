@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { chooserOnKey, dockTab, newProject } from './helpers';
+import { chooserOnKey, dockTab, menuEntry, newProject } from './helpers';
 
 /**
  * The building blocks every panel is made of: dialogs, menus, selects, fields, sliders, tooltips,
@@ -2227,6 +2227,88 @@ test.describe('small marks', () => {
     expect(upright.over).toBeGreaterThan(8);
     expect(upright.apart).toBeLessThan(1);
   });
+});
+
+test('what somebody has written ends where it is read to, from the right as well', async ({ page }) => {
+  // Arabic, Hebrew, and one with something in it that is read from the left.
+  const [sun, hello, take] = ['شمس فوق البحر.', 'שלום לכולם!', 'مقابلة Take 2.'];
+  await sample(page);
+  /** Whether the last sign of `text` stands left of its first letter, wherever the page shows it in `inside`. */
+  const turned = (inside: string, text: string) =>
+    page.evaluate(
+      ([inside, text]) => {
+        const found: boolean[] = [];
+        for (const el of document.querySelectorAll(inside)) {
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) {
+            const node = walk.currentNode as Text;
+            const from = node.data.indexOf(text);
+            if (from < 0) continue;
+            const at = (i: number) => {
+              const range = document.createRange();
+              range.setStart(node, from + i);
+              range.setEnd(node, from + i + 1);
+              return range.getBoundingClientRect();
+            };
+            found.push(at(text.length - 1).right <= at(0).left + 0.5);
+          }
+        }
+        return found.length ? found.every(Boolean) : 'is not there';
+      },
+      [inside, text],
+    );
+  const ends = (inside: string, text: string) => expect.poll(() => turned(inside, text), inside).toBe(true);
+
+  await page.evaluate(
+    ([sun, hello, take]) => {
+      const { session, ui, cmd } = (window as any).tandem;
+      const p = session.store.get();
+      const first = (all: object): any => Object.values(all)[0];
+      const clip: any = Object.values(p.clips).find((c: any) => c.type === 'video');
+      const audio: any = Object.values(p.tracks).find((t: any) => t.kind === 'audio');
+      session.store.commit([
+        { op: 'updateClip', id: clip.id, patch: { name: sun } },
+        { op: 'updateTrack', id: clip.trackId, patch: { name: hello } },
+        { op: 'updateTrack', id: audio.id, patch: { name: take } },
+        { op: 'updateAsset', id: first(p.assets).id, patch: { name: take } },
+        { op: 'setMarker', marker: { id: 'here', frame: 30, name: sun, note: hello, color: '#ff0000' } },
+      ]);
+      ui.getState().select([clip.id]);
+      cmd.renameProject(sun);
+    },
+    [sun, hello, take],
+  );
+  await ends('.clip__name', sun);
+  await ends('.insp__title', sun);
+  await ends('.th__name', hello);
+  await ends('.asset__name', take);
+  await page.locator('[data-marker="here"]').hover();
+  await ends('.tooltip', sun);
+  await ends('.tooltip', hello);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('marker');
+  await ends('.palette__title', sun);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (window as any).tandem.cmd.openWorkspace('audio'));
+  await ends('.strip__of', take);
+  await page.getByRole('tab', { name: 'Comments' }).click();
+  await page.getByRole('textbox', { name: 'Comment at the playhead' }).fill(`${sun}\n${take}`);
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await ends('.comment__text', sun);
+  await ends('.comment__text', take);
+
+  // On the first page, in a notice and in a question, where the name stands among words of ours.
+  await page.getByRole('button', { name: 'All projects' }).click();
+  await ends('.pcard__name', sun);
+  await page.getByRole('button', { name: `Options for ${sun}` }).click();
+  await menuEntry(page, 'Duplicate').click();
+  await ends('.toast', sun);
+  await page
+    .getByRole('button', { name: `Options for ${sun}` })
+    .first()
+    .click();
+  await menuEntry(page, /^Delete/).click();
+  await ends('.dialog__title', sun);
 });
 
 test.describe('toasts', () => {

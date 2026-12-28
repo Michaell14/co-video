@@ -64,6 +64,11 @@ h4 {
   font: inherit;
 }
 
+/* A name keeps its place in a row, whichever side it is read from. In a field the letters begin at that side. */
+:where(:not(input, textarea))[dir='auto'] {
+  text-align: left;
+}
+
 button {
   background: none;
   border: none;
