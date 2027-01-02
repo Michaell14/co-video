@@ -159,7 +159,7 @@ export const useUnsureCaptions = (): ReadonlySet<ID> =>
 
 // ──────────────────────────────────────────────────── the text as it was left ──
 
-/** What was put into the window, for as long as nothing has come of it. */
+/** What was put into the window: for as long as nothing has come of it, and again once that is undone. */
 export interface CaptionDraft {
   text: string;
   /** The tracks somebody speaks on; null for those that Tandem takes for it. */
@@ -169,10 +169,20 @@ export interface CaptionDraft {
 }
 
 const drafts = new WeakMap<Session, CaptionDraft>();
+/** What the last captions were made of, and the step that made them. */
+const used = new WeakMap<Session, { draft: CaptionDraft; step: OpenStep }>();
 const EMPTY: CaptionDraft = { text: '', voices: null, between: true };
 
-export const draftOf = (s: Session): CaptionDraft => drafts.get(s) ?? EMPTY;
+export const draftOf = (s: Session): CaptionDraft => {
+  const last = used.get(s);
+  return drafts.get(s) ?? (last && s.store.takenBack(last.step) ? last.draft : EMPTY);
+};
 export const keepDraft = (s: Session, draft: CaptionDraft | null): void => {
   if (draft) drafts.set(s, draft);
   else drafts.delete(s);
 };
+/** Captions were made of it in `step`. Whoever takes them back most likely tries again with the same text. */
+export function draftUsed(s: Session, step: OpenStep): void {
+  used.set(s, { draft: draftOf(s), step });
+  drafts.delete(s);
+}

@@ -14,7 +14,7 @@ import {
 } from '@tandem/core';
 import type { SpeechFinder } from '@tandem/engine';
 import { currentSession } from '../src/session/hooks';
-import { draftOf } from '../src/state/captionBar';
+import { draftOf, keepDraft } from '../src/state/captionBar';
 import { cmd } from '../src/state/commands';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
@@ -158,7 +158,6 @@ describe('captions from a text', () => {
     await cmd.makeCaptions({ text: TEXT, tracks: ['a1'] }, true);
     expect(said().at(-1)).toMatch(/lined up roughly.*Nobody is heard on A1, so they go by A2\.$/);
     expect(Math.abs(captions(store.get())[0].start - 30)).toBeLessThan(15);
-    expect(draftOf(currentSession()!).text).toBe('');
   });
 
   it('go by the track that somebody has ticked, whoever is heard on another', async () => {
@@ -167,5 +166,23 @@ describe('captions from a text', () => {
     expect(said().at(-1)).toMatch(/Nobody was heard speaking/);
     expect(speech.asked).toEqual(['street']);
     expect(captions(store.get())[0].start).toBe(0);
+  });
+
+  it('give the text back when they are undone, and only then', async () => {
+    const { store } = stage();
+    const s = currentSession()!;
+    const text = () => draftOf(s).text;
+    keepDraft(s, { text: TEXT, voices: ['a2'], between: false });
+    await cmd.makeCaptions({ text: TEXT, tracks: ['a2'] });
+    expect(text()).toBe('');
+    store.undo();
+    expect(draftOf(s)).toEqual({ text: TEXT, voices: ['a2'], between: false });
+    // Made anew of the same text without a letter being typed, it is still there for the next time.
+    await cmd.makeCaptions({ text: TEXT, tracks: ['a2'] });
+    expect(text()).toBe('');
+    store.undo();
+    expect(text()).toBe(TEXT);
+    store.redo();
+    expect(text()).toBe('');
   });
 });

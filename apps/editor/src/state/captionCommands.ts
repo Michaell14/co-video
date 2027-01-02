@@ -21,6 +21,7 @@ import { toast } from '../ui/core';
 import {
   captionsOn,
   closeCaptionBar,
+  draftUsed,
   endTapping,
   keepDraft,
   keepStep,
@@ -133,7 +134,7 @@ export async function makeCaptions(request: CaptionRequest, guessed = false): Pr
     toast(made.said, 'info', { label: 'Back to the text', run: askForText }, undefined, CAPTIONS);
     return;
   }
-  keepDraft(s, null);
+  draftUsed(s, step);
   const p = s.store.get();
   const [first] = made.clips;
   sitWith(s, p.clips[first].trackId, voices);
