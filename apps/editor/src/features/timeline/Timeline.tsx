@@ -1088,6 +1088,13 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
     hideTip();
     setEditing({ marker, rect: el.getBoundingClientRect() });
   };
+  // By key, for the one at the playhead: it has been brought into view, and drawn there by now.
+  const asked = useUI((s) => s.revealMarker);
+  useEffect(() => {
+    if (!asked) return;
+    useUI.getState().set({ revealMarker: null });
+    editMarker(asked);
+  }, [asked]);
 
   const markers = Object.values(markerMap);
   return (
@@ -1271,9 +1278,13 @@ function MarkerEditor({ marker, rect, onClose }: { marker: Marker; rect: DOMRect
   // focus itself first: a step that began only on focus could be missed, and the first letter
   // typed would then join the step before it, which is usually the one that made the marker.
   useEffect(() => beginGesture(), []);
+  // What it is called to begin with is in nobody's way: the first letter typed takes its place.
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => card.current?.querySelector('input')?.select(), []);
   return (
     <Popover anchor={rect} onClose={onClose} style={{ width: 240, padding: 8 }}>
       <div
+        ref={card}
         className="marker-ed"
         onKeyDownCapture={(e) => {
           // Enter in the name closes the editor, and focus is back on the marker before the key

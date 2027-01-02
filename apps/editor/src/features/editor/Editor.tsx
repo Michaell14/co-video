@@ -136,6 +136,7 @@ export function Editor({ link }: { link: ProjectLink }) {
         sourceCue: null,
         revealAsset: null,
         revealComment: null,
+        revealMarker: null,
         revealEffects: [],
         revealRow: null,
         poolSearch: '',

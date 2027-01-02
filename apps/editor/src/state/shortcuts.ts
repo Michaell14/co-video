@@ -897,7 +897,13 @@ export const COMMANDS: Command[] = [
   { id: 'add-audio-track', title: 'Add audio track', group: 'Timeline', run: () => cmd.addTrack('audio') },
 
   // Markers & range
-  { id: 'marker', title: 'Add / remove marker', group: 'Markers', keys: ['m'], run: () => cmd.addMarker() },
+  {
+    id: 'marker',
+    title: 'Add marker, or open the one here',
+    group: 'Markers',
+    keys: ['m'],
+    run: () => cmd.addMarker(),
+  },
   {
     id: 'next-marker',
     title: 'Go to next marker',

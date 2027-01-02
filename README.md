@@ -633,7 +633,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Slide them between their neighbours · by ten    | `Ctrl+Alt+,` `Ctrl+Alt+.` · with `Shift`    |
 | Make a compound clip · take one apart           | `Alt+G` · `Alt+Shift+G`                     |
 | Open the selected compound clip · go back out   | `Enter` · `U`                               |
-| Marker: add or remove · next · previous         | `M` · `Shift+M` · `Ctrl+Shift+M` or `Alt+M` |
+| Marker: add, again to name it · next · previous | `M` · `Shift+M` · `Ctrl+Shift+M` or `Alt+M` |
 | Tools: select · blade · slip · hand             | `V` · `B` · `Y` · `H`                       |
 | Zoom the timeline · fit it · zoom to selection  | `+` `-` · `Shift+Z` · `Z`                   |
 | Add a title                                     | `T`                                         |

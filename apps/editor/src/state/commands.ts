@@ -2355,8 +2355,12 @@ export const cmd = {
       const f = at ?? frame();
       const existing = Object.values(p.markers).find((m) => m.frame === f);
       if (existing) {
-        // Only the playhead form toggles: pointing at a place never takes a marker away.
-        if (at === undefined) s.store.commit([{ op: 'removeMarker', id: existing.id }]);
+        // Pressed again on the marker just set, the key is for its name, as in other editors. It took the
+        // marker away once, and whoever wanted to name it had lost it. Delete is in the card.
+        if (at === undefined && !s.player?.getState().playing) {
+          revealFrame(f);
+          ui().set({ revealMarker: existing.id });
+        }
         return;
       }
       const n = Object.keys(p.markers).length;

@@ -255,6 +255,20 @@ describe('markers and comments, with a compound clip open', () => {
     expect(said()).not.toContain(MAIN_ONLY);
   });
 
+  it('are opened to be named by the same press again, and not taken away', () => {
+    const { store } = staged();
+    open(store, deck(250));
+    cmd.addMarker();
+    const before = store.get();
+    cmd.addMarker();
+    expect(store.get()).toBe(before);
+    expect(ui().revealMarker).toBe(Object.keys(before.markers)[0]);
+    // A place that was pointed at has its marker already, and nothing was asked about it.
+    ui().set({ revealMarker: null });
+    cmd.addMarker(250);
+    expect([store.get(), ui().revealMarker]).toEqual([before, null]);
+  });
+
   it('are gone to on the main timeline, out of whatever is open', () => {
     const { store, player, pic, snd } = inside();
     cmd.seekMain(410);

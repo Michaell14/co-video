@@ -256,6 +256,8 @@ export interface UIState {
   revealAsset: { id: ID; mark: boolean } | null;
   /** The comment that was asked for on the ruler, for the panel to bring into view; it clears it then. */
   revealComment: ID | null;
+  /** The marker whose card was asked for by key, for the ruler to open; it clears it then. */
+  revealMarker: ID | null;
   /** Effects just added by hand, for the inspector to bring into view; it clears them once it has looked. */
   revealEffects: ID[];
   /** The row of the inspector that was asked for by name (see `rows.ts`); it clears it once it has looked. */
@@ -550,6 +552,7 @@ export const useUI = create<UIState>((set, get) => ({
   sourceMarks: {},
   revealAsset: null,
   revealComment: null,
+  revealMarker: null,
   revealEffects: [],
   revealRow: null,
   curveOf: null,
