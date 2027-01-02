@@ -37,7 +37,7 @@ export function CrossfadeInspector({ settings, clip }: { settings: ProjectSettin
     const heard = crossfadeOf(p, clip.id);
     return heard && crossfadeSaid(heard, p.settings);
   });
-  if (!t) return <div className="insp__empty insp__project">This crossfade was removed.</div>;
+  if (!t) return null;
   const fps = settings.fpsNum / settings.fpsDen;
   const lasts = (frames: number) => {
     setTransitionLength(clip, 'in', frames);

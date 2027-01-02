@@ -65,6 +65,7 @@ describe('what a server is called', () => {
       const said = [
         all.cannotReach(server),
         all.whyFailed(new TypeError('Failed to fetch'), server, 'x'),
+        ...[429, 502].map((status) => all.whyFailed(new ApiError('no', status, false), server, 'x')),
         ...[403, 404, 410, 429, 500].map((status) =>
           all.whyNotDeleted(new ApiError('no', status, true), server),
         ),
@@ -86,7 +87,15 @@ describe('what a server is called', () => {
   it('passes on what a server says itself, and never what a browser says of silence', async () => {
     const { ApiError, nameServer, whyFailed } = await load(false);
     const home = nameServer(null);
-    expect(whyFailed(new ApiError('The disk is tired', 500, true), home, 'x')).toBe('The disk is tired');
+    expect(whyFailed(new ApiError('The disk is tired', 500, true), home, 'x')).toBe('The disk is tired.');
+    expect(whyFailed(new ApiError('version not found', 404, true), home, 'x')).toBe('Version not found.');
+    // An answer without words has a number, which nobody is told.
+    expect(whyFailed(new ApiError('…', 502, false), home, 'x')).toBe(
+      'The server could not do this just now. Try again in a moment.',
+    );
+    expect(whyFailed(new ApiError('too many requests, slow down', 429, true), home, 'x')).toBe(
+      'The server has too much to do at once. Wait a minute, then try again.',
+    );
     // Of a full disk it is said whose it is.
     const full = new ApiError(NO_ROOM_ON_DISK, 507, true);
     expect(whyFailed(full, home, 'x')).toBe('There is no room left on the server.');

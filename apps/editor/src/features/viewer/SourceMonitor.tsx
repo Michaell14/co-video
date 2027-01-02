@@ -281,7 +281,9 @@ function Head({ asset, drag }: { asset: Asset; drag: { sourceIn: number; sourceO
         }}
       >
         <MonitorPlay size={14} />
-        <span className="source__name">{asset.name}</span>
+        <span className="source__name" dir="auto">
+          {asset.name}
+        </span>
       </span>
       <span className="badge">Source</span>
       <span style={{ flex: 1 }} />

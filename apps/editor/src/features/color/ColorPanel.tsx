@@ -1304,9 +1304,12 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
             />
           </Row>
           <p className="form__hint">
-            Applies to every clip that uses <b>{asset.name}</b>. Log footage is linearised with the camera’s
-            published transfer function and gamut, then mapped into the timeline — rolled off on SDR
-            timelines, kept at full range on HDR ones.
+            Applies to every clip that uses{' '}
+            <bdi>
+              <b>{asset.name}</b>
+            </bdi>
+            . Log footage is linearised with the camera’s published transfer function and gamut, then mapped
+            into the timeline — rolled off on SDR timelines, kept at full range on HDR ones.
             {asset.hdr && ' This file is tagged as HDR.'}
           </p>
         </>

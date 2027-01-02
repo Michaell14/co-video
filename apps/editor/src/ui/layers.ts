@@ -117,6 +117,16 @@ export function useLayer(
   }, [ref, modal, returnTo]);
 }
 
+/** Who hears of a window that opens in the middle of the page. */
+const windows = new Set<() => void>();
+
+/** Hear of every window as it opens. The palette is none: what it does is done to what is behind it. */
+export function onWindow(fn: () => void): () => void {
+  windows.add(fn);
+  return () => void windows.delete(fn);
+}
+export const windowOpens = (): void => windows.forEach((fn) => fn());
+
 const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 

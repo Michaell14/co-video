@@ -1970,8 +1970,12 @@ the device still is not there when the recording runs, the picture does not wait
   them. Fingers on the lanes are heard first by `features/timeline/touch.ts`, on tablets too: a swipe
   moves the view, a tap is a click, and a finger that has rested on a selected clip is let through, so
   that from there on it is the same drag as that of a mouse, with the same snapping and the same step
-  of undo. Full screen is the picture alone on the page (`alone` in `state/ui.ts`), because an iPhone
-  has no other.
+  of undo. A finger has no key to hold: `Select several` in the menu of a held clip makes every press a
+  click with Shift for as long as something is selected (`state/selecting.ts`). Safari on an iPhone never
+  sends a `contextmenu`, so `ui/hold.ts` makes one for a finger that rests, wherever it does: whoever has
+  a menu offers it from `onContextMenu` alone, and what the press had begun hears a `pointercancel`. A drag
+  or a control that acts on `pointerdown` has to give back there what it did. Full screen is the
+  picture alone on the page (`alone` in `state/ui.ts`), because an iPhone has no other.
 - **The frame of a zoom** (`features/viewer/ZoomFrame.tsx`, `state/zoomFrame.ts`) is of this person alone and
   not in the project until “Zoom here”. It is drawn from `placeWithin`, which is where the zoom will go, and
   not from where the pointer is. While it is there the handles of the clip are away and a press on the

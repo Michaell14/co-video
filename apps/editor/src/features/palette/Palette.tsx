@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { EFFECTS, formatTimecode, LOOKS, rootOf, TRANSITIONS } from '@tandem/core';
 import { useProject } from '../../session/hooks';
@@ -17,6 +17,8 @@ import './palette.css';
 interface Item {
   id: string;
   title: string;
+  /** The same as it is shown, where a text of somebody is part of it. */
+  shown?: ReactNode;
   /** What it is looked for as: a look, an effect or a title by its own name, without the words before it. */
   as: Findable;
   group: string;
@@ -60,6 +62,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       .map((m) => ({
         id: `mk:${m.id}`,
         title: `Go to marker: ${m.name}`,
+        shown: (
+          <>
+            Go to marker: <bdi>{m.name}</bdi>
+          </>
+        ),
         as: { key: `mk:${m.id}`, name: m.name, under: ['marker:*'] },
         group: formatTimecode(m.frame, settings),
         run: () => cmd.seekMain(m.frame),
@@ -182,7 +189,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                 onPointerMove={() => setActive(i)}
                 onClick={() => run(item)}
               >
-                <span className="palette__title">{item.title}</span>
+                <span className="palette__title">{item.shown ?? item.title}</span>
                 <span className="palette__group">{item.group}</span>
                 {item.keys && <Kbd keys={item.keys} />}
               </button>

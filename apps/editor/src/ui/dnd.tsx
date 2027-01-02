@@ -87,6 +87,11 @@ export function releaseFiles(): void {
 /** The last press that began on a drag source, to recognise the second press of a double-click. */
 let lastPress: (Press & { source: EventTarget }) | null = null;
 
+/** How far the pointer goes until it is dragging, in CSS pixels. */
+const DRAG_FROM = 5;
+/** The same for a finger. By then the browser has said whether it is scrolling the list (`pointercancel`). */
+const DRAG_FROM_TOUCH = 18;
+
 /**
  * Begin a drag from a pointerdown. A plain click (no movement) calls `onClick` instead, once per
  * double-click: people double-click a library tile to apply it and mean one, not two.
@@ -103,10 +108,11 @@ export function beginDrag(
   const press = { time: e.timeStamp, x: startX, y: startY, source: e.currentTarget };
   const repeated = lastPress?.source === press.source && isDoublePress(lastPress, press);
   lastPress = press;
+  const from = e.pointerType === 'touch' ? DRAG_FROM_TOUCH : DRAG_FROM;
   let dragging = false;
   const move = (ev: PointerEvent) => {
     if (!dragging) {
-      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < from) return;
       dragging = true;
       document.body.style.cursor = 'grabbing';
     }
@@ -115,6 +121,7 @@ export function beginDrag(
   const finish = (ev: PointerEvent, cancelled: boolean) => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', cancel);
     window.removeEventListener('keydown', key, true);
     document.body.style.cursor = '';
     if (dragging) {
@@ -126,6 +133,8 @@ export function beginDrag(
     } else if (!cancelled && !repeated) onClick?.();
   };
   const up = (ev: PointerEvent) => finish(ev, false);
+  // The list is scrolled by the finger, or it has rested there and has a menu now.
+  const cancel = (ev: PointerEvent) => finish(ev, true);
   const key = (ev: KeyboardEvent) => {
     if (ev.key === 'Escape') {
       ev.stopPropagation();
@@ -134,6 +143,7 @@ export function beginDrag(
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
   window.addEventListener('keydown', key, true);
 }
 

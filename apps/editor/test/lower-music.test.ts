@@ -9,6 +9,7 @@ import {
   emptyProject,
   makeClip,
   makeTrack,
+  makeTransition,
   type Clip,
   type Edit,
   type ID,
@@ -311,7 +312,12 @@ describe('the one press', () => {
   });
 
   it('is about the track of the crossfade that is selected in place of its clips', () => {
-    const { tracks } = stage(project(['Voice', 'Song', 'Hum'], [mark('a1', SPEAKS)]));
+    const fade: Edit = {
+      op: 'updateClip',
+      id: 's2',
+      patch: { transIn: makeTransition('crossDissolve', 20) },
+    };
+    const { tracks } = stage(project(['Voice', 'Song', 'Hum'], [mark('a1', SPEAKS), fade]));
     useUI.getState().set({ selection: [], selectedTransition: { clipId: 's2', side: 'in' } });
     cmd.toggleDucking();
     expect(said()).toEqual(['Song goes down while somebody speaks on Voice.']);

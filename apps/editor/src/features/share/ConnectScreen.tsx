@@ -407,7 +407,9 @@ function Connected({ own }: { own: OwnServer }) {
         <Projects heading="Only on this computer">
           {local.map((p) => (
             <li key={p.id} className="sharing__project">
-              <span className="sharing__name">{p.name}</span>
+              <span className="sharing__name" dir="auto">
+                {p.name}
+              </span>
               {elsewhere.has(p.id) ? (
                 <span className="sharing__note">Open in another tab</span>
               ) : (
@@ -490,7 +492,9 @@ function SharedProject({ project: p, elsewhere }: { project: ProjectEntry; elsew
 
   return (
     <li className="sharing__project">
-      <span className="sharing__name">{p.name}</span>
+      <span className="sharing__name" dir="auto">
+        {p.name}
+      </span>
       <Button aria-label={`Copy new link to ${p.name}`} busy={busy} onClick={() => void copy()}>
         Copy new link
       </Button>

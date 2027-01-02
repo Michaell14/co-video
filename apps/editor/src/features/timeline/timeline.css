@@ -12,6 +12,7 @@
   --tl-clip-r-narrow: var(--r-xs);
   --tl-ruler-label: color-mix(in srgb, var(--fg-2) 85%, transparent);
   --tl-tick: color-mix(in srgb, var(--fg-1) 28%, transparent);
+  --tl-bar-selected: var(--fg-1);
   --tl-tick-minor: var(--line-2);
   --tl-thumb-shade: color-mix(in srgb, var(--bg-0) 18%, transparent);
   --tl-fade-shade: color-mix(in srgb, var(--bg-0) 55%, transparent);
@@ -65,6 +66,16 @@
 .tl__work .working__words > :first-child {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* How many clips a finger has selected, and the way out of it. */
+.tl__several {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 6px;
+  color: var(--fg-1);
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 .tl__tools {

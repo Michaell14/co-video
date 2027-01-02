@@ -1,8 +1,8 @@
 /**
  * What fingers do on the lanes. A swipe moves the view, wherever it begins, so that nobody edits the
  * film who only looks through it. A tap is a click. A finger that rests on a clip that is selected takes
- * hold of it, and from there on it is the drag of the mouse; one that goes on resting opens the menu.
- * Two fingers zoom around the middle between them.
+ * hold of it, and from there on it is the drag of the mouse; one that goes on resting opens the menu, as it
+ * does everywhere (`ui/hold.ts`). Two fingers zoom around the middle between them.
  *
  * The lanes hear of none of this but the presses that are for them: the events of fingers are taken
  * before they come there, and let through again once a clip is held.
@@ -10,13 +10,10 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { cmd } from '../../state/commands';
 import { useUI } from '../../state/ui';
+import { SLOP } from '../../ui/hold';
 
-/** Nearer than this to where it came down, a finger has not moved, in CSS pixels. */
-export const SLOP = 8;
 /** How long a finger rests on a selected clip until it holds it. */
 export const LIFT_MS = 180;
-/** How long until the menu opens. */
-export const MENU_MS = 500;
 /** How far in from the end of a clip a finger takes hold of that end. A narrow clip keeps a middle. */
 const END_WIDTH = 22;
 /** Two fingers side by side, or one over the other, are at least so far apart. */
@@ -59,9 +56,14 @@ const FRICTION = 0.004;
 const STANDS_BELOW = 0.04;
 const still = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes): void {
+/**
+ * Hear the fingers on the lanes. What is returned opens the menu for the one that rests there, and says whether
+ * it did: not for one that has carried its clip somewhere.
+ */
+export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes): RefObject<() => boolean> {
   const on = useRef(lanes);
   on.current = lanes;
+  const menu = useRef<() => boolean>(() => false);
   useEffect(() => {
     const el = ref.current!;
     const body = el.closest<HTMLElement>('.tl__body')!;
@@ -71,17 +73,10 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
       null;
     let pinch: { gap: number; ppf: number; x: number; scrollX: number } | null = null;
     let lift: ReturnType<typeof setTimeout> | undefined;
-    let menu: ReturnType<typeof setTimeout> | undefined;
     let glide = 0;
-    /** The menu has come up under a finger that is still down. Lifted, it chooses nothing there. */
-    let answered = false;
     /** How fast the swipe goes, in pixels per millisecond, and when that was last known. */
     let speed = { x: 0, y: 0, at: 0 };
 
-    const settle = () => {
-      clearTimeout(lift);
-      clearTimeout(menu);
-    };
     const giveBack = () => {
       delete el.dataset.held;
       on.current.giveBack();
@@ -132,7 +127,7 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
       if (down.size > 1) {
         // While a clip is carried another finger is only in the way.
         if (down.size > 2 || (one?.does === 'holds' && on.current.carried())) return;
-        settle();
+        clearTimeout(lift);
         if (one?.does === 'holds') giveBack();
         one = null;
         const { ppf, scrollX } = useUI.getState();
@@ -153,24 +148,22 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
           const now = down.get(at.pointerId) ?? at;
           on.current.hold({ ...now, target: at.target }, endUnder(now.clientX, clip.left, clip.right));
         }, LIFT_MS);
-      menu = setTimeout(() => {
-        if (!one || one.does === 'swipes' || (one.does === 'holds' && on.current.carried())) return;
-        if (one.does === 'holds') giveBack();
-        one = null;
-        answered = true;
-        on.current.menu(at);
-      }, MENU_MS);
+    };
+    menu.current = () => {
+      if (!one || one.does === 'swipes' || (one.does === 'holds' && on.current.carried())) return false;
+      const { from, does } = one;
+      clearTimeout(lift);
+      if (does === 'holds') giveBack();
+      one = null;
+      on.current.menu(from);
+      return true;
     };
 
     const onMove = (e: PointerEvent) => {
       const was = down.get(e.pointerId);
       if (!was) return;
       down.set(e.pointerId, { ...was, clientX: e.clientX, clientY: e.clientY });
-      if (one?.does === 'holds' && one.from.pointerId === e.pointerId) {
-        if (Math.hypot(e.clientX - one.from.clientX, e.clientY - one.from.clientY) >= SLOP)
-          clearTimeout(menu);
-        return;
-      }
+      if (one?.does === 'holds' && one.from.pointerId === e.pointerId) return;
       e.stopPropagation();
       if (pinch && down.size === 2) {
         const { gap, x } = between();
@@ -184,7 +177,7 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
       const [dx, dy] = [e.clientX - one.from.clientX, e.clientY - one.from.clientY];
       if (one.does === 'rests') {
         if (Math.hypot(dx, dy) < SLOP) return;
-        settle();
+        clearTimeout(lift);
         // From here on, so that the view does not jump by what it took to know a swipe.
         one = { ...one, does: 'swipes', from: { ...one.from, clientX: e.clientX, clientY: e.clientY } };
         speed.at = performance.now();
@@ -201,7 +194,7 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
       if (!down.delete(e.pointerId)) return;
       const mine = one?.from.pointerId === e.pointerId ? one : null;
       if (mine) {
-        settle();
+        clearTimeout(lift);
         one = null;
         // The lanes let go of what they hold.
         delete el.dataset.held;
@@ -216,10 +209,6 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
       }
     };
 
-    const onLift = (e: TouchEvent) => {
-      if (answered && e.cancelable) e.preventDefault();
-      if (!e.touches.length) answered = false;
-    };
     /**
      * The view glides on by itself here. The browser would take the swipe for one of its own as well
      * and, for as long as its glide would last, the next tap for the one that ends it: a button
@@ -234,17 +223,16 @@ export function useTouch(ref: RefObject<HTMLElement | null>, lanes: TouchedLanes
     el.addEventListener('pointermove', onMove, first);
     el.addEventListener('pointerup', onUp, first);
     el.addEventListener('pointercancel', onUp, first);
-    el.addEventListener('touchend', onLift, { passive: false });
     el.addEventListener('touchmove', onSwipe, { passive: false });
     return () => {
-      settle();
+      clearTimeout(lift);
       cancelAnimationFrame(glide);
       el.removeEventListener('pointerdown', onDown, first);
       el.removeEventListener('pointermove', onMove, first);
       el.removeEventListener('pointerup', onUp, first);
       el.removeEventListener('pointercancel', onUp, first);
-      el.removeEventListener('touchend', onLift);
       el.removeEventListener('touchmove', onSwipe);
     };
   }, [ref]);
+  return menu;
 }

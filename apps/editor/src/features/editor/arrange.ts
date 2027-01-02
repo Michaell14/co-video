@@ -70,7 +70,7 @@ const UNDER_MIN = 160;
  * the window's height.
  */
 const UNDER_WHOLE: Record<Workspace, number> = { edit: UNDER, color: 336, audio: 336 };
-const OVER_LEAST = 0.25;
+const OVER_LEAST = 0.22;
 /** How much of the window's height a picture over a panel gets at most. */
 const OVER_PANEL = 0.42;
 /** What a panel keeps while somebody writes in it with a keyboard on the screen: a comment with its button. */

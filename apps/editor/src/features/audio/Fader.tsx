@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { clamp, MASTER_RANGE } from '@tandem/core';
 import { beginGesture } from '../../state/props';
 import { decibels } from '../../state/loudness';
+import { SLOP } from '../../ui/hold';
 import { isDoublePress, type Press } from '../../ui/press';
 import { useFaderKeys } from '../inspector/sliderKeys';
 
@@ -48,6 +49,11 @@ export function Fader({
 }: FaderProps) {
   const ref = useRef<HTMLDivElement>(null);
   const lastPress = useRef<Press | null>(null);
+  /**
+   * Where a finger has come down that has not said yet what it wants: one that goes on resting opens the
+   * menu. The level goes there as it moves or is lifted.
+   */
+  const rests = useRef<{ x: number; y: number } | null>(null);
   const [active, setActive] = useState(false);
   const keys = useFaderKeys({
     value,
@@ -67,6 +73,7 @@ export function Fader({
     return Math.round(posToDb(1 - (y - r.top - 8) / (r.height - 16)) * 10) / 10;
   };
   const letGo = (e: React.PointerEvent) => {
+    rests.current = null;
     if (!active) return;
     e.currentTarget.releasePointerCapture(e.pointerId);
     setActive(false);
@@ -90,10 +97,19 @@ export function Fader({
         setActive(true);
         onHold?.();
         beginGesture();
+        rests.current = e.pointerType === 'touch' ? { x: e.clientX, y: e.clientY } : null;
+        if (!rests.current) onChange(from(e.clientY));
+      }}
+      onPointerMove={(e) => {
+        const at = rests.current;
+        if (!active || (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) < SLOP)) return;
+        rests.current = null;
         onChange(from(e.clientY));
       }}
-      onPointerMove={(e) => active && onChange(from(e.clientY))}
-      onPointerUp={letGo}
+      onPointerUp={(e) => {
+        if (active && rests.current) onChange(from(e.clientY));
+        letGo(e);
+      }}
       onPointerCancel={letGo}
       onDoubleClick={() => (onReset ? onReset() : onChange(0))}
     >

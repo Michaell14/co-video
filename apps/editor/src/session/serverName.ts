@@ -4,7 +4,7 @@
  * belongs to a server speaks of one. Every sentence a person can see gets the name from here.
  */
 import { NO_ROOM_ON_DISK } from '@tandem/core';
-import { homeServer } from './api';
+import { ApiError, homeServer } from './api';
 import type { Whereabouts } from './place';
 
 export interface ServerName {
@@ -38,13 +38,25 @@ export const cannotReach = ({ full }: ServerName): string => `${atStart(full)} c
 /** Said of a server whose disk is full. */
 export const noRoomOn = ({ short }: ServerName): string => `There is no room left on ${short}.`;
 
+/** What a server says of itself as a sentence: it says it as it stands in its log. */
+const sentence = (words: string): string => atStart(words) + (/[.!?]$/.test(words) ? '' : '.');
+
 /**
  * Why a request to the server came to nothing, as a sentence. The server's own words are passed on.
- * What a browser says of a request that got no answer ("Failed to fetch") tells nobody anything.
+ * What a browser says of a request that got no answer ("Failed to fetch") tells nobody anything, and
+ * neither does the number of an answer that has no words.
  */
 export function whyFailed(err: unknown, server: ServerName, otherwise: string): string {
   if (err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError'))
     return cannotReach(server);
   if (err instanceof Error && err.message === NO_ROOM_ON_DISK) return noRoomOn(server);
+  if (err instanceof ApiError) {
+    const { status, answered, message } = err;
+    if (status === 429)
+      return `${atStart(server.short)} has too much to do at once. Wait a minute, then try again.`;
+    return answered
+      ? sentence(message)
+      : `${atStart(server.short)} could not do this just now. Try again in a moment.`;
+  }
   return err instanceof Error ? err.message : otherwise;
 }

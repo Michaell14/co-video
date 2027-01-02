@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContextOptions, type Locator, type Page } from '@playwright/test';
 import { dockTab, menuEntry, noReloads, trackErrors } from './helpers';
 import { addTitle, joins, notice, owner } from './people';
+import { interview, onPhone, quietFile } from './spoken-stage';
 
 /**
  * A phone: a small screen that is touched. It is for watching, for comments and for plain cuts, and what
@@ -9,6 +10,8 @@ import { addTitle, joins, notice, owner } from './people';
  */
 const UPRIGHT = { width: 390, height: 844 };
 const PHONE: BrowserContextOptions = { viewport: UPRIGHT, screen: UPRIGHT, hasTouch: true, isMobile: true };
+const ACROSS = { width: 1180, height: 820 };
+const TABLET: BrowserContextOptions = { viewport: ACROSS, screen: ACROSS, hasTouch: true, isMobile: true };
 
 type Point = [x: number, y: number];
 
@@ -430,6 +433,255 @@ test.describe('a finger on the timeline', () => {
     await expect(dockTab(page, 'Inspector')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('textbox', { name: 'Text content' })).toBeFocused();
     expect(faults(errors)).toEqual([]);
+  });
+});
+
+/**
+ * Three shots `v1` to `v3` with their sound `s1` to `s3`: a finger selects two of them, does something with
+ * both, and is done.
+ */
+async function selectsSeveral(page: Page): Promise<void> {
+  const finger = await fingers(page);
+  const middle = async (id: string): Promise<Point> => {
+    const { x, y, width, height } = (await page.locator(`[data-clip="${id}"]`).boundingBox())!;
+    return [x + width / 2, y + height / 2];
+  };
+  const ids = (): Promise<string[]> => tandem(page, (t) => [...t.ui.getState().selection].sort());
+  const starts = (): Promise<number[]> =>
+    tandem(page, (t) => ['v1', 's1', 'v2', 's2'].map((id) => t.session.store.get().clips[id]?.start));
+  const holds = async (id: string) => {
+    await finger.down(await middle(id));
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    await finger.up();
+  };
+  const line = page.getByRole('group', { name: 'Select several clips' });
+  await expect(line).toHaveCount(0);
+
+  // The menu of a held clip has it on top. The clip is selected with its sound, as with a click.
+  await holds('v1');
+  await expect(page.getByRole('menuitem').first()).toHaveText('Select several');
+  await menuEntry(page, 'Select several').tap();
+  await expect(line).toHaveText('2 clips selectedDone');
+
+  // A tap adds a clip and what it is linked to, wherever it is taken from, and takes them away again.
+  await finger.tap(await middle('s3'));
+  await expect.poll(ids).toEqual(['s1', 's3', 'v1', 'v3']);
+  await finger.tap(await middle('v2'));
+  await expect(line).toContainText('6 clips selected');
+  await finger.tap(await middle('v3'));
+  await expect.poll(ids).toEqual(['s1', 's2', 'v1', 'v2']);
+
+  // Beside the clips a tap moves the playhead, and a swipe the view: neither lets go of them.
+  const { x, y } = (await page.locator('.lane[data-kind="video"]').first().boundingBox())!;
+  await finger.tap([x + 60, y + 12]);
+  await expect.poll(() => frame(page)).toBeGreaterThan(0);
+  await finger.drag(await middle('v2'), [-40, 0]);
+  await tandem(page, (t) => t.cmd.zoomFit());
+  expect(await ids()).toEqual(['s1', 's2', 'v1', 'v2']);
+
+  // Held a little longer than a tap, one of them brings the others along.
+  expect(await starts()).toEqual([0, 0, 290, 290]);
+  await tandem(page, (t) => t.ui.getState().set({ snapping: false }));
+  await tandem(page, (t) => t.session.store.commit(['v3', 's3'].map((id) => ({ op: 'removeClip', id }))));
+  await finger.drag(await middle('v2'), [40, 0], HELD);
+  await expect.poll(async () => (await starts())[0]).toBeGreaterThan(0);
+  const [first] = await starts();
+  expect(await starts()).toEqual([first, first, 290 + first, 290 + first]);
+  await expect(line).toBeVisible();
+
+  // The menu is the one for all of them, and does not ask again.
+  await holds('s2');
+  await expect(menuEntry(page, 'Select several')).toHaveCount(0);
+  await menuEntry(page, 'Sound').tap();
+  await expect(menuEntry(page, 'Line up by sound')).toBeVisible();
+  await page.keyboard.press('Escape');
+  if (await page.getByRole('menu').count()) await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  // Done: they stay selected, and a tap is what it was.
+  await line.getByRole('button', { name: 'Done' }).tap();
+  await expect(line).toHaveCount(0);
+  expect(await ids()).toEqual(['s1', 's2', 'v1', 'v2']);
+  await finger.tap(await middle('v1'));
+  await expect.poll(ids).toEqual(['s1', 'v1']);
+
+  // The last one that is taken away ends it, and so does whatever leaves nothing selected.
+  await holds('v1');
+  await menuEntry(page, 'Select several').tap();
+  await finger.tap(await middle('v1'));
+  await expect(line).toHaveCount(0);
+  await holds('v1');
+  await menuEntry(page, 'Select several').tap();
+  await finger.tap(await middle('s2'));
+  await holds('v2');
+  await menuEntry(page, /^Delete/).tap();
+  await expect.poll(async () => (await starts()).some((at) => at !== undefined)).toBe(false);
+  await expect(line).toHaveCount(0);
+}
+
+test.describe('several clips on a phone', () => {
+  test.use(PHONE);
+
+  test('are selected with a finger, tap by tap', async ({ page }) => {
+    const errors = trackErrors(page);
+    await onPhone(page, quietFile().file);
+    await selectsSeveral(page);
+    expect(faults(errors)).toEqual([]);
+  });
+});
+
+test.describe('several clips on a tablet', () => {
+  test.use(TABLET);
+
+  test('are selected with a finger, tap by tap', async ({ page }) => {
+    const errors = trackErrors(page);
+    await interview(page, quietFile().file);
+    await selectsSeveral(page);
+    expect(faults(errors)).toEqual([]);
+  });
+});
+
+/**
+ * An iPhone sends no `contextmenu`, and neither does the browser of these tests to a page that is touched. So
+ * whatever opens here would open there.
+ */
+test.describe('a finger that rests', () => {
+  /** Hold what `at` finds until its menu is there, which stays when the finger is lifted. */
+  async function holds(page: Page, at: Locator, place?: Point): Promise<Locator> {
+    const finger = await fingers(page);
+    const menu = page.getByRole('menu');
+    await expect(menu).toHaveCount(0);
+    const { x, y, width, height } = (await at.boundingBox())!;
+    await finger.down(place ? [x + place[0], y + place[1]] : [x + width / 2, y + height / 2]);
+    await expect(menu).toHaveCount(1);
+    await finger.up();
+    await page.waitForTimeout(300);
+    await expect(menu).toHaveCount(1);
+    return menu;
+  }
+  const away = async (page: Page) => {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+
+  test.describe('on a tablet', () => {
+    test.use(TABLET);
+
+    test('opens every menu that the right button of a mouse opens', async ({ page }) => {
+      const errors = trackErrors(page);
+      await interview(page, quietFile().file);
+      const starts = await film(page);
+
+      const tile = page.locator('.asset', { hasText: 'testsrc-long.mp4' });
+      await expect((await holds(page, tile, [30, 40])).getByRole('menuitem').first()).toHaveText(
+        'Add to timeline',
+      );
+      await away(page);
+      // The file is still in its place, and neither opened nor in the hand of anybody.
+      await expect(page.locator('.source__screen')).toHaveCount(0);
+      await expect(page.locator('.drag-ghost')).toHaveCount(0);
+
+      const head = page.getByRole('group', { name: 'Track A1 Voice' });
+      await holds(page, head, [60, 12]);
+      await expect(menuEntry(page, 'Rename')).toBeVisible();
+      await away(page);
+      await holds(page, page.locator('.ruler'), [300, 14]);
+      // In the menu there is none to ask for, and a row that is pressed slowly is pressed.
+      const row = (await menuEntry(page, 'Add marker here').boundingBox())!;
+      const finger = await fingers(page);
+      await finger.down([row.x + 30, row.y + 10]);
+      await page.waitForTimeout(700);
+      await finger.up();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      const marks = () => tandem(page, (t) => Object.keys(t.session.store.get().markers).length);
+      await expect.poll(marks).toBe(1);
+
+      // On a button it is not a press of that button.
+      await tandem(page, (t) => t.ui.getState().select(['v1']));
+      const mark = page.getByRole('button', { name: 'Toggle keyframe for Rotation' });
+      await holds(page, mark);
+      await expect(menuEntry(page, 'Linear')).toBeVisible();
+      await away(page);
+      await expect(mark).toHaveAttribute('data-animated', 'false');
+
+      // Nor does the level go where the finger rested.
+      await tandem(page, (t) => t.cmd.openWorkspace('audio'));
+      const fader = page.locator('.strip .fader').first();
+      const sounds = () => tandem(page, (t) => JSON.stringify(t.session.store.get().tracks));
+      const before = await sounds();
+      await holds(page, fader, [20, 40]);
+      await expect(menuEntry(page, /volume point/).first()).toBeVisible();
+      await away(page);
+      expect(await sounds()).toBe(before);
+      const { x, y } = (await fader.boundingBox())!;
+      // Later than a double-click, which would put it back to 0 dB.
+      await page.waitForTimeout(400);
+      await finger.tap([x + 20, y + 40]);
+      await expect.poll(sounds).not.toBe(before);
+      expect(await film(page)).toEqual(starts);
+
+      // A card of a project on the first page.
+      await page.goto('/');
+      await holds(page, page.locator('.pcard').first());
+      await expect(menuEntry(page, 'Duplicate')).toBeVisible();
+      await away(page);
+      await expect(page).toHaveURL(/\/$/);
+      expect(faults(errors)).toEqual([]);
+    });
+  });
+
+  test.describe('on a phone', () => {
+    test.use(PHONE);
+
+    test('opens one menu, also where the phone says by itself that it rests', async ({ page }) => {
+      await start(page);
+      await dockTab(page, 'Library').tap();
+      const tile = page.locator('.asset', { hasText: 'aurora.mp4' });
+      const { x, y } = (await tile.boundingBox())!;
+      const at: Point = [x + 30, y + 40];
+      /** What a phone sends that is not one of Apple. */
+      const says = () =>
+        page.evaluate(([x, y]) => {
+          const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch' };
+          return document.elementFromPoint(x, y)!.dispatchEvent(new PointerEvent('contextmenu', init));
+        }, at);
+      const finger = await fingers(page);
+      const menu = page.getByRole('menu');
+      await finger.down(at);
+      await page.waitForTimeout(200);
+      expect(await says()).toBe(false);
+      await expect(menu).toHaveCount(1);
+      await page.waitForTimeout(500);
+      await finger.up();
+      await expect(menu).toHaveCount(1);
+      await expect(menuEntry(page, 'Add to timeline')).toBeVisible();
+      await away(page);
+      // Others say it as the finger is lifted, when the menu is there already.
+      await holds(page, tile, [30, 40]);
+      await says();
+      await expect(menu).toHaveCount(1);
+      await away(page);
+    });
+
+    test('is not one that looks through the library', async ({ page }) => {
+      await start(page);
+      const finger = await fingers(page);
+      await tandem(page, (t) => t.ui.getState().select([]));
+      await dockTab(page, 'Library').tap();
+      await page.getByRole('tab', { name: 'Effects' }).tap();
+      const tile = page.locator('.dock__body [data-tile]').first();
+      const { x, y, width, height } = (await tile.boundingBox())!;
+      const from: Point = [x + width / 2, y + height / 2];
+      await finger.drag(from, [0, -90]);
+      // Nothing hangs at the finger, and the next tap is not where something is dropped.
+      await expect(page.locator('.drag-ghost')).toHaveCount(0);
+      const whole = await tandem(page, (t) => JSON.stringify(t.session.store.get().clips));
+      await dockTab(page, 'Timeline').tap();
+      await finger.tap(await on(page, 'fractal.mp4'));
+      await expect.poll(() => selected(page)).toEqual(['fractal.mp4']);
+      expect(await tandem(page, (t) => JSON.stringify(t.session.store.get().clips))).toBe(whole);
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    });
   });
 });
 

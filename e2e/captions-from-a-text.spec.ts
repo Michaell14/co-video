@@ -282,6 +282,80 @@ test('tapping along puts each caption where the space bar was pressed', async ({
   expect(problems(errors)).toEqual([]);
 });
 
+test('a window that opens stops the film, and the line is there afterwards as it was', async ({ page }) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  await lay(page);
+  await fromText(page, LONGER);
+  const plays = async (): Promise<void> => {
+    const at = await inPage(page, (t) => t.session.player.getFrame());
+    await heard(page, at);
+    expect(await playing(page)).toBe(true);
+  };
+  /** Open a window and close it again. The film stops with it and does not go on by itself. */
+  const aside = async (open: () => Promise<void>): Promise<void> => {
+    await plays();
+    await open();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect.poll(() => playing(page)).toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await playing(page)).toBe(false);
+  };
+  const press = (name: string) => () => page.getByRole('button', { name, exact: true }).first().click();
+
+  await check(page).getByRole('button', { name: 'Hear it' }).click();
+  await aside(press('Export'));
+  await expect(check(page)).toContainText(/1 of \d+ to check/);
+
+  await check(page).getByRole('button', { name: 'Tap along' }).click();
+  await plays();
+  await page.keyboard.press('Space');
+  await expect(tapping(page)).toContainText('1 of');
+  for (const open of [press('Share'), press('Export'), () => page.keyboard.press('Shift+/')]) {
+    await aside(open);
+    // Escape was for the window. What was tapped is still there, and the space bar goes on from it.
+    await expect(tapping(page)).toContainText('Paused. Press the space bar to go on.');
+    await expect(tapping(page)).toContainText('1 of');
+    await page.keyboard.press('Space');
+  }
+  // What is done from the palette is done to the film behind it, which goes on.
+  await plays();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await plays();
+  expect(problems(errors)).toEqual([]);
+});
+
+test('no notice lies on the line under the picture, in the smallest window', async ({ page }) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  await lay(page);
+  await fromText(page, LONGER);
+  await expect(check(page)).toBeVisible();
+  await page.setViewportSize({ width: 640, height: 400 });
+  /** Something to say, and how much of the line is under what is said. */
+  const covered = async (): Promise<number> => {
+    await inPage(page, (t) => {
+      t.ui.getState().select(Object.keys(t.session.store.get().clips).slice(0, 1));
+      t.cmd.copy();
+    });
+    await expect(toast(page, 'Copied 1 clip').last()).toBeVisible();
+    return page.evaluate(() => {
+      const line = document.querySelector('.capbar')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.toast')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((n) => n.height && n.left < line.right && n.right > line.left)
+        .filter((n) => n.top < line.bottom && n.bottom > line.top).length;
+    });
+  };
+  await expect.poll(covered).toBe(0);
+  await check(page).getByRole('button', { name: 'Tap along' }).click();
+  await expect(tapping(page)).toBeVisible();
+  await expect.poll(covered).toBe(0);
+  expect(problems(errors)).toEqual([]);
+});
+
 test('the keyboard alone makes captions, taps along and leaves them', async ({ page }) => {
   const errors = trackErrors(page);
   await localProject(page);

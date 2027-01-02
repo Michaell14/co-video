@@ -34,6 +34,9 @@ export interface CanvasTheme {
   barBase: string;
   selected: string;
   warn: string;
+  /** In a contrast theme alone: the edge that every such clip has there, as the wider ones, and that of a selected one. */
+  barEdge: string | null;
+  selectedEdge: string | null;
   clipRadius: number;
   narrowClipRadius: number;
 }
@@ -57,11 +60,28 @@ const COLORS = {
   level: '--tl-level',
   levelEdge: '--tl-level-edge',
   barBase: '--bg-3',
-  selected: '--fg-1',
+  selected: '--tl-bar-selected',
   warn: '--amber',
+  barEdge: '--tl-bar-edge',
+  selectedEdge: '--tl-bar-selected-edge',
 } as const;
 
 let theme: CanvasTheme | null = null;
+
+/** How light a colour is as the page gives it back: `rgb(…)`, with a share after it where it has one. */
+const light = (color: string): number =>
+  (color.match(/[\d.]+/g) ?? []).slice(0, 3).reduce((sum, part) => sum + Number(part), 0);
+
+/** Hear when a contrast theme is switched on or off, once the colours of the next painting are those of it. */
+export function onContrast(fn: () => void): () => void {
+  const contrast = typeof matchMedia === 'function' ? matchMedia('(forced-colors: active)') : null;
+  const changed = (): void => {
+    theme = null;
+    fn();
+  };
+  contrast?.addEventListener('change', changed);
+  return () => contrast?.removeEventListener('change', changed);
+}
 
 /** `canvas` is any canvas inside the timeline, whose root carries the properties. */
 export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
@@ -75,6 +95,9 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     probe.style.color = `var(${property})`;
     return style.color;
   };
+  /** One that is there in a contrast theme only. */
+  const contrast = (property: string): string | null =>
+    style.getPropertyValue(property) ? color(property) : null;
   const length = (property: string): number => parseFloat(style.getPropertyValue(property)) || 0;
   const read: CanvasTheme = {
     rulerLabel: color(COLORS.rulerLabel),
@@ -97,9 +120,15 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     barBase: color(COLORS.barBase),
     selected: color(COLORS.selected),
     warn: color(COLORS.warn),
+    barEdge: contrast(COLORS.barEdge),
+    selectedEdge: contrast(COLORS.selectedEdge),
     clipRadius: length('--tl-clip-r'),
     narrowClipRadius: length('--tl-clip-r-narrow'),
   };
+  // The lanes are dark in every theme. The lighter of the two fills a selected clip, whichever the theme marks with.
+  const { selected, selectedEdge } = read;
+  if (selectedEdge && light(selectedEdge) > light(selected))
+    Object.assign(read, { selected: selectedEdge, selectedEdge: selected });
   // Kept only once the stylesheet has been seen to apply: before that every colour would read as
   // the text colour, for good.
   if (style.getPropertyValue(COLORS.tick)) theme = read;

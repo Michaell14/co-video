@@ -126,6 +126,11 @@
     background: var(--accent-soft);
   }
 }
+/* Paragraphs begin at the side they are read from, unlike a name in a row. */
+.comment__reply [dir='auto'],
+.comment .comment__text {
+  text-align: start;
+}
 .comment__text {
   white-space: pre-wrap;
   word-break: break-word;

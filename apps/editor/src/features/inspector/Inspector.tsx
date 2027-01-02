@@ -77,6 +77,7 @@ import { cmd, effectiveSelection } from '../../state/commands';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { beginGesture, commit, patchClips, setScale, withParts, type Parts } from '../../state/props';
+import { transitionThere } from '../../state/selected';
 import { onlyCompound, usesOf } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
@@ -195,7 +196,9 @@ function Properties() {
   // Access can change while the panel is open.
   const meta = useSessionMeta();
   const selection = useUI((s) => s.selection);
-  const selTrans = useUI((s) => s.selectedTransition);
+  const held = useUI((s) => s.selectedTransition);
+  // One that was taken back can come back, and is shown again then.
+  const selTrans = useLiveSelect((p) => (transitionThere(p, held) ? held : null));
   // The panel is drawn again when what it shows changes, not with every edit elsewhere in the
   // project, and with the playhead only while a value it shows is animated.
   const clips = useLiveClips(selection);
@@ -266,7 +269,9 @@ function Properties() {
   return (
     <>
       <div className="panel__head">
-        <div className="panel__title insp__title">{title}</div>
+        <div className="panel__title insp__title" dir="auto">
+          {title}
+        </div>
         {!selTrans && (one || clips.length === 1) && (
           <span className="badge">{one ? 'Compound clip' : KIND_NAME[clips[0].type]}</span>
         )}
@@ -1582,9 +1587,7 @@ function TransitionInspector({
     const still = side === 'in' && p.clips[clip.id] ? transitionRepeats(p, p.clips[clip.id]) : null;
     return still ? (still.tail ? 1 : 0) + (still.head ? 2 : 0) : 0;
   });
-  if (!t) {
-    return <div className="insp__empty insp__project">This transition was removed.</div>;
-  }
+  if (!t) return null;
   const def = getTransitionDef(t.type);
   const fps = settings.fpsNum / settings.fpsDen;
   const field = side === 'in' ? 'transIn' : 'transOut';

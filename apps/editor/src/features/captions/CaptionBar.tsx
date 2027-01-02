@@ -22,7 +22,7 @@ import { cmd } from '../../state/commands';
 import { isTyping } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
 import { Button, IconButton, Kbd, Switch } from '../../ui/core';
-import { layerOpen } from '../../ui/layers';
+import { layerOpen, useKeepClear } from '../../ui/layers';
 import { isPhone } from '../share/device';
 import './captions.css';
 
@@ -50,6 +50,8 @@ function CheckLine() {
   const place = all.findIndex((one) => one.id === at);
   // Somebody else has taken away what there was to look at.
   const over = !total;
+  const line = useRef<HTMLDivElement>(null);
+  useKeepClear(line, !over);
   useEffect(() => {
     if (over) closeCaptionBar();
   }, [over]);
@@ -62,7 +64,7 @@ function CheckLine() {
       ? `${all.length} to check`
       : `${place + 1} of ${all.length} to check`;
   return (
-    <div className="capbar capbar--check" role="group" aria-label="Check the captions">
+    <div className="capbar capbar--check" role="group" aria-label="Check the captions" ref={line}>
       <div className="capbar__text">
         <p className="capbar__lead">
           <span role="status">{left}</span>
@@ -169,6 +171,7 @@ function TapLine({ tapping }: { tapping: Tapping }) {
   const player = usePlayer();
   const { playing } = usePlayerState(player);
   useTapKeys(line);
+  useKeepClear(line);
   const { along, presses, slow } = tapping;
   const next = along.next();
   const put = along.put();

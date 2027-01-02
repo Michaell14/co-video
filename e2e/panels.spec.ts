@@ -945,6 +945,67 @@ test.describe('inspector', () => {
     expect(await state()).toEqual(at30);
   });
 
+  test('the panel is about nothing that has been taken back, until it comes again', async ({ page }) => {
+    await sample(page);
+    const heading = page.locator('.insp__title');
+    const nothing = async (): Promise<void> => {
+      await expect(heading).toHaveText('Project');
+      await expect(page.locator('.insp__project')).toContainText('Select a clip to see its properties.');
+      // Nor is anything offered that would be done to it.
+      await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Ripple delete' })).toBeDisabled();
+    };
+    const there = async (title: string): Promise<void> => {
+      await expect(heading).toHaveText(title);
+      await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+    };
+    const redo = () => page.evaluate(() => (window as any).tandem.cmd.redo());
+    // A transition, where there is none before it.
+    await page.evaluate(
+      (id) => {
+        const { cmd, ui } = (window as any).tandem;
+        cmd.removeTransition(id, 'out');
+        cmd.applyTransition('crossDissolve', id, 'out');
+        ui.getState().set({ selection: [], selectedTransition: { clipId: id, side: 'out' } });
+      },
+      (await clip(page, 'aurora.mp4')).id,
+    );
+    await there('Transition');
+    await undo(page);
+    await nothing();
+    await redo();
+    await there('Transition');
+
+    // A crossfade between two sounds.
+    await set(page, { selectedTransition: null });
+    await page.evaluate(() => {
+      const { session, ui, cmd } = (window as any).tandem;
+      const sound = (Object.values(session.store.get().clips) as any[]).find((c) => c.type === 'audio');
+      cmd.seek(sound.start + 180);
+      ui.getState().select([sound.id]);
+      cmd.split();
+      const [, second] = (Object.values(session.store.get().clips) as any[])
+        .filter((c) => c.type === 'audio')
+        .sort((a, b) => a.start - b.start);
+      ui.getState().select([second.id]);
+      cmd.addCrossfade();
+    });
+    await there('Crossfade');
+    await undo(page);
+    await expect(heading).not.toHaveText('Crossfade');
+    await redo();
+    await there('Crossfade');
+
+    // A clip.
+    await page.evaluate(() => (window as any).tandem.cmd.addTitle());
+    await there('Title');
+    await page.keyboard.press('Escape');
+    await undo(page);
+    await nothing();
+    await redo();
+    await there('Title');
+  });
+
   test('the panel follows the selection without moving, also under a drag in the timeline', async ({
     page,
   }) => {

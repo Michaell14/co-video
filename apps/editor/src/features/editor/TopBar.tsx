@@ -39,6 +39,7 @@ import { isUnkept, unwrittenNotice } from '../../session/session';
 import { NEEDS_NEWER_VERSION } from '../../session/sync';
 import { NEWER_NOTICE } from '../../state/access';
 import { cmd } from '../../state/commands';
+import { selectedThere } from '../../state/selected';
 import { onlyCompound } from '../../state/sequences';
 import { COMMANDS } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
@@ -138,7 +139,7 @@ export function TopBar() {
   const attributes = useUI((s) => s.attributes);
   const markersFollow = useUI((s) => s.markersFollow);
   const selection = useUI((s) => s.selection);
-  const selected = selection.length > 0;
+  const selected = useProject((p) => selectedThere(p, selection).length > 0);
   const compound = useProject((p) => onlyCompound(p, selection) !== null);
   const isInside = useUI((s) => s.seqPath.length > 0);
   const set = useUI((s) => s.set);
@@ -457,6 +458,7 @@ export function TopBar() {
         <span className="topbar__called" data-typed={name} data-name={settings.name}>
           <input
             className="topbar__name"
+            dir="auto"
             value={name}
             aria-label="Project name"
             spellCheck={false}

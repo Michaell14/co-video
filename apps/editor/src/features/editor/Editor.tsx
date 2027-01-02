@@ -61,6 +61,7 @@ import { DropCover, useFileDrop } from './fileDrop';
 import { OffDevice, UnkeptNotice, Unread, useUnkept } from './onDevice';
 import { TopBar } from './TopBar';
 import { DragLayer } from '../../ui/dnd';
+import { onWindow } from '../../ui/layers';
 import './editor.css';
 import './small.css';
 import './contrast.css';
@@ -74,6 +75,17 @@ export function Editor({ link }: { link: ProjectLink }) {
   const [error, setError] = useState<string | null>(null);
   // Bumped when the session asks to be opened afresh (it had to throw its local copy away).
   const [reloads, setReloads] = useState(0);
+
+  // A film nobody can see or stop does not play on. A voiceover is spoken over it, and goes on.
+  useEffect(
+    () =>
+      session
+        ? onWindow(() => {
+            if (!useUI.getState().recording) session.hush();
+          })
+        : undefined,
+    [session],
+  );
 
   useEffect(() => {
     let cancelled = false;

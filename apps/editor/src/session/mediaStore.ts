@@ -8,11 +8,12 @@
  *    their own OPFS in the background, so the first frame shows in a moment and scrubbing gets fast.
  */
 import type { MediaLocation, MediaResolver } from '@tandem/engine';
-import { errorIn, homeServer, isRefusal, type Server } from './api';
+import { errorIn, homeServer, isRefusal, placeOf, type Server } from './api';
 import { guardLeaving } from './leaving';
 import { oneAtATime, openInOtherTabs } from './moves';
 import { Pace } from './pace';
 import { COPY_MAX, LOOK_EVERY_BYTES, hasRoomFor, makeRoom } from './roomHere';
+import { atStart } from './serverName';
 import { bytesOf, isReadable, PartUnread, streamOf } from './steady';
 import type { TabNews } from './tabs';
 
@@ -115,6 +116,45 @@ function uploadState(res: Response, size: number): UploadState {
   const offset = Number(named);
   if (offset > size) throw new Error('Upload failed (the server holds a longer file)');
   return { offset, complete: false };
+}
+
+/**
+ * Why a file was not taken, by the answer to a piece of it, as words that a full stop is put behind. `place`
+ * is whoever answered. What is tried again by itself says so: there is nothing to do about it.
+ */
+export function whyNotTaken(status: number, place: string): string {
+  const Place = atStart(place);
+  switch (status) {
+    case 413:
+      return `This file is larger than ${place} takes, so nobody else has it. Convert it to a smaller one and add that`;
+    case 401:
+    case 403:
+      return `${Place} does not take files with the link you have. Ask for one that lets you edit`;
+    case 404:
+    case 410:
+      return `${Place} does not have this project any more, so nobody else gets this file`;
+    case 507:
+      return `There is no room left on ${place}`;
+  }
+  return isRefusal(status)
+    ? `${Place} did not take this file, so nobody else has it`
+    : `${Place} could not take this file just now. It is tried again by itself`;
+}
+
+/** The same for a file that was asked for, and did not come. */
+export function whyNotSent(status: number, place: string): string {
+  const Place = atStart(place);
+  switch (status) {
+    case 401:
+    case 403:
+      return `${Place} does not hand out files for the link you have. Ask for a new one`;
+    case 404:
+    case 410:
+      return `${Place} does not have this file. It comes when somebody who has it opens the project`;
+  }
+  return isRefusal(status)
+    ? `${Place} did not hand out this file`
+    : `${Place} could not send this file just now. It is tried again by itself`;
 }
 
 /**
@@ -1029,9 +1069,7 @@ export class MediaStore {
           continue;
         }
         if (!res.ok) {
-          const place = server.explicit ? 'computer this project is on' : 'server';
-          const message =
-            res.status === 507 ? `There is no room left on the ${place}` : `Upload failed (${res.status})`;
+          const message = whyNotTaken(res.status, placeOf(server));
           throw isRefusal(res.status) ? new TransferRefused(message) : new Error(message);
         }
         state = heard(res);
@@ -1101,7 +1139,7 @@ export class MediaStore {
         return 'done';
       }
       if (!res.ok || !res.body) {
-        const message = `Download failed (${res.status})`;
+        const message = whyNotSent(res.status, placeOf(server));
         throw isRefusal(res.status) ? new TransferRefused(message) : new Error(message);
       }
       const total = Number(res.headers.get('Content-Length') ?? 0);

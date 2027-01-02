@@ -261,6 +261,7 @@ export function CommentsPanel() {
       <div className="composer">
         <textarea
           ref={box}
+          dir="auto"
           value={text}
           aria-label="Comment at the playhead"
           aria-describedby={!canComment ? undefined : inside ? note : touched() ? undefined : hint}
@@ -502,7 +503,7 @@ const CommentCard = memo(function CommentCard({
         <span className="avatar avatar--sm" style={{ background: color }}>
           {initials(c.authorName)}
         </span>
-        <b>{c.authorName}</b>
+        <b dir="auto">{c.authorName}</b>
         <span className="comment__ago">{ago(c.createdAt)}</span>
         {fresh && <span className="badge badge--accent">New</span>}
         <span style={{ flex: 1 }} />
@@ -521,7 +522,7 @@ const CommentCard = memo(function CommentCard({
         </button>
       </div>
       {/* On a phone the time is small, and the text goes there as well. The time is what is read out. */}
-      <div className="comment__text" onClick={isPhone() ? goThere : undefined}>
+      <div className="comment__text" dir="auto" onClick={isPhone() ? goThere : undefined}>
         {c.text}
       </div>
       {c.replies.map((r) => (
@@ -529,7 +530,7 @@ const CommentCard = memo(function CommentCard({
           <CornerDownRight />
           <div>
             <ReplyAuthor reply={r} /> <span className="comment__ago">{ago(r.createdAt)}</span>
-            <div>{r.text}</div>
+            <div dir="auto">{r.text}</div>
           </div>
         </div>
       ))}
@@ -541,6 +542,7 @@ const CommentCard = memo(function CommentCard({
           </div>
           <input
             autoFocus={asked.current}
+            dir="auto"
             value={reply}
             aria-label="Reply"
             placeholder="Reply…"

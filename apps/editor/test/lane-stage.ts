@@ -11,7 +11,7 @@ export interface Drawn {
 }
 
 /** What drawing asks of the page. Undo it with `vi.unstubAllGlobals()`. */
-export function stubPage(): void {
+export function stubPage(contrast = false): void {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   vi.stubGlobal('window', { devicePixelRatio: 1 });
   vi.stubGlobal('document', { createElement: () => ({ style: {}, remove() {} }) });
@@ -19,7 +19,7 @@ export function stubPage(): void {
     get color() {
       return el.style?.color ?? '';
     },
-    getPropertyValue: () => '1',
+    getPropertyValue: (name: string) => (/-edge$/.test(name) && !contrast ? '' : '1'),
   }));
 }
 

@@ -47,6 +47,7 @@ import {
 import { unlocked } from './edits';
 import { crackles, decibels, hasSound, isFresh, loudnessOf, lufsText, type Measured } from './loudness';
 import { sayDone } from './sayDone';
+import { transitionThere } from './selected';
 import { leaveSequence } from './sequences';
 import { pointAt, pointBeside, volumeAt, withPoint } from './trackPoints';
 import { useUI, type MixerDrawer } from './ui';
@@ -158,7 +159,9 @@ export function toggleDucking(ids?: readonly ID[]): void {
   editing((s, p) => {
     // A crossfade that was just made is selected in place of its clips.
     const { selection, selectedTransition } = ui();
-    const picked = selection.length || !selectedTransition ? selection : [selectedTransition.clipId];
+    const crossed =
+      selectedTransition && transitionThere(p, selectedTransition) ? [selectedTransition.clipId] : [];
+    const picked = selection.length ? selection : crossed;
     const pointed = (ids ?? soundTracksOf(p, picked)).filter((id) => p.tracks[id]?.kind === 'audio');
     const meant = pointed.length ? pointed : musicMeant(p);
     if (!meant.length) {

@@ -44,6 +44,8 @@ body {
   overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
+  /* An iPhone offers to save the picture that a finger rests on. Here that opens a menu. */
+  -webkit-touch-callout: none;
 }
 
 button,
@@ -62,6 +64,11 @@ h4 {
   font: inherit;
 }
 
+/* A name keeps its place in a row, whichever side it is read from. In a field the letters begin at that side. */
+:where(:not(input, textarea))[dir='auto'] {
+  text-align: left;
+}
+
 button {
   background: none;
   border: none;
@@ -77,6 +84,7 @@ textarea {
 
 a {
   color: inherit;
+  -webkit-touch-callout: default;
 }
 
 ::selection {

@@ -2,6 +2,7 @@
 import { useId } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button, Dialog } from './core';
+import { said } from './said';
 
 export interface ConfirmOptions {
   /** What is about to happen, as a short question or statement. */
@@ -71,7 +72,7 @@ function ConfirmDialog({
     >
       {message && (
         <p className="dialog__message" id={messageId}>
-          {message}
+          {said(message)}
         </p>
       )}
     </Dialog>

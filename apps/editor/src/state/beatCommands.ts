@@ -22,6 +22,7 @@ import {
 import { cmd, frame } from './commands';
 import { isCaptionTrack } from './edits';
 import { soundsOf } from './hearCommands';
+import { selectedThere } from './selected';
 import { useUI } from './ui';
 import { whyNoWork, work } from './working';
 
@@ -51,7 +52,7 @@ function meant(s: Session, id: ID | undefined): ID | null {
     selection.filter((one) => p.clips[one]?.type === 'audio'),
   );
   if (sound) return sound;
-  if (!selection.length) return theMusic(p)?.id ?? null;
+  if (!selectedThere(p, selection).length) return theMusic(p)?.id ?? null;
   return (songUnder(s, selection) ?? songToMark(s, selection))?.id ?? null;
 }
 

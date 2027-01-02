@@ -140,7 +140,7 @@ export const TEXT_PRESETS: readonly TextPreset[] = [
   {
     name: 'Handwritten',
     sample: 'Handwritten',
-    style: { fontFamily: 'Caveat Variable', fontSize: 23, fontWeight: 600 },
+    style: { fontFamily: 'Caveat Variable', fontSize: 20, fontWeight: 600 },
     text: { content: 'by hand', font: 'Caveat Variable', size: 0.14, weight: 600 },
   },
   {

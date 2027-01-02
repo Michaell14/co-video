@@ -1880,6 +1880,22 @@ test.describe('shared project', () => {
     test.skip(!online || !shared, 'no collaboration server, or it is not taking new projects');
   }
 
+  test('a file that is larger than the server takes says so, and what to do', async ({ page }) => {
+    await sharedProject(page);
+    await page.route('**/api/projects/*/media/*', (route) =>
+      route.request().method() === 'PUT'
+        ? route.fulfill({ status: 413, json: { error: 'asset is larger than the upload limit of 9 bytes' } })
+        : route.fallback(),
+    );
+    await importFixtures(page, ['tone.ogg']);
+    const badge = page.getByRole('button', { name: /^This file is larger than the server takes/ });
+    await badge.hover();
+    await expect(page.getByRole('tooltip')).toHaveText(
+      'This file is larger than the server takes, so nobody else has it. Convert it to a smaller one and add that. Click to retry now.',
+    );
+    await expect(page.locator('.conn')).toHaveText('Media not uploaded');
+  });
+
   test('the badge of an interrupted upload retries it', async ({ page }) => {
     await sharedProject(page);
     let failing = true;

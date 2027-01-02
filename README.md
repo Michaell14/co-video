@@ -890,10 +890,10 @@ Three ideas carry most of the weight:
 ## Honest limitations
 
 - Tested on Chromium only (see above).
-- On a phone Tandem is for watching, comments and plain cuts: select, move, trim, split, delete, add from
-  the library, undo. There is no colour, no mixer, no export, no zooming in on a place and no handles on
-  the picture there. The original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
-  the size and the touch of a phone, not on a real phone.
+- On a phone Tandem is for watching, comments and plain cuts: select one clip or several, move, trim,
+  split, delete, add from the library, undo. There is no colour, no mixer, no export, no zooming in on a
+  place and no handles on the picture there. The original files are streamed, so 4K footage needs a fast
+  connection. This was tested in Chromium with the size and the touch of a phone, not on a real phone.
 - The names, roles and keyboard behaviour of the interface are checked against Chromium's
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.
   For someone who may not edit, the read-only panels are closed to assistive technology together

@@ -53,11 +53,11 @@ describe('why a project was not deleted from the server', () => {
     expect(refused(429)).toMatch(/Nothing was deleted: try again later\./);
   });
 
-  it('gives the status of an answer it has no words for, from the server or from whatever stands before it', () => {
+  it('says what to do about any other answer, from the server or from whatever stands before it', () => {
     expect(refused(500)).toBe(
-      'The server could not delete the project (500). Nothing was changed on this device. Try again.',
+      'The server could not delete the project just now. Nothing was changed on this device. Try again in a moment.',
     );
-    expect(whyNotDeleted(new ApiError('Request failed (502)', 502, false), HOME)).toMatch(/\(502\)/);
+    expect(whyNotDeleted(new ApiError('…', 502, false), HOME)).toBe(refused(500));
   });
 
   it('does not claim that nothing was deleted when no answer came', () => {
