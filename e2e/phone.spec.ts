@@ -264,7 +264,8 @@ test.describe('a finger on the timeline', () => {
     const finger = await fingers(page);
     const whole = await film(page);
     const back = async () => {
-      await page.getByRole('button', { name: 'Undo', exact: true }).tap();
+      // A notice of something that went with it has an `Undo` of its own.
+      await page.getByRole('button', { name: 'Undo', exact: true }).first().tap();
       await expect.poll(() => film(page)).toEqual(whole);
     };
     const at = async (name: string) => (await film(page)).find((c) => c.startsWith(name))!.split(' ')[1];
@@ -286,6 +287,15 @@ test.describe('a finger on the timeline', () => {
     await finger.up();
     await expect(page.locator('.lanes')).not.toHaveAttribute('data-held');
     await expect.poll(() => at('aurora')).toMatch(/^3\d\d\+120$/);
+    await back();
+
+    // Over another clip it says what becomes of that one, and names no key to somebody who has none.
+    await finger.down(await on(page, 'aurora.mp4'));
+    await expect(page.locator('.lanes')).toHaveAttribute('data-held', '');
+    for (let i = 1; i <= 10; i++) await finger.move([x - 6 * i, y]);
+    await expect(page.locator('.drop-mode')).toHaveText('Overwrite');
+    await expect(page.locator('.drop-mode')).not.toHaveAttribute('data-or');
+    await finger.up();
     await back();
 
     // By its end it gets shorter.
@@ -517,6 +527,16 @@ async function selectsSeveral(page: Page): Promise<void> {
   await menuEntry(page, /^Delete/).tap();
   await expect.poll(async () => (await starts()).some((at) => at !== undefined)).toBe(false);
   await expect(line).toHaveCount(0);
+
+  // So does an undo, or somebody else, that takes the clips away: there is nothing left to add to.
+  await tandem(page, (t) => t.cmd.undo());
+  await holds('v1');
+  await menuEntry(page, 'Select several').tap();
+  await expect(line).toHaveText('2 clips selectedDone');
+  await tandem(page, (t) => t.session.store.commit(['v1', 's1'].map((id) => ({ op: 'removeClip', id }))));
+  await expect(line).toHaveCount(0);
+  await finger.tap(await middle('v2'));
+  await expect.poll(ids).toEqual(['s2', 'v2']);
 }
 
 test.describe('several clips on a phone', () => {

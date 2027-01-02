@@ -474,8 +474,9 @@ const pointerOf = (e: React.PointerEvent): Pointer => ({
  * The modifier keys that are down, as the last key or pointer event anywhere in the window had
  * them. A drag from the library is run by the library and says only where the pointer is, and a
  * key pressed or let go while the pointer holds still changes what a drop will do all the same.
+ * `finger` is whether that pointer is one, which has no such keys.
  */
-const held = { alt: false, insert: false };
+const held = { alt: false, insert: false, finger: false };
 /** How many times a key or a pointer button has gone down: tells one press from the next. */
 let presses = 0;
 /** Set while a clip is being given focus by script, on behalf of a key. */
@@ -497,6 +498,7 @@ if (typeof window !== 'undefined') {
   const note = (e: KeyboardEvent | PointerEvent | DragEvent) => {
     held.alt = e.altKey;
     held.insert = e.ctrlKey || e.metaKey;
+    if ('pointerType' in e) held.finger = e.pointerType === 'touch';
     if (e.type === 'keydown' || e.type === 'pointerdown') presses++;
   };
   // While the browser runs a drag, of files from the computer, there are neither keys nor pointer
@@ -873,7 +875,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
 
   /**
    * Show beside the pointer what the drop in progress would do, or with `null` take that away. One
-   * that makes room says too, more quietly, which key replaces instead: nobody would look for it.
+   * that makes room says too, more quietly, which key replaces instead: nobody would look for it. To a
+   * finger it does not, which has none.
    */
   const showMode = (
     text: string | null,
@@ -891,8 +894,8 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
     if (el.textContent !== text) el.textContent = text;
     if (el.dataset.limit !== undefined) delete el.dataset.limit;
     const or = orReplaces ? 'overwrites' : orInserts ? 'inserts' : null;
-    const key = or && `${isMac ? '⌘' : 'Ctrl'} ${or}`;
-    if (key === null) delete el.dataset.or;
+    const key = or && !held.finger && `${isMac ? '⌘' : 'Ctrl'} ${or}`;
+    if (!key) delete el.dataset.or;
     else if (el.dataset.or !== key) el.dataset.or = key;
     // To the right of the pointer, for as long as there is room for all of it. How wide it is (100%)
     // is the browser's to say when it draws it, and nothing that is asked for here.
