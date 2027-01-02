@@ -217,6 +217,26 @@ describe('adding files at the playhead', () => {
     expect(lane(store, 'V1').slice(2)).toEqual(['logo 270-420', 'logo 420-570']);
   });
 
+  it('leaves the playhead on a still that is laid over the film, and goes to the end of any other', () => {
+    const store = empty();
+    const player = open(store);
+    const LOGO: Asset = { ...SHOT, id: 'logo', name: 'logo.png', kind: 'image', hasAudio: false };
+    store.commit([{ op: 'addAsset', asset: LOGO }]);
+    cmd.addAsset(LOGO);
+    expect(player.frame).toBe(150);
+    for (const once of [() => cmd.addAsset(LOGO), () => cmd.addAssets([LOGO])]) {
+      cmd.seek(40);
+      once();
+      expect(lane(store, 'V2')).toEqual(['logo 40-190']);
+      expect(player.frame).toBe(40);
+      cmd.undo();
+    }
+    // A shot over the film is followed by the next one.
+    cmd.seek(40);
+    cmd.addAsset(MUTE);
+    expect(player.frame).toBe(100);
+  });
+
   it('goes on after the last picture as well from the end of a song that is longer', () => {
     const store = empty();
     const player = open(store);

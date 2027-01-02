@@ -142,7 +142,7 @@ at the same time.
   between them stay together, and music that begins with the film still does when a shot is put before
   the first one
 - Files are added one after another: the playhead goes to the end of what was added or pasted, and the
-  viewer shows the last frame there. A sound that is added at the end goes under the film from its
+  viewer shows the last frame there. On a single still that is laid over the film it stays, to put it in its place. A sound that is added at the end goes under the film from its
   start, and the first picture goes over music that was there before it, both with a notice and
   **Undo**; of several files the pictures go end to end and the sounds lie under them. A video that
   is added while the playhead rests at the very start goes after the last picture too, instead of over

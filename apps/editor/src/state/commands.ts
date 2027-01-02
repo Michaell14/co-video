@@ -988,6 +988,20 @@ function endOfFilm(p: Project, still = false): number | null {
   return covers || behind ? clipEnd(clipsOnTrack(p, film.id).at(-1)!) : null;
 }
 
+/**
+ * Whether what was added is one still that lies over a picture, as a logo does. The playhead stays where it is
+ * then, for what comes next is to put it in its place, and from its end it is not seen.
+ */
+function liesOver(before: Project, after: Project, created: readonly ID[]): boolean {
+  const still = created.length === 1 ? after.clips[created[0]] : null;
+  const under = (c: Clip): boolean =>
+    c.type !== 'audio' && c.type !== 'text' && !before.tracks[c.trackId]?.hidden;
+  return (
+    still?.type === 'image' &&
+    Object.values(before.clips).some((c) => under(c) && c.start <= still.start && still.start < clipEnd(c))
+  );
+}
+
 const sayAfter = (pictures: number, name: string): void => {
   cmd.sayWithUndo(
     `${pictures === 1 ? `“${name}” was` : `${pictures} pictures were`} added after the last picture.`,
@@ -2163,7 +2177,8 @@ export const cmd = {
       commitEdits(s, room ? withMarkers(p, room, r.edits) : [...before, ...r.edits]);
       goOnWith(r.created);
       if (under) sayUnder([asset]);
-      else if (opts.frame === undefined) cmd.seek(endOf(s.store.get(), r.created));
+      else if (opts.frame === undefined && !liesOver(p, s.store.get(), r.created))
+        cmd.seek(endOf(s.store.get(), r.created));
       // One word at a time about the first picture: the shape is a question, where it lies can be seen.
       if (cmd.offerShapeOf(p, r.created)) return;
       if (over) sayOver(1, asset.name);
@@ -2250,7 +2265,7 @@ export const cmd = {
       }
       const after = s.store.get();
       const pictures = r.created.filter((id) => after.clips[id].type !== 'audio');
-      cmd.seek(endOf(after, pictures.length ? pictures : r.created));
+      if (!liesOver(p, after, r.created)) cmd.seek(endOf(after, pictures.length ? pictures : r.created));
       if (cmd.offerShapeOf(p, r.created)) return;
       if (over) sayOver(pictured.length, pictured[0].name);
       if (behind !== null) sayAfter(pictured.length, pictured[0].name);
