@@ -894,7 +894,7 @@ export function carryKeyframes(p: Project, from: Clip, to: Clip, kfs: readonly K
  * from under them otherwise. Where a clip lies in the film and what it is graded with go by the timeline
  * and stay.
  */
-function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
+export function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
   const hidden = new Set(was.effects.filter(isHiding).map((e) => e.id));
   const out = { ...now.keyframes };
   for (const [path, kfs] of Object.entries(was.keyframes))

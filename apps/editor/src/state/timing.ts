@@ -13,6 +13,7 @@ import {
   linkedIds,
   mediaToStream,
   neighbors,
+  onPicture,
   placeClips,
   RAMP_GAP,
   RAMP_POINTS,
@@ -1082,17 +1083,19 @@ export function speedStepped(g: SpeedGesture, p: Project, step?: number | Retime
 }
 
 /**
- * Play the given clips backwards or forwards. Nothing but the direction changes. No edits when the
- * sound of a compound clip is among them and would play backwards: `speedRefusal` says why, for
- * all of `ids` together.
+ * Play the given clips backwards or forwards. Nothing but the direction changes; a mask that moves and
+ * what is hidden in the picture stay on the pictures they were on. No edits when the sound of a compound
+ * clip is among them and would play backwards: `speedRefusal` says why, for all of `ids` together.
  */
 export function reverseEdits(p: Project, ids: ID[], reverse: boolean): Edit[] {
   if (speedRefusal(p, ids, { reverse })) return [];
   const edits: Edit[] = [];
   for (const id of ids) {
     const c = p.clips[id];
-    if (c && hasSourceTime(c.type) && !c.freeze && c.reverse !== reverse)
-      edits.push({ op: 'updateClip', id, patch: { reverse } });
+    if (!c || !hasSourceTime(c.type) || c.freeze || c.reverse === reverse) continue;
+    const patch: Partial<Clip> = { reverse };
+    if (Object.keys(c.keyframes).length) patch.keyframes = onPicture(p, c, { ...c, reverse });
+    edits.push({ op: 'updateClip', id, patch });
   }
   return edits;
 }

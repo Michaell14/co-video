@@ -18,6 +18,7 @@ import {
   hideArea,
   hideThereToo,
   isHiding,
+  planAlign,
   resolveFrame,
   setRamp,
   setSpeed,
@@ -87,6 +88,30 @@ describe('what is hidden and followed stays hidden at every frame', () => {
       for (const speed of [0.1, 0.37, 0.5, 1.7])
         expect(off(hidden(rate, { speed }).p, rate), `${rate} at ${speed}`).toBeLessThan(UNSEEN);
     expect(off(hidden(24, { speed: 0.3, reverse: true }).p, 24)).toBeLessThan(UNSEEN);
+  });
+
+  it('in a clip that is lined up by its sound, by a part of a frame and with a clock of its own', () => {
+    const { p: one, id, next } = hidden();
+    const other = { ...Object.values(one.assets)[0], id: 'other', duration: 60 };
+    const p = applyEdits(one, [
+      { op: 'addAsset', asset: other },
+      { op: 'updateClip', id: next, patch: { assetId: 'other', sourceIn: 0, duration: 600, start: 300 } },
+    ]);
+    const clock = (file: ID, at: number, rate: number) => ({
+      id: file,
+      runs: [{ from: 0, to: 60, at, rate }],
+      uneven: 0,
+      rough: false,
+    });
+    for (const rate of [1, 1.01]) {
+      const { edits, moved } = planAlign(p, {
+        clips: [id, next],
+        groups: [[clock(p.clips[id].assetId!, 2.0104, rate), clock('other', 0, 1)]],
+        speeds: true,
+      });
+      expect(moved).toEqual([id]);
+      expect(off(applyEdits(p, edits)), `a clock of ${rate}`).toBeLessThan(UNSEEN);
+    }
   });
 
   it('through a transition, and in a clip that is made longer or slipped afterwards', () => {

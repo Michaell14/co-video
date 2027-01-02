@@ -9,7 +9,7 @@
  * another, or to a new one.
  */
 import { mediaExtent } from './sequences';
-import { retime, linkClips } from './ops';
+import { linkClips, onPicture, retime } from './ops';
 import { separateClips } from './overlaps';
 import { clipEnd, withLinked } from './query';
 import { applyEdits } from './store';
@@ -230,6 +230,9 @@ function shifted(p: Project, c: Clip, by: number, later: number, speed: number):
     const extent = mediaExtent(p, c);
     const left = extent ? Math.round(((extent.end - patch.sourceIn) / speed) * fps) : Infinity;
     if (left < (patch.duration ?? c.duration)) patch.duration = Math.max(1, left);
+    // A part of a frame is enough for another picture, and what is hidden in it has to go along.
+    if ((later !== 0 || speed !== c.speed) && Object.keys(c.keyframes).length)
+      patch.keyframes = onPicture(p, c, { ...c, ...patch });
   }
   const moved = { ...c, ...patch };
   if (moved.start >= 0) return patch;
