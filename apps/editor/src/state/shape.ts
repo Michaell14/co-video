@@ -26,7 +26,9 @@ import {
   type TitlePlace,
 } from '@tandem/engine';
 import type { Session } from '../session/session';
+import { isCaptionTrack } from './edits';
 import { overlayEdits } from './overlays';
+import { textsSaid } from './works';
 
 export const frameOf = (p: Project): FrameShape => ({
   width: p.settings.width,
@@ -65,6 +67,16 @@ const titlesOf = (p: Project): Clip[] =>
     .flatMap((seq) => Object.values(seq.clips))
     .filter((c) => c.type === 'text' && !!c.text);
 
+/** Those of the titles that are captions. */
+const captionsOf = (p: Project): Set<ID> =>
+  new Set(
+    Object.values(everySequence(p)).flatMap(({ tracks, clips }) =>
+      Object.values(clips)
+        .filter((c) => isCaptionTrack(tracks[c.trackId]))
+        .map((c) => c.id),
+    ),
+  );
+
 /**
  * Those of the titles that are in `to` as they were made, and yet would be changed when the frame got
  * back the shape they were made in: a line that goes from edge to edge of an upright frame is a short
@@ -89,7 +101,7 @@ function shyOfReturn(
 }
 
 /**
- * The edits that fit the titles of every timeline into a frame of the shape `to`, and how many of
+ * The edits that fit the titles of every timeline into a frame of the shape `to`, and which of
  * them have another size or place there than they were made with. Those on locked tracks are among
  * them: a lock keeps people from moving things, and a title that hangs over the edge is not kept as
  * it was. The shape they come from is the project's, or `from`.
@@ -98,13 +110,13 @@ export function titleEdits(
   p: Project,
   to: FrameShape,
   from: FrameShape = frameOf(p),
-): { edits: Edit[]; fitted: number } {
+): { edits: Edit[]; fitted: ID[] } {
   const clips = titlesOf(p);
   const titles = clips.map((c) => before(c, from));
   const placed = placeTitles(titles, to);
   const shy = shyOfReturn(titles, placed, to);
   const edits: Edit[] = [];
-  let fitted = 0;
+  const fitted: ID[] = [];
   clips.forEach((c, i) => {
     const next = placed.get(c.id)!;
     const { clip: base, from: made } = titles[i];
@@ -115,7 +127,7 @@ export function titleEdits(
       other || shy.has(c.id)
         ? [made.width, made.height, was.size, was.x, was.y, next.size, next.x, next.y]
         : null;
-    if (other) fitted++;
+    if (other) fitted.push(c.id);
     if (same(next, placeOf(c)) && !note && !c.text!.fitted) return;
     const text: TextProps = { ...c.text!, size: next.size, fitted: note };
     edits.push({
@@ -128,8 +140,8 @@ export function titleEdits(
 }
 
 /**
- * The edits that give the project the frame `to`, for one step, and how many titles were made to
- * fit. Null when it has that frame already. When only the size changes and not the shape, everything
+ * The edits that give the project the frame `to`, for one step, and how many titles and captions
+ * were made to fit. Null when it has that frame already. When only the size changes and not the shape, everything
  * stands where it stood, because it all counts in shares of the frame.
  *
  * `from` is the frame the titles stand in, when that is another one than the project's: a number
@@ -139,14 +151,20 @@ export function frameEdits(
   p: Project,
   to: FrameShape,
   from: FrameShape = frameOf(p),
-): { edits: Edit[]; titles: number } | null {
+): (Omit<ShapeNews, 'bars'> & { edits: Edit[] }) | null {
   const now = frameOf(p);
   const { width, height } = to;
   const edits: Edit[] =
     now.width === width && now.height === height ? [] : [{ op: 'settings', patch: { width, height } }];
-  if (alike(from, to, 0.001)) return edits.length ? { edits, titles: 0 } : null;
-  const titles = titleEdits(p, to, from);
-  return { edits: [...edits, ...titles.edits, ...overlayEdits(p, to, from)], titles: titles.fitted };
+  if (alike(from, to, 0.001)) return edits.length ? { edits, titles: 0, captions: 0 } : null;
+  const { edits: texts, fitted } = titleEdits(p, to, from);
+  const all = captionsOf(p);
+  const captions = fitted.filter((id) => all.has(id)).length;
+  return {
+    edits: [...edits, ...texts, ...overlayEdits(p, to, from)],
+    titles: fitted.length - captions,
+    captions,
+  };
 }
 
 // ─────────────────────────────────────────────────── clips that leave bars ──
@@ -330,12 +348,13 @@ export function offerShape(was: Project, now: Project, created: readonly ID[]): 
 export interface ShapeNews {
   /** The clips that leave part of the new frame free, on every timeline of the project. */
   bars: ID[];
-  /** How many titles were given another size or place. */
+  /** How many titles were given another size or place, and how many captions. */
   titles: number;
+  captions: number;
 }
 
 /** What is told after the frame got another shape: null when there is nothing to tell. */
-export function shapeNotice({ bars, titles }: ShapeNews): string | null {
+export function shapeNotice({ bars, titles, captions }: ShapeNews): string | null {
   const said: string[] = [];
   if (bars.length)
     said.push(
@@ -343,7 +362,8 @@ export function shapeNotice({ bars, titles }: ShapeNews): string | null {
         ? '1 clip does not fill the new frame.'
         : `${bars.length} clips do not fill the new frame.`,
     );
-  if (titles) said.push(titles === 1 ? '1 title was made to fit.' : `${titles} titles were made to fit.`);
+  const fitted = titles + captions;
+  if (fitted) said.push(`${textsSaid({ titles, captions })} ${fitted === 1 ? 'was' : 'were'} made to fit.`);
   return said.join(' ') || null;
 }
 
@@ -429,5 +449,5 @@ export async function setFrame(
   // Whatever was done during a wait is a step of its own, and this is none of it.
   if (planned.edits.length) store.commit(planned.edits, { merge: merge && !fonts });
   if (alike(from ?? frameOf(was), to, 0.001)) return null;
-  return { bars: barsIn(store.root()), titles: planned.titles };
+  return { bars: barsIn(store.root()), titles: planned.titles, captions: planned.captions };
 }

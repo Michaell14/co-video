@@ -4,6 +4,7 @@
  * here shows anything. Whoever calls it says the sentence, with `sayDone` where something was done.
  */
 import type { Clip, Edit, ID, Project, ProjectStore } from '@tandem/core';
+import { listed } from '../ui/listed';
 import { mayEdit, refusalNotice, type Editing } from './access';
 
 /** What is needed of the open project. A `Session` is one. */
@@ -43,6 +44,13 @@ export function made(s: WorkHost, edits: Edit[]): boolean {
 export const TOOK_NOTHING = 'The project could not be changed.';
 
 export const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Titles, and captions among them, as they are counted in a sentence: "2 captions and 1 title". */
+export const textsSaid = ({ titles, captions }: { titles: number; captions: number }): string =>
+  listed([
+    ...(captions ? [some(captions, 'caption', 'captions')] : []),
+    ...(titles ? [some(titles, 'title', 'titles')] : []),
+  ]);
 
 /** Sentences one after the other, without those that have nothing to say. */
 export const sentences = (...all: (string | false | null | undefined)[]): string =>

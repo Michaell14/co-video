@@ -356,7 +356,8 @@ describe('files dropped on the timeline', () => {
       const done = cmd.importFiles([srt, ...files('a.png')], at);
       await vi.waitFor(() => expect(now()).toEqual([wide, 0.05, []]));
       expect(await setFrame(session as unknown as Session, { width: 1080, height: 1920 })).toMatchObject({
-        titles: 1,
+        titles: 0,
+        captions: 1,
       });
       await read('a.png');
       await done;
