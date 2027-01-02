@@ -108,7 +108,9 @@ test.describe('restoring a version with others in the project', () => {
       await ada.page.getByRole('button', { name: 'Restore version' }).click();
     };
     await restore();
-    await expect(notice(ada.page, 'Nothing was restored')).toContainText('could not be saved first. The disk is full.');
+    await expect(notice(ada.page, 'Nothing was restored')).toContainText(
+      'could not be saved first. The disk is full.',
+    );
     expect(await titles(ada.page)).toEqual(['Later work', 'Opening']);
     await expect(row).toBeVisible();
 
