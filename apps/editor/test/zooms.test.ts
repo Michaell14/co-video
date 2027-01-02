@@ -211,8 +211,7 @@ describe('several clips on one screen', () => {
     expect(x()).toEqual([-0.25, 0.25]);
 
     arrangeIn(s, ['one', 'two'], 'corner', { corner: 'top-left' });
-    // Side by side they were cut to their halves: the large one stays what it was.
-    arrangeIn(s, ['one'], 'whole');
+    // Side by side they were cut to their halves. The large one fills the film again.
     expect(of()).toEqual(['whole', 'corner']);
     slowMovesIn(s, ['one'], 'in');
     expect(changePlacesIn(s, ['one', 'two']).said).toBe(
@@ -220,7 +219,7 @@ describe('several clips on one screen', () => {
     );
     expect(of()).toEqual(['corner', 'whole']);
     expect(arrangementOf(s.p, ['one', 'two'])).toMatchObject({ how: 'corner', corner: 'top-left' });
-    expect(s.steps).toBe(steps + 6);
+    expect(s.steps).toBe(steps + 5);
     s.store.undo();
     expect(of()).toEqual(['whole', 'corner']);
   });
