@@ -1,9 +1,10 @@
 /**
  * The menus of the timeline's lanes: the one of a clip, and the one of the empty room on a track.
  *
- * The clip menu is as long as a menu may be to stay in a small window: at most nineteen rows. What
- * belongs together and is not wanted every minute is a step away, in the menu of its own that an entry
- * leads to. An entry that comes in later goes into one of those (`e2e/menus.spec.ts` counts the rows).
+ * The clip menu is as long as a menu may be to stay in a small window: at most nineteen rows, and
+ * eighteen where a finger has `Select several` on top of them (`Selecting.tsx`). What belongs together and
+ * is not wanted every minute is a step away, in the menu of its own that an entry leads to. An entry that
+ * comes in later goes into one of those (`e2e/menus.spec.ts` counts the rows).
  */
 import {
   clipColor,
@@ -54,6 +55,7 @@ import { isAt, NOT_ON_THIS, NOT_ZOOMED } from '../../state/zoomFrame';
 import { nextZoom } from '../../state/zooms';
 import { wordEntries } from './captionMenu';
 import type { MenuEntry } from '../../ui/core';
+import { isPhone } from '../share/device';
 import { editEntry } from './access';
 import type { Lane } from './layout';
 import { renameCompound } from './renameCompound';
@@ -281,7 +283,7 @@ function compoundClip(p: Project, c: Clip): MenuEntry[] {
   ];
 }
 
-function find(p: Project, c: Clip): MenuEntry[] {
+function find(p: Project, c: Clip, why: string | null): MenuEntry[] {
   const file = !!c.assetId && !!p.assets[c.assetId];
   return [
     file && { label: 'Match frame', keys: shortcutOf('match-frame'), onSelect: () => cmd.matchFrame(c.id) },
@@ -290,9 +292,12 @@ function find(p: Project, c: Clip): MenuEntry[] {
     { label: 'Mark clip', keys: shortcutOf('mark-clip'), onSelect: () => cmd.markClip() },
     { label: 'Go to in', keys: shortcutOf('go-in'), onSelect: () => cmd.goToRange('in') },
     { label: 'Go to out', keys: shortcutOf('go-out'), onSelect: () => cmd.goToRange('out') },
+    'separator',
+    ...(why ? [{ label: 'Label', off: why }] : [{ heading: 'Label' }, ...labels(c)]),
   ];
 }
 
+/** The colours a clip can be marked with. */
 function labels(c: Clip): MenuEntry[] {
   // The colour the clip has without a label.
   const plain = clipColor({ ...c, label: null });
@@ -330,7 +335,7 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
   const half = shots.size > 1 ? undefined : id;
   // Cameras whose sound is in no clip of its own can be lined up by it all the same.
   const session = currentSession();
-  const lines = !!session && mayLineUp(p, selection) && !canLineUp(session, selection);
+  const lines = !!session && c.type !== 'text' && mayLineUp(p, selection) && !canLineUp(session, selection);
   // Two people placed it and another one at one moment. Then that is what its menu is for.
   const apart = overlappingClips(p).has(id);
   const unlink: MenuEntry = { label: 'Unlink', keys: 'mod+shift+g', onSelect: cmd.unlink };
@@ -394,8 +399,10 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
       edit({ label: 'Remove crossfade', onSelect: () => cmd.removeCrossfades([...selection, id]) }),
     // What goes by the beat is only there for a song, and for pictures with music under them.
     isSong(p, c) && edit(beatEntry(p, c)),
+    // A caption belongs to what is said, whatever else is selected with it.
     picture &&
       !apart &&
+      !isCaption(p, c) &&
       !!session &&
       mayCutToBeat(session, selection) &&
       edit({
@@ -451,9 +458,10 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
         ),
     // Only there for a clip that shares frames with another: two people placed them at one moment.
     apart && edit({ label: 'Move to a free track', onSelect: () => commit(separateClips(p, [id])) }),
-    'separator',
-    { label: 'Find and mark', wide: true, items: () => find(p, c) },
-    edit({ label: 'Label', items: () => labels(c) }),
+    // What else there is to find and mark is not for a phone: there the colours stand by themselves.
+    isPhone()
+      ? edit({ label: 'Label', items: () => labels(c) })
+      : { label: 'Find and mark', items: () => find(p, c, why) },
   ];
 }
 

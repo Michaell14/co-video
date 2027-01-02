@@ -628,6 +628,24 @@ test.describe('a finger that rests', () => {
       await expect(page).toHaveURL(/\/$/);
       expect(faults(errors)).toEqual([]);
     });
+
+    test('opens no longer menu of a clip than a mouse does', async ({ page }) => {
+      await interview(page, quietFile().file);
+      // The longest there is: a picture linked to its sound, with music under it whose beats are known.
+      await tandem(page, (t) => {
+        const { store } = t.session;
+        const song = Object.values(store.get().assets).find((a: any) => a.name === 'Song.wav') as any;
+        const beats = { at: [200, 700, 1200, 1700], ones: [0] };
+        store.commit([{ op: 'updateAsset', id: song.id, patch: { beats } }]);
+      });
+      const menu = await holds(page, page.locator('[data-clip="v1"]'));
+      const rows = await menu.getByRole('menuitem').or(menu.getByRole('menuitemcheckbox')).allInnerTexts();
+      expect(rows[0]).toBe('Select several');
+      expect(rows.some((row) => row.startsWith('Cut to the beat'))).toBe(true);
+      // As many as `menus.spec.ts` allows.
+      expect(rows.length).toBeLessThan(20);
+      expect(await menu.getByRole('separator').count()).toBeLessThanOrEqual(4);
+    });
   });
 
   test.describe('on a phone', () => {

@@ -10,9 +10,7 @@ import { Button, type MenuEntry } from '../../ui/core';
 
 /** The menu of a clip that a finger has asked for: with the way to select more of them on top. */
 export const touchedMenu = (items: MenuEntry[]): MenuEntry[] =>
-  !items.length || isSelecting()
-    ? items
-    : [{ label: 'Select several', onSelect: selectSeveral }, 'separator', ...items];
+  !items.length || isSelecting() ? items : [{ label: 'Select several', onSelect: selectSeveral }, ...items];
 
 export function Selecting() {
   const selection = useUI((s) => s.selection);
