@@ -3016,9 +3016,11 @@ export class ProjectStore {
         const item = map._map.get(`kf.${path}`) ?? map._map.get('keyframes');
         return !!item && item.lastId.clock >= (knew.get(item.id.client) ?? 0);
       };
+      const ways = Object.keys(c.keyframes).filter((path) => holdsWay(`kf.${path}`));
       const keyframes = { ...c.keyframes };
       const along = (was: Clip | undefined, goes: (path: string) => boolean): void => {
-        if (!was || was.assetId !== c.assetId || SHOWS_BY.every((key) => deepEqual(was[key], c[key]))) return;
+        if (!was || was.assetId !== c.assetId || !ways.some(goes)) return;
+        if (SHOWS_BY.every((key) => deepEqual(was[key], c[key]))) return;
         const { effects } = c;
         for (const [path, kfs] of Object.entries(
           onPicture(this.project, { ...was, effects, keyframes: c.keyframes }, c),
