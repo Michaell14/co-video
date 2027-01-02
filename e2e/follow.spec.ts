@@ -128,7 +128,7 @@ test('a title is put beside a face, and goes along with it from a box that is dr
   await expect(onLane(page, 'name').locator('.clip__doubt')).toHaveCount(1);
   await toast(page, 'its way is guessed').getByRole('button', { name: 'Go there' }).click();
   expect((await where(page)).frame).toBe(doubt.from);
-  await expect(check(page)).toContainText('so its way is guessed. If it is off, drag the title');
+  await expect(check(page)).toContainText('so its way is guessed. If it is off, put the title');
   await check(page).getByRole('button', { name: 'It is right here' }).click();
   await expect(check(page)).toHaveCount(0);
   await expect(onLane(page, 'name').locator('[data-chip="check"]')).toHaveCount(0);

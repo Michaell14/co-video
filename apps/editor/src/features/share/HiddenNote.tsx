@@ -7,8 +7,8 @@ export function HiddenNote() {
   if (!hides) return null;
   return (
     <p className="steps__text" data-hides>
-      Something is hidden in this project. Whoever opens it gets the videos whole and can uncover it. In the
-      exported film it is gone.
+      Something is hidden in this project. Whoever opens it gets the videos whole and can uncover it. The
+      exported film shows only what covers it.
     </p>
   );
 }

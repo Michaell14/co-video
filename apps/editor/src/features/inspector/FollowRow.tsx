@@ -159,8 +159,8 @@ const LOOK = 'What it follows was hidden or lost there.';
 /** What is the matter at a place, and what can be done about it. */
 function saidOf(goal: FollowGoal, what: string, kind: 'guessed' | 'lost'): string {
   if (kind === 'guessed')
-    return `What it follows was hidden here, so its way is guessed. If it is off, drag the ${what} to where it belongs.`;
+    return `What it follows was hidden here, so its way is guessed. If it is off, put the ${what} where it belongs.`;
   return `Nothing was followed here: the ${what} stays where it was. If the thing is seen here too, ${
-    goal.kind === 'clip' ? '' : `drag the ${what} onto it and `
+    goal.kind === 'clip' ? '' : `put the ${what} onto it and `
   }press “${DOES[goal.kind]}”.`;
 }

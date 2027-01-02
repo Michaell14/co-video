@@ -148,7 +148,7 @@ describe('having something follow', () => {
     const both = await followIn(s, { id: 'talk', goal, frame: 70 });
     expect(both.said).toBe(
       'It follows from 0:02 until 0:03.2. There it can no longer be seen. ' +
-        'To go on, drag it onto the thing again after that. Before 0:02 it stays in one place. ' +
+        'To go on, put it onto the thing again after that. Before 0:02 it stays in one place. ' +
         'Look the clip through before you export it.',
     );
   });

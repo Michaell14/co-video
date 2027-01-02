@@ -238,7 +238,7 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
         ends.after.why !== 'damaged' &&
         (goal.kind === 'clip'
           ? 'To go on, draw the box again after that.'
-          : 'To go on, drag it onto the thing again after that.'),
+          : 'To go on, put it onto the thing again after that.'),
       // The beginning is the part nobody was watching when the box was drawn later in the film.
       ends.before && `Before ${clock(now, plan.from, true)} it stays in one place.`,
       guessed.length > 0 && 'Where it was hidden, its way is guessed.',

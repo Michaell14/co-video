@@ -264,6 +264,8 @@ test('somebody else takes the area away while it is dragged, and who may only wa
   // Whoever has the project has the files, and that is said where the links are made.
   await inPage(page, (t) => t.ui.getState().set({ dialog: 'share' }));
   await expect(page.locator('[data-hides]')).toContainText('gets the videos whole and can uncover it');
+  // “It is gone” could be read as if the cover were.
+  await expect(page.locator('[data-hides]')).toContainText('The exported film shows only what covers it.');
   await page.keyboard.press('Escape');
 
   const other = await another(page, browser);
