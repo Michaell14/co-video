@@ -391,6 +391,25 @@ test('a window that opens stops the film, and the line is there afterwards as it
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('combobox')).toBeFocused();
   await plays();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('combobox')).toHaveCount(0);
+
+  // The source monitor lies over the line: the keys are for the file then, and Escape puts it away.
+  await inPage(page, (t) => {
+    const { assets } = t.session.store.get();
+    t.cmd.openSource(Object.keys(assets).find((id) => assets[id].kind === 'video'));
+  });
+  const file = page.locator('.source__screen');
+  await expect(file).toBeVisible();
+  const button = (name: string) => page.locator('.transport').getByRole('button', { name, exact: true });
+  await expect(button('Pause')).toBeVisible();
+  const count = (await tapping(page).textContent())!;
+  await page.keyboard.press('Space');
+  await expect(button('Play')).toBeVisible();
+  expect(await playing(page)).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(file).toHaveCount(0);
+  await expect(tapping(page)).toHaveText(count);
   expect(problems(errors)).toEqual([]);
 });
 

@@ -128,12 +128,16 @@ const KEYS: Record<string, () => void> = {
   Escape: leaveTapping,
 };
 
-/** The keys belong to the line wherever the keyboard is, but not in a field, and not behind a window or a menu. */
+/**
+ * The keys belong to the line wherever the keyboard is, but not in a field, and not while it is behind a
+ * window, a menu or the source monitor.
+ */
 function useTapKeys(line: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const does = (e: KeyboardEvent): (() => void) | null => {
       if (e.altKey || e.shiftKey || e.isComposing) return null;
-      if (isTyping(e.target) || useUI.getState().dialog || layerOpen()) return null;
+      const { dialog, sourceAsset } = useUI.getState();
+      if (isTyping(e.target) || dialog || sourceAsset || layerOpen()) return null;
       // Undo means the last press while there is one. It would take the captions away that are being tapped.
       if (e.ctrlKey || e.metaKey)
         return e.key.toLowerCase() === 'z' && useCaptionBar.getState().tapping?.presses.length
