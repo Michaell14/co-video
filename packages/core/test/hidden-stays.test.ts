@@ -11,6 +11,7 @@ import {
   applyEdits,
   changeFrameRate,
   clipEnd,
+  doubtsOf,
   followPath,
   followStretch,
   freezeFrame,
@@ -296,5 +297,34 @@ describe('the way of a hidden area and a frame rate that somebody else changes',
     b.undo();
     expect(a.get().settings.fpsNum).toBe(30);
     expect(off(a.get())).toBeLessThan(2 * UNSEEN);
+  });
+});
+
+describe('the beginning that was not followed', () => {
+  it('is still marked as not followed when two frames fall on one', () => {
+    for (const reverse of [false, true])
+      for (const speed of [0.5, 1, 1.5, 2, 3, 4]) {
+        const { p, id, effectId } = hidden();
+        const at = applyEdits(p, [{ op: 'updateClip', id, patch: { keyframes: {} } }]);
+        const followed = follow(at, id, effectId, 40, 30);
+        const fast = applyEdits(followed, setSpeed(followed, [id], speed, reverse));
+        // Three seconds of the file before those that were followed.
+        const { sourceIn } = fast.clips[id];
+        const by = Math.round((3 * 30) / speed);
+        const before = [by, -by]
+          .map((n) => applyEdits(fast, slipClips(fast, [id], n)))
+          .find((q) => q.clips[id].sourceIn < sourceIn)!;
+        const c = before.clips[id];
+        const shown = Array.from({ length: c.duration }, (_, f) => sourceTimeAt(c, f, before));
+        // It was followed from a second before the clip on.
+        const unseen = shown.flatMap((t, f) => (t < 2 - 0.1 ? [f] : []));
+        expect(unseen.length, `at ${speed}`).toBeGreaterThan(5);
+        const lost = doubtsOf(c).filter((d) => d.kind === 'lost');
+        for (const f of unseen)
+          expect(
+            lost.some((d) => f >= d.from && f < d.to),
+            `frame ${f} at ${speed}, ${reverse ? 'back' : 'on'}`,
+          ).toBe(true);
+      }
   });
 });
