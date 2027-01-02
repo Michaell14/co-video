@@ -74,6 +74,8 @@ test('the switch takes the shaking out, the slider says how much, and it is swit
   ).toBeVisible();
   await expect(toggle(page)).toHaveAttribute('aria-checked', 'false');
   await expect(much(page)).toHaveCount(0);
+  // Until the first picture of the film is there the viewer is black, and black is nothing to compare with.
+  await expect.poll(async () => Math.max(...(await picture(page)))).toBeGreaterThan(60);
   const shaking = await picture(page);
   const before = await steps(page);
 
