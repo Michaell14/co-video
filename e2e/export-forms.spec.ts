@@ -398,6 +398,45 @@ test.describe('a GIF', () => {
     // Two pictures that stand still are two pictures.
     expect(readFileSync(path).length).toBeLessThan(6000);
   });
+
+  test('takes its thirty seconds of the film, and leaves the film and the marks as they were', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await twoColours(page, 1200);
+    const marks = (): Promise<unknown> =>
+      page.evaluate(() => (window as any).tandem.session.player.getState().range);
+    const told = page.locator('.exp__est');
+    const first = dialog(page).getByRole('button', { name: 'Only the first 30 seconds' });
+
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await first.click();
+    await expect(told).toContainText('0:30.0');
+    // The film that is exported after it is the whole one.
+    await card(page, 'Match project').click();
+    await expect(told).toContainText('0:40.0');
+    expect(await marks()).toBe(null);
+
+    // Back on the timeline, the marks are those that were there.
+    await page.keyboard.press('Escape');
+    await markRange(page, { in: 60, out: 1100 });
+    const own = await marks();
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await first.click();
+    await expect(told).toContainText('0:30.0');
+    expect(await marks()).not.toEqual(own);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await marks()).toEqual(own);
+
+    // What somebody has marked since is theirs.
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await first.click();
+    await page.evaluate(() => (window as any).tandem.session.player.setRange({ in: 5, out: 50 }));
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await marks()).toEqual({ in: 5, out: 50 });
+  });
 });
 
 test.describe('chapters', () => {

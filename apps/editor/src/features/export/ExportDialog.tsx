@@ -10,9 +10,11 @@ import {
   framesToSeconds,
   rootOf,
   FRAME_RATE_PRESETS,
+  sameMarks,
   sequenceEnd,
   type Fps,
   type ID,
+  type MarkedRange,
   type Project,
 } from '@tandem/core';
 import {
@@ -686,12 +688,24 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   };
 
+  /** What the marks were shortened to for a GIF, and how that is taken back. */
+  const shortened = useRef<{ to: MarkedRange; back: () => void } | null>(null);
   /** Shorten the range to what a GIF holds. The button goes with it, and the keyboard rests on the dialog. */
   const takeFirst = () => {
     spendKeys();
     content.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
-    exportUpTo(span.in + Math.floor((GIF_SECONDS * s.fpsNum) / s.fpsDen));
+    const out = span.in + Math.floor((GIF_SECONDS * s.fpsNum) / s.fpsDen);
+    shortened.current = { to: { in: inOut ? range.in : null, out }, back: exportUpTo(out) };
   };
+  // It is the GIF that holds no more. The film that is exported after it is whole, and on the timeline the
+  // marks are where the person had them: what is inserted next goes by them.
+  const lengthen = () => {
+    const was = shortened.current;
+    shortened.current = null;
+    const marks = rangeOfMain(useUI.getState().seqPath, session.player?.getState().range ?? null);
+    if (was && sameMarks(marks, was.to)) was.back();
+  };
+  useEffect(() => (gif ? lengthen : undefined), [gif]);
 
   /** There is nothing to export, or this browser cannot make the file. */
   const unable =
