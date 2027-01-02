@@ -618,16 +618,28 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'Make captions' }).tap();
     const line = check(page);
     await expect(line).toContainText(/1 of \d+ to check/);
+    // Upright, and on its side, where the line has half of the window.
     const fits = async (names: string[]): Promise<void> => {
-      for (const name of names) {
-        const box = (await page.locator('.capbar').getByRole('button', { name, exact: true }).boundingBox())!;
-        expect(box.height, name).toBeGreaterThanOrEqual(44);
-        expect(box.x, name).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width, name).toBeLessThanOrEqual(390);
+      for (const size of [
+        { width: 640, height: 360 },
+        { width: 390, height: 664 },
+      ]) {
+        await page.setViewportSize(size);
+        await expect(page.locator('.app')).toHaveAttribute('data-form', size.width > 500 ? 'beside' : 'one');
+        const line = (await page.locator('.capbar').boundingBox())!;
+        for (const name of names) {
+          const box = (await page
+            .locator('.capbar')
+            .getByRole('button', { name, exact: true })
+            .boundingBox())!;
+          expect(box.height, name).toBeGreaterThanOrEqual(44);
+          expect(box.x, name).toBeGreaterThanOrEqual(line.x);
+          expect(box.x + box.width, `${name}, ${size.width}`).toBeLessThanOrEqual(line.x + line.width);
+        }
+        // There is still a picture over it.
+        const box = (await page.locator('.viewer canvas').first().boundingBox())!;
+        expect(box.height).toBeGreaterThan(100);
       }
-      // There is still a picture over it.
-      const box = (await page.locator('.viewer canvas').first().boundingBox())!;
-      expect(box.height).toBeGreaterThan(100);
     };
     await fits(['Hear it', 'It begins here', 'It is right', 'Tap along', 'Close']);
     await line.getByRole('button', { name: 'Tap along' }).tap();
