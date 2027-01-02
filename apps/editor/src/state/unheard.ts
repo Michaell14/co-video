@@ -2,7 +2,7 @@
  * What is said of a file that something wants to listen to and cannot: the pauses, Clear voice, captions from
  * a text, the beats, lining up. One that is still to come is told from one that will never be heard here.
  */
-import type { ID, ProjectStore } from '@tandem/core';
+import { closedOff, type ID, type ProjectStore } from '@tandem/core';
 import { decoderGap, type Unheard } from '@tandem/engine';
 import { undecodable } from '../features/library/fault';
 import type { Arrival } from '../session/arriving';
@@ -29,7 +29,7 @@ function whereIs(s: FileHost, id: ID): string {
   if (file?.uploaded) return `${name} cannot be reached right now.`;
   const { user } = s.getMeta();
   return file?.createdBy && user && file.createdBy !== user.name
-    ? `${name} is still on ${file.createdBy}’s device.`
+    ? `${name} is still on ${closedOff(file.createdBy)}’s device.`
     : `${name} is not here.`;
 }
 

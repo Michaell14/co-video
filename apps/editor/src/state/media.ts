@@ -37,8 +37,8 @@ export function offlineNotice(
     return `Media offline: its file can no longer be read${mayEdit ? '. Relink it in the library' : ''}`;
   const maker = asset.createdBy;
   if (asset.partUnread && !asset.uploaded)
-    return `Media offline: part of the file can’t be read ${maker ? `on ${maker}’s computer` : 'where it is'}${mayEdit ? '. Relink it with another copy' : ''}`;
+    return `Media offline: part of the file can’t be read ${maker ? `on ${closedOff(maker)}’s computer` : 'where it is'}${mayEdit ? '. Relink it with another copy' : ''}`;
   return here && maker && !asset.uploaded && !here.includes(maker)
-    ? `Media offline: waiting for ${maker}’s device to send it`
+    ? `Media offline: waiting for ${closedOff(maker)}’s device to send it`
     : `Media offline: not on ${places}`;
 }

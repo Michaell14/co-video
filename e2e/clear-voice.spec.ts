@@ -21,6 +21,18 @@ const line = (page: Page) => page.locator('.insp .insp__line');
 const lying = (page: Page, id: string) => page.locator(`[data-clip="${id}"]`);
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text });
 
+/** Nothing is heard on this page until its `hear` is called. */
+const hearsNothing = (page: Page): Promise<void> =>
+  inPage(page, (t) => {
+    const { speech } = t.session;
+    const listen = speech.listen.bind(speech);
+    const until = new Promise<void>((go) => ((window as any).hear = go));
+    speech.listen = async (id: string, stopped: () => boolean) => {
+      await until;
+      return stopped() ? null : listen(id, stopped);
+    };
+  });
+
 test('is switched on in the inspector, says what it does, and goes on all pieces of the take', async ({
   page,
 }) => {
@@ -76,16 +88,7 @@ test('the listening shows how far it is and can be stopped, and does not begin a
   page,
 }) => {
   await interview(page);
-  // Nobody hears anything until `hear` is called.
-  await inPage(page, (t) => {
-    const { speech } = t.session;
-    const listen = speech.listen.bind(speech);
-    const until = new Promise<void>((go) => ((window as any).hear = go));
-    speech.listen = async (id: string, stopped: () => boolean) => {
-      await until;
-      return stopped() ? null : listen(id, stopped);
-    };
-  });
+  await hearsNothing(page);
   await select(page, ['s1']);
   await toggle(page).click();
   const inspector = page.locator('.insp');
@@ -223,7 +226,13 @@ test('is seen by the others, who set it as well, and only read by somebody who m
   const bo = await joins(browser, ada.page, 'Bo');
   const cy = await joins(browser, ada.page, 'Cy', 'viewer');
   for (const { page } of [ada, bo, cy]) await select(page, ['s1']);
+  await hearsNothing(cy.page);
   await toggle(ada.page).click();
+  // Somebody who may look has the noise listened to as well. The bar over the timeline has the "Stop".
+  await expect(line(cy.page)).toHaveText('Listening to the noise…');
+  await expect(cy.page.locator('.tl__toolbar').getByRole('progressbar')).toBeVisible();
+  await cy.page.evaluate(() => (window as any).hear());
+  await expect(line(cy.page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
   await expect(toggle(bo.page)).toBeChecked();
   await expect(line(bo.page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.', {
     timeout: 20_000,

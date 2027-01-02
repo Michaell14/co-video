@@ -83,6 +83,7 @@ export function ClearVoiceRow({ clips }: { clips: readonly Clip[] }) {
   };
   const all = now.clips.length + now.pieces.length;
   const takes = new Set(now.clips.map((id) => p.clips[id].assetId)).size;
+  const hearing = now.unknown.some((id) => heard.includes(id));
   return (
     <>
       <Row label="Clear voice">
@@ -96,12 +97,14 @@ export function ClearVoiceRow({ clips }: { clips: readonly Clip[] }) {
       </Row>
       {!unknown ? (
         <p className="insp__line">{on ? now.says : FOR}</p>
-      ) : may && now.unknown.some((id) => heard.includes(id)) ? (
+      ) : may && hearing ? (
         <Listening />
       ) : (
         <div className="insp__line insp__wait">
           <span>
-            {now.left ? 'The noise is not taken out yet.' : (whyNoWork() ?? 'Listening to the noise…')}
+            {now.left
+              ? 'The noise is not taken out yet.'
+              : (!hearing && whyNoWork()) || 'Listening to the noise…'}
           </span>
           {now.left && (
             <Button size="sm" off={whyNoWork()} onClick={() => void listenToNoise(session, ids, true)}>
