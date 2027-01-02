@@ -551,6 +551,8 @@ test.describe('a finger that rests', () => {
     const finger = await fingers(page);
     const menu = page.getByRole('menu');
     await expect(menu).toHaveCount(0);
+    // It waits until it stands still: the panels of another workspace slide to their place.
+    await at.scrollIntoViewIfNeeded();
     const { x, y, width, height } = (await at.boundingBox())!;
     await finger.down(place ? [x + place[0], y + place[1]] : [x + width / 2, y + height / 2]);
     await expect(menu).toHaveCount(1);
