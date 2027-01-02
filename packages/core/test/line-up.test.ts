@@ -215,6 +215,27 @@ describe('when the captions come', () => {
     expect(sentences.length).toBeGreaterThan(12);
   });
 
+  it('is never after the film, which can end before a slow reader has read the last one', () => {
+    const text = TALKS.en.join(' ');
+    const speech = bySentences(text);
+    const free = captionsFor(text, speech, { fps: FPS }).lines;
+    const [, said] = speech[speech.length - 1];
+    expect(free[free.length - 1].end).toBeGreaterThan(said);
+    const { lines } = captionsFor(text, speech, { fps: FPS, ends: said });
+    const last = lines[lines.length - 1];
+    expect(lines.slice(0, -1)).toEqual(free.slice(0, -1));
+    expect(last.end).toBe(said);
+    expect(Math.max(...last.words)).toBeLessThan(last.end - last.start);
+    // Shared out anew, it ends there as well. One that is put behind the film is left to lie there.
+    const again = shareOut(lines, new Map([[2, lines[2].start + 3]]), speech, { fps: FPS, ends: said });
+    expect(again[again.length - 1].end).toBe(said);
+    const behind = shareOut(lines, new Map([[lines.length - 1, said + 50]]), speech, {
+      fps: FPS,
+      ends: said,
+    });
+    expect(behind[behind.length - 1].start).toBe(said + 50);
+  });
+
   it('passes over a cough, and is soon right again after a sentence that is not in the text', () => {
     const text = TALKS.en.join(' ');
     const speech = bySentences(text);

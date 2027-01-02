@@ -100,11 +100,18 @@ export const hearCaptions = (
   options: HearOptions = {},
 ): Promise<void> => hearPauses(s, { tracks }, options, talkFiles);
 
-/** How the captions are to be broken in a frame of this shape: a line is not to be wider than its box. */
-function shapeFor(p: Project): CaptionShape {
+/**
+ * How the captions are to be broken in a frame of this shape: a line is not to be wider than its box. None
+ * stays longer than the film, which ends with the last clip that is not on the track `beside`.
+ */
+function shapeFor(p: Project, beside?: ID): CaptionShape {
   const shape = frameOf(p);
   const letter = SIZE * letterShare(shape) * shape.height * LETTER;
-  return { fps: fpsOf(p.settings), letters: Math.min(42, Math.floor((BOX * shape.width) / letter)) };
+  const ends = Object.values(p.clips).reduce(
+    (to, c) => (c.trackId === beside ? to : Math.max(to, clipEnd(c))),
+    0,
+  );
+  return { fps: fpsOf(p.settings), letters: Math.min(42, Math.floor((BOX * shape.width) / letter)), ends };
 }
 
 /** The size of a caption as a share of the height, its box as one of the width, and a letter as one of the size. */
@@ -285,7 +292,7 @@ function sharedOut(
   });
   const heard = heardOn(s, p, tracks, 0, Infinity);
   const speech = typeof heard === 'string' ? [] : heard;
-  const after = shareOut(lines, sure, speech, shapeFor(p), before);
+  const after = shareOut(lines, sure, speech, shapeFor(p, clips[0]?.trackId), before);
   const moved = after.flatMap((line, i) => {
     const c = clips[i];
     return line.start === c.start && line.end === clipEnd(c) ? [] : [{ c, line }];

@@ -40,6 +40,8 @@ export interface CaptionShape {
   letters?: number;
   /** The most lines of one caption. */
   rows?: 1 | 2;
+  /** The frame at which the film ends: none stays longer, however slowly it is read. */
+  ends?: number;
 }
 
 export interface CaptionsMade {
@@ -631,11 +633,20 @@ function framed(made: readonly Made[], fps: number, until: number): CaptionLine[
   return out;
 }
 
-const shapeOf = ({ fps, letters = 42, rows = 2 }: CaptionShape): Required<CaptionShape> => ({
+const shapeOf = ({ fps, letters = 42, rows = 2, ends = Infinity }: CaptionShape): Required<CaptionShape> => ({
   fps,
   letters,
   rows,
+  ends,
 });
+
+/** The captions, of which none is still there when the film is over, however slowly it is read. */
+const inFilm = (lines: readonly CaptionLine[], ends: number): CaptionLine[] =>
+  lines.map((line) => {
+    if (line.end <= ends || line.start >= ends) return line;
+    const last = ends - line.start - 1;
+    return { ...line, end: ends, words: line.words.map((w) => Math.min(w, last)) };
+  });
 
 const inSeconds = (speech: readonly Span[], fps: number): Speech[] =>
   speech.map(([a, b]) => [a / fps, b / fps]);
@@ -662,7 +673,7 @@ export function captionsFor(text: string, speech: readonly Span[], options: Capt
   const length = lengthOf(words);
   const pace = lasting(said) / Math.max(1e-6, length);
   const doubt = !length ? null : pace < USUAL * PACES[0] ? 'long' : pace > USUAL * PACES[1] ? 'short' : null;
-  return { lines: framed(made, shape.fps, Infinity), names: script.names, doubt };
+  return { lines: inFilm(framed(made, shape.fps, Infinity), shape.ends), names: script.names, doubt };
 }
 
 /**
@@ -735,7 +746,7 @@ export function shareOut(
     last.end = Math.max(last.start + 1, points[0][1]);
     last.words = last.words.map((w) => Math.min(w, last.end - last.start - 1));
   }
-  return out;
+  return inFilm(out, shape.ends);
 }
 
 /**

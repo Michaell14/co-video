@@ -186,6 +186,22 @@ describe('captions from a text', () => {
     expect(s.store.get().tracks).toEqual(before.tracks);
   });
 
+  it('end with the film, and leave no black pictures behind it', () => {
+    // The film is cut off right behind the last word, as it is when its pauses have been taken out.
+    const over = Math.round(60 + 30 * SAID[SAID.length - 1][1]) + 2;
+    const cut = ['said', 'music'].map((id): Edit => ({
+      op: 'updateClip',
+      id,
+      patch: { duration: over - (id === 'said' ? 60 : 0) },
+    }));
+    const s = seat(SAID, cut);
+    const end = () => Math.max(...Object.values(s.store.get().clips).map(clipEnd));
+    const { clips } = captionsFromText(s, { text: TEXT, ...VOICE });
+    expect(end()).toBe(over);
+    moveCaption(s, clips[1], starts(s, clips)[1] + 20, VOICE);
+    expect(end()).toBe(over);
+  });
+
   it('know when each of their words is said, so that these can light up', () => {
     const s = seat();
     const { clips } = captionsFromText(s, { text: TEXT, ...VOICE });
