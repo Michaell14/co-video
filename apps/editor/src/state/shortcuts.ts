@@ -745,7 +745,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: 'nudge-left-10',
-    title: 'Nudge selection left 10 frames',
+    title: 'Nudge left 10 frames',
     group: 'Timeline',
     keys: ['shift+comma', 'alt+shift+arrowleft'],
     run: () => cmd.nudge(-10),
@@ -753,7 +753,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: 'nudge-right-10',
-    title: 'Nudge selection right 10 frames',
+    title: 'Nudge right 10 frames',
     group: 'Timeline',
     keys: ['shift+period', 'alt+shift+arrowright'],
     run: () => cmd.nudge(10),

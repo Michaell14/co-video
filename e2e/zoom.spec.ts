@@ -263,7 +263,10 @@ test('no notice lies on its line in the smallest window', async ({ page }) => {
   const covered = async (): Promise<number> => {
     await inPage(page, (t) => t.cmd.copy());
     await expect(page.locator('.toast', { hasText: 'Copied' }).last()).toBeVisible();
-    return page.evaluate(() => {
+    return page.evaluate(async () => {
+      // A notice comes up from a little below its place: where it stands then is what counts.
+      const coming = [...document.querySelectorAll('.toast')].flatMap((el) => el.getAnimations());
+      await Promise.allSettled(coming.map((way) => way.finished));
       const line = document.querySelector('.zoombar')!.getBoundingClientRect();
       return [...document.querySelectorAll('.toast')]
         .map((el) => el.getBoundingClientRect())

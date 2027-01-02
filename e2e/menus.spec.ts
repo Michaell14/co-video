@@ -504,6 +504,8 @@ test('in a narrow window a submenu takes the place of its menu, and leads back t
   await stage(page);
   await seek(page, 10);
   await page.setViewportSize({ width: 600, height: 600 });
+  // The lanes are put up anew for a narrow window, and a clip that had the keyboard before that has it no longer.
+  await expect(page.locator('.dock__tabs--below')).toBeVisible();
   await keyboardOn(page, 'title');
   await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menu')).toBeVisible();
