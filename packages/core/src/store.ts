@@ -57,7 +57,7 @@ import {
 } from './defaults';
 import { getEffectDef, isHiding, type ParamDef } from './effects';
 import { conformEasing, evalKeyframes } from './keyframes';
-import { areasKept } from './ops';
+import { areasKept, onPicture } from './ops';
 import { overlappingPairs, roundedTogether, separateClips } from './overlaps';
 import { clipEnd, inStep } from './query';
 import { conformRamp } from './ramp';
@@ -815,6 +815,13 @@ const STEP_SHARED = 'tandem.shared';
  * the step has left it (see `overtaken`).
  */
 const STEP_RUNS = 'tandem.runs';
+/** Where an undo step keeps how much of everybody's writes there was when it was made (see `keepHidden`). */
+const STEP_KNEW = 'tandem.knew';
+/**
+ * Where an undo step keeps how each clip stood before it that it has given other keyframes for a mask or a
+ * hidden area: those it gives back belong to the clip as it was then (see `keepHidden`).
+ */
+const STEP_DRAWN = 'tandem.drawn';
 /** Where an undo step keeps which `OpenStep` it is, for as long as there is more to come for it. */
 const STEP_OPEN = 'tandem.open';
 /** Where an undo step keeps when it was made: one that was made, or opened, later has a greater number. */
@@ -1040,6 +1047,12 @@ function comesTo(c: Clip, at: Fps, key: 'duration' | 'sourceIn', left: Place, to
   return samePlace(beginsAt(there, to), beginsAt({ ...c, sourceIn: left.sourceIn }, to));
 }
 
+/** What says which picture of its file a clip shows at a frame of its own. */
+const SHOWS_BY = ['assetId', 'sourceIn', 'duration', 'speed', 'reverse', 'ramp', 'freeze'] as const;
+
+/** Whether a field of a clip may hold the way of a mask or of a hidden area. */
+const holdsWay = (key: string): boolean => /^(keyframes$|kf\.(mask|fx):)/.test(key);
+
 /** What an undo or redo wrote: the fields of each clip (`true` for a clip put there whole) and the markers. */
 interface StepWrites {
   clips: Map<ID, Set<string> | true>;
@@ -1237,6 +1250,8 @@ export class ProjectStore {
   private rate: Fps;
   /** What the undo or redo in progress has written, noted as it happens for `settle`. */
   private written = noWrites();
+  /** The clips an edit of this session has just given other keyframes for a mask or a hidden area. */
+  private drawn = new Set<ID>();
   /** The step the undo or redo in progress has been filed as, once it has changed something. */
   private filed: UndoStep | null = null;
   /** The project as the last edit, undo or redo of this session found it. */
@@ -1376,6 +1391,10 @@ export class ProjectStore {
     this.undoManager.on('stack-cleared', this.emitMeta);
     // What an undo or redo writes is noted field by field: `settle` goes by that and no more.
     this.yClips.observeDeep((events, tr) => {
+      if (tr.origin === this.origin)
+        for (const ev of events)
+          if (ev instanceof Y.YMapEvent && ev.target !== this.yClips && [...ev.keysChanged].some(holdsWay))
+            this.drawn.add(String(ev.path[0]));
       if (tr.origin !== this.undoManager) return;
       const { clips } = this.written;
       for (const ev of events) {
@@ -2137,9 +2156,19 @@ export class ProjectStore {
    */
   private noteValues(step: UndoStep): void {
     let values = step.meta.get(STEP_VALUES) as StepValues | undefined;
-    if (!values) step.meta.set(STEP_VALUES, (values = new Map()));
+    if (!values) {
+      step.meta.set(STEP_VALUES, (values = new Map()));
+      step.meta.set(STEP_KNEW, Y.decodeStateVector(Y.encodeStateVector(this.doc)));
+    }
     let places = step.meta.get(STEP_PLACES) as StepPlaces | undefined;
     if (!places) step.meta.set(STEP_PLACES, (places = new Map()));
+    let drawn = step.meta.get(STEP_DRAWN) as Map<ID, Clip> | undefined;
+    if (!drawn) step.meta.set(STEP_DRAWN, (drawn = new Map()));
+    for (const id of this.drawn) {
+      const was = findClip(this.before, id)?.clip;
+      if (was && !drawn.has(id)) drawn.set(id, was);
+    }
+    this.drawn.clear();
     const client = this.doc.clientID;
     const structs = this.doc.store.clients.get(client);
     if (!structs) return;
@@ -2526,7 +2555,7 @@ export class ProjectStore {
 
   /**
    * The undo manager has taken a step back, or made one again, and filed that as a step of its
-   * own. It works value by value and knows nothing of what the values mean, which leaves six
+   * own. It works value by value and knows nothing of what the values mean, which leaves seven
    * things to do:
    *
    * - `mend`: put back what it took away without putting anything in its place;
@@ -2535,6 +2564,7 @@ export class ProjectStore {
    * - `retime`: bring what the step wrote to the frame rate the document has by now;
    * - `keepInStep`: take a clip along that a ramp has placed by the one the step moved;
    * - `wholeClocks`: write the ramp, the speed and the length of a clip together;
+   * - `keepHidden`: leave what somebody else has hidden since on the picture it hides;
    * - `makeRoom`: move a clip that came back onto frames someone else's clip has taken since.
    *
    * All of it is written to the document like any edit, so everyone receives it, and made part of
@@ -2566,6 +2596,7 @@ export class ProjectStore {
     if (!sameRate(back) || !sameRate(rest)) this.retime(step, found, stepRate(filed), written);
     else this.keepInStep(step, found, written);
     this.wholeClocks(step, written);
+    if (sameRate(back) && sameRate(rest)) this.keepHidden(step, found, written);
     this.makeRoom(step, filed, written, !sameRate(back), !sameRate(rest));
     for (const extra of stack.splice(stack.indexOf(filed) + 1)) {
       // A value the step put back and one of the above then replaced is the same value in another
@@ -2583,6 +2614,12 @@ export class ProjectStore {
       filed.insertions = Y.mergeDeleteSets([filed.insertions, extra.insertions]);
       filed.deletions = Y.mergeDeleteSets([filed.deletions, extra.deletions]);
       this.noteValues(filed);
+    }
+    // What the filed step gives back, when it is taken in its turn, is from before all of this.
+    const drawn = filed.meta.get(STEP_DRAWN) as Map<ID, Clip>;
+    for (const id of written.clips.keys()) {
+      const was = findClip(found, id)?.clip;
+      if (was) drawn.set(id, was);
     }
     this.withdrawn = Y.mergeDeleteSets([this.withdrawn, filed.deletions]);
   }
@@ -2952,6 +2989,49 @@ export class ProjectStore {
     this.doc.transact(() => {
       for (const [id, patch] of patches)
         this.patchEntity(this.yClips, id, patch, CLIP_DEFAULTS, new Set(RUN));
+    }, this.origin);
+  }
+
+  /**
+   * An area that hides a face goes along with it by keyframes, and so does a mask. They are right for the clip
+   * as it stood when they were made: for its speed, its direction and the part of its file. An undo may bring
+   * the one back without the other, when two people were at work, and the area would lie beside the face:
+   *
+   * - The clip comes back, and somebody else has had the area follow since. The undo manager leaves that alone.
+   * - The keyframes come back, and somebody else has changed the clip while they were gone.
+   *
+   * They go along with the picture then, as part of the same step. `found` is the project as the undo or redo
+   * found it. What was there before the step, and has come back with its clip, is left as it is, to the frame.
+   */
+  private keepHidden(step: UndoStep, found: Project, written: StepWrites): void {
+    const knew = step.meta.get(STEP_KNEW) as Map<number, number>;
+    const drawn = step.meta.get(STEP_DRAWN) as Map<ID, Clip>;
+    const patches = new Map<ID, Partial<Clip>>();
+    for (const [id, fields] of written.clips) {
+      const c = this.allClips.get(id);
+      const map = this.yClips.get(id);
+      if (!c || fields === true || !(map instanceof Y.Map)) continue;
+      const wrote = (path: string): boolean => fields.has(`kf.${path}`) || fields.has('keyframes');
+      const isNew = (path: string): boolean => {
+        const item = map._map.get(`kf.${path}`) ?? map._map.get('keyframes');
+        return !!item && item.lastId.clock >= (knew.get(item.id.client) ?? 0);
+      };
+      const keyframes = { ...c.keyframes };
+      const along = (was: Clip | undefined, goes: (path: string) => boolean): void => {
+        if (!was || was.assetId !== c.assetId || SHOWS_BY.every((key) => deepEqual(was[key], c[key]))) return;
+        const { effects } = c;
+        for (const [path, kfs] of Object.entries(
+          onPicture(this.project, { ...was, effects, keyframes: c.keyframes }, c),
+        ))
+          if (kfs !== c.keyframes[path] && goes(path)) keyframes[path] = kfs;
+      };
+      along(findClip(found, id)?.clip, (path) => !wrote(path) && isNew(path));
+      along(drawn.get(id), wrote);
+      if (!deepEqual(keyframes, c.keyframes)) patches.set(id, { keyframes });
+    }
+    if (!patches.size) return;
+    this.doc.transact(() => {
+      for (const [id, patch] of patches) this.patchEntity(this.yClips, id, patch, CLIP_DEFAULTS);
     }, this.origin);
   }
 

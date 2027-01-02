@@ -328,3 +328,114 @@ describe('the beginning that was not followed', () => {
       }
   });
 });
+
+describe('the way of a hidden area and a step that somebody else takes back', () => {
+  const RAMP = [
+    { m: 3.7, v: 1 },
+    { m: 4.6, v: 0.25 },
+    { m: 5.6, v: 2 },
+  ];
+  /** What one of them does to the clip before the other has the area follow in it. */
+  const STEPS: Record<string, (p: Project, id: ID) => Edit[]> = {
+    'a slip': (p, id) => slipClips(p, [id], 11),
+    'another speed': (p, id) => setSpeed(p, [id], 0.5),
+    'a turn': (p, id) => setSpeed(p, [id], 1, true),
+    'a ramp': (p, id) => setRamp(p, [id], { ramps: { [id]: RAMP } }),
+    'a trimmed beginning': (p, id) => trimClips(p, [id], 'start', 20),
+    'a cut': (p, id) => splitClips(p, [id], 50).edits,
+  };
+  /** Somebody does `step` and somebody else follows, in a clip that was `followed` before or not. */
+  function two(
+    step: (p: Project, id: ID) => Edit[],
+    followed: boolean,
+    first?: (p: Project, id: ID) => Edit[],
+  ) {
+    const { p, id, effectId } = hidden();
+    const [a, b] = [new ProjectStore(new Y.Doc()), new ProjectStore(new Y.Doc())];
+    const only = { ...p.clips[id], ...(!followed && { keyframes: {} }) };
+    a.replaceAll({ ...p, clips: { [id]: only } });
+    connect(a.doc, b.doc);
+    a.undoManager.clear();
+    for (const one of first ? [first, step] : [step]) {
+      a.undoManager.stopCapturing();
+      a.commit(one(a.root(), id));
+    }
+    const c = b.root().clips[id];
+    const frame = c.start + Math.floor(c.duration / 2);
+    const x = way(picture(sourceTimeAt(c, frame - c.start, p), 30));
+    const effects = c.effects.map((e) => ({ ...e, params: { ...e.params, x } }));
+    const still = applyEdits(b.root(), [{ op: 'updateClip', id, patch: { effects, keyframes: {} } }]);
+    const { keyframes } = follow(still, id, effectId, frame, 30).clips[id];
+    b.commit([{ op: 'updateClip', id, patch: { effects, keyframes } }]);
+    /** The clip alone: the other piece of a cut one is not what was followed. */
+    const seen = (): Project => ({ ...a.get(), clips: { [id]: a.get().clips[id] } });
+    return { a, b, id, seen };
+  }
+
+  it('comes back onto its picture when the clip has changed while it was gone', () => {
+    for (const [name, step] of Object.entries(STEPS)) {
+      if (name === 'a cut') continue;
+      // Following is taken back, then somebody else's step, and then it is followed again.
+      const one = two(step, false);
+      one.b.undo();
+      one.a.undo();
+      one.b.redo();
+      expect(off(one.seen()), `followed again, ${name}`).toBeLessThan(UNSEEN);
+      one.a.redo();
+      expect(off(one.seen()), `followed again and ${name}`).toBeLessThan(UNSEEN);
+      expect(one.b.get()).toEqual(one.a.get());
+
+      // What is hidden is taken out, the other one changes the clip, and it is put back.
+      const put = two(step, false);
+      put.a.undo();
+      const { id, a, b } = put;
+      const without: Partial<Clip> = { effects: [], keyframes: {} };
+      b.undoManager.stopCapturing();
+      b.commit([{ op: 'updateClip', id, patch: without }]);
+      expect(a.get().clips[id].keyframes).toEqual({});
+      a.undoManager.stopCapturing();
+      a.commit(step(a.root(), id));
+      b.undo();
+      expect(off(put.seen()), `put back after ${name}`).toBeLessThan(UNSEEN);
+      b.redo();
+      expect(a.get().clips[id].keyframes, name).toEqual({});
+      expect(b.get()).toEqual(a.get());
+    }
+  });
+
+  it('goes along through several steps, back and forth', () => {
+    const steps = (p: Project, id: ID): Edit[] => slipClips(p, [id], 11);
+    const { a, b, id, seen } = two(steps, true, (p, id) => setSpeed(p, [id], 0.5));
+    for (let round = 0; round < 2; round++) {
+      for (let n = 0; n < 2; n++) {
+        a.undo();
+        expect(off(seen()), `undo ${n}, round ${round}`).toBeLessThan(UNSEEN);
+      }
+      expect(a.get().clips[id].speed).toBe(1);
+      for (let n = 0; n < 2; n++) {
+        a.redo();
+        expect(off(seen()), `redo ${n}, round ${round}`).toBeLessThan(UNSEEN);
+      }
+    }
+    expect(b.get()).toEqual(a.get());
+  });
+
+  it('stays on its picture, and on it still when the step is made again', () => {
+    for (const [name, step] of Object.entries(STEPS))
+      for (const followed of [true, false]) {
+        const { a, b, id, seen } = two(step, followed);
+        const now = a.get().clips[id];
+        expect(off(seen()), name).toBeLessThan(UNSEEN);
+        a.undo();
+        expect(a.get().clips[id].duration, name).toBe(90);
+        // Nothing followed beyond the piece, and it says so.
+        const [lost] = doubtsOf(a.get().clips[id]);
+        expect(lost?.kind, name).toBe(name === 'a cut' ? 'lost' : undefined);
+        const there = { ...a.get().clips[id], duration: lost?.from ?? 90 };
+        expect(off({ ...a.get(), clips: { [id]: there } }), name).toBeLessThan(UNSEEN);
+        a.redo();
+        expect(a.get().clips[id], name).toEqual(now);
+        expect(b.get()).toEqual(a.get());
+      }
+  });
+});
