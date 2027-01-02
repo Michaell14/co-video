@@ -1293,6 +1293,22 @@ test.describe('timeline', () => {
     await menuItem(page, 'Delete marker').click();
     await expect.poll(markers).toEqual(['Marker 2@250']);
 
+    // One that somebody else takes away takes its editor along, and what is typed on goes nowhere.
+    const second = await box(page, '.marker');
+    await page.mouse.dblclick(second.x + second.width / 2, second.y + second.height / 2);
+    await expect(name).toHaveValue('Marker 2');
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      for (const id of Object.keys(store.get().markers)) store.commit([{ op: 'removeMarker', id }]);
+    });
+    await expect(name).toHaveCount(0);
+    const before = await layout(page);
+    await page.keyboard.type('sb');
+    await expect(page.locator('.toast', { hasText: 'This marker was removed.' })).toBeVisible();
+    expect(await layout(page)).toEqual(before);
+    expect(await markers()).toEqual([]);
+    await page.keyboard.press('Escape');
+
     // Two gaps: one on V1 after dusk, one on V2 before the title, which is where the playhead goes.
     const later = ['fractal.mp4', 'aurora.mp4'];
     await commit(

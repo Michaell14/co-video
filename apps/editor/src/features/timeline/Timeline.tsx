@@ -1257,13 +1257,18 @@ const MARKER_COLOR_NAMES = ['Amber', 'Red', 'Green', 'Blue', 'Purple', 'Pink', '
 
 function MarkerEditor({ marker, rect, onClose }: { marker: Marker; rect: DOMRect; onClose: () => void }) {
   const session = useSession();
-  const m = useProject((p) => p.markers[marker.id]) ?? marker;
+  const now = useProject((p) => p.markers[marker.id]);
+  const m = now ?? marker;
+  // An undo, or somebody else, can take the marker away while this is open. What is typed then has nowhere
+  // to go, and the field says so.
+  useEffect(() => {
+    if (!now) onClose();
+  }, [now, onClose]);
   /**
    * Typing is one undo step for each visit to a field, as in the inspector's text fields: `typed`
    * joins a change to the step that the visit began. A colour is a step of its own.
    */
   const update = (patch: Partial<Marker>, typed = false) => {
-    // Someone else may have deleted the marker while this was open: there is nothing left to edit.
     const current = session.store.get().markers[marker.id];
     if (current) commit([{ op: 'setMarker', marker: { ...current, ...patch } }], typed);
   };
@@ -1271,6 +1276,7 @@ function MarkerEditor({ marker, rect, onClose }: { marker: Marker; rect: DOMRect
   // focus itself first: a step that began only on focus could be missed, and the first letter
   // typed would then join the step before it, which is usually the one that made the marker.
   useEffect(() => beginGesture(), []);
+  const lost = (): string => 'This marker was removed.';
   return (
     <Popover anchor={rect} onClose={onClose} style={{ width: 240, padding: 8 }}>
       <div
@@ -1285,6 +1291,7 @@ function MarkerEditor({ marker, rect, onClose }: { marker: Marker; rect: DOMRect
           value={m.name}
           onChange={(name) => update({ name }, true)}
           onFocus={beginGesture}
+          onLost={lost}
           autoFocus
           ariaLabel="Marker name"
           onEnter={onClose}
@@ -1293,6 +1300,7 @@ function MarkerEditor({ marker, rect, onClose }: { marker: Marker; rect: DOMRect
           value={m.note}
           onChange={(note) => update({ note }, true)}
           onFocus={beginGesture}
+          onLost={lost}
           multiline
           rows={2}
           placeholder="Note"
