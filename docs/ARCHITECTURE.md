@@ -1668,7 +1668,9 @@ give them, so one could take the place of the line-up later. `state/textCaptions
 one step of each of these, on a track of its own, and says what was left out and what is uncertain. The times
 of the words go into the document with the caption (`saidWords`, `TextProps.words`), and one that is moved
 gets new ones. Captions of a file have none, and their own times are right: when one of them is moved or
-tapped, those behind it stay.
+tapped, those behind it stay. An hour of speech takes seconds to go through, so all of this is written as
+steps (`Steps`), which `inPieces` of the editor does ten milliseconds at a time. What the project was asked
+for at the beginning is asked for again at the end, and if it is another by then the steps begin anew.
 
 What is in doubt is known to nobody but the browser that made the captions. `state/captionBar.ts` keeps every
 step with the captions that it put, moved and doubts, and adds up those that are not undone, so Undo brings a
@@ -2078,7 +2080,8 @@ the device still is not there when the recording runs, the picture does not wait
   at a time, and ends when the project is left. A panel that shows it itself says so by `useWorkHere`. Else
   it is in the bar over the timeline (`WorkInBar.tsx`), which gives it up after the slider of the zoom
   when it gets narrow (`ui/bar.ts`), and tells `holdInBar` whether it has it on the screen. Only when neither has
-  it is there a notice, so it is never in two places.
+  it is there a notice, so it is never in two places. What is mostly done within a tenth of a second and only
+  takes long in a long film (`soon`, `state/pieces.ts`) is work from then on, and not before.
 - **A drop is decided in one place.** `features/timeline/landing.ts` takes the project and what is
   dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
   they replace, the words for beside the pointer or the reason why nothing can be dropped there. The

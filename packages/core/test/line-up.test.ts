@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   captionsFor,
+  captionsInSteps,
   readScript,
   saidIn,
   saidWords,
   shareOut,
+  shareOutInSteps,
   talkIn,
   tappedAt,
   VoiceMeter,
@@ -12,7 +14,7 @@ import {
   wordPlaces,
   wordsOf,
 } from '../src';
-import type { CaptionLine, Span } from '../src';
+import type { CaptionLine, Span, Steps } from '../src';
 import { add, noise, numbers, voice } from './signals';
 import { TALKS, WAYS, spoken, talkText, type Spoken, type Way } from './spoken';
 
@@ -333,6 +335,38 @@ describe('when the captions come', () => {
     captionsFor(text, frames(said.speech), { fps: FPS });
     expect(performance.now() - from).toBeLessThan(8000);
   }, 20_000);
+
+  it('is worked out in steps as well, each of them short, that say how far they are', () => {
+    const text = talkText('en', 300, 1);
+    const speech = frames(spoken(text, WAYS[3], 1).speech);
+    const made = captionsFor(text, speech, { fps: FPS });
+    const sure = new Map([
+      [2, made.lines[2].start + 20],
+      [90, made.lines[90].start + 20],
+    ]);
+    const moved = shareOut(made.lines, sure, speech, { fps: FPS });
+    for (const [steps, answer] of [
+      [captionsInSteps(text, speech, { fps: FPS }), made],
+      [shareOutInSteps(made.lines, sure, speech, { fps: FPS }), moved],
+    ] as [Steps<unknown>, unknown][]) {
+      let count = 0;
+      let part = 0;
+      for (;;) {
+        const step = steps.next();
+        if (step.done) {
+          expect(step.value).toEqual(answer);
+          break;
+        }
+        expect(step.value).toBeGreaterThanOrEqual(part);
+        expect(step.value).toBeLessThanOrEqual(1);
+        part = step.value;
+        count++;
+      }
+      expect(part).toBeGreaterThan(0.95);
+      // One for every stretch of speech, each time the words are laid along them.
+      expect(count).toBeGreaterThan(speech.length * 3);
+    }
+  });
 });
 
 describe('putting captions right', () => {

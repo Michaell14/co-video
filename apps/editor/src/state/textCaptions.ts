@@ -5,6 +5,8 @@
  * be given up. `captionsFromText` then makes the captions on a track of their own, in one step. Nobody
  * recognises the words, so they are lined up roughly: `moveCaption` puts one where it belongs and shares
  * out what follows anew, and `tapAlong` does the same for somebody who presses a key at the beginning of each.
+ * For an hour of speech that takes seconds, so these three are steps (`Steps`) with the page drawing in between,
+ * and what has been changed meanwhile counts: see `settled`.
  *
  * How a text becomes lines and gets its times is in packages/core (`captionText.ts`, `lineUp.ts`).
  */
@@ -12,7 +14,7 @@ import {
   DEFAULT_TEXT,
   addTrack,
   applyEdits,
-  captionsFor,
+  captionsInSteps,
   clipEnd,
   clipsOnTrack,
   fpsOf,
@@ -21,7 +23,7 @@ import {
   parseSubtitles,
   saidWords,
   separateClips,
-  shareOut,
+  shareOutInSteps,
   soundTracks,
   speechGuess,
   talkFiles,
@@ -30,12 +32,14 @@ import {
   trackLabel,
   type CaptionLine,
   type CaptionShape,
+  type CaptionsMade,
   type Clip,
   type Edit,
   type ID,
   type OpenStep,
   type Project,
   type Span,
+  type Steps,
   type WordHearing,
 } from '@tandem/core';
 import { captionEdge, letterShare, type FrameShape } from '@tandem/engine';
@@ -160,28 +164,58 @@ function heardOn(
   return all.map(([a, b]): Span => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a);
 }
 
+/**
+ * Works something out from the project in steps, and anew for as long as what it goes by has become another
+ * meanwhile: somebody else has cut the voice, or a caption was moved. `read` looks up all that it goes by, as
+ * plain data, or says why nothing can be done.
+ */
+function* settled<From extends object, T>(
+  read: () => From | string,
+  steps: (from: From) => Steps<T>,
+): Steps<{ from: From; out: T } | string> {
+  let from = read();
+  for (;;) {
+    if (typeof from === 'string') return from;
+    const out = yield* steps(from);
+    const now = read();
+    if (typeof now !== 'string' && JSON.stringify(now) === JSON.stringify(from)) return { from: now, out };
+    from = now;
+  }
+}
+
 /** Make captions of a text and lay them under the voice, as one step to undo. */
-export function captionsFromText(s: TextCaptionHost, request: CaptionRequest, step?: OpenStep): CaptionsDone {
+export function* captionsFromText(
+  s: TextCaptionHost,
+  request: CaptionRequest,
+  step?: OpenStep,
+): Steps<CaptionsDone> {
   const { text, tracks, from = 0, to = Infinity } = request;
-  const meta = s.getMeta();
-  if (!mayEdit(meta)) return not(refusalNotice(meta));
-  if (!/[\p{L}\p{N}]/u.test(text)) return not('Paste the text that is said first.');
-  if (text.includes('-->') && parseSubtitles(text).length)
-    return not('This text has times already. Save it as an .srt file and import that: its times are kept.');
-  const p = s.store.get();
-  const heard = heardOn(s, p, tracks, from, to);
-  if (typeof heard === 'string') return not(heard);
-  const clips = tracks.flatMap((id) => clipsOnTrack(p, id));
-  // Singing and whispering are not always heard as a voice. Then the text has all the time there is.
-  const whole: Span = [
-    Math.max(from, Math.min(...clips.map((c) => c.start))),
-    Math.min(to, Math.max(...clips.map(clipEnd))),
-  ];
-  if (whole[1] <= whole[0])
-    return not('There is no sound in this part. Mark the part in which the text is said.');
-  const made = captionsFor(text, heard.length ? heard : [whole], shapeFor(p));
+  const read = (): { speech: Span[]; spread: boolean; shape: CaptionShape } | string => {
+    const meta = s.getMeta();
+    if (!mayEdit(meta)) return refusalNotice(meta);
+    if (!/[\p{L}\p{N}]/u.test(text)) return 'Paste the text that is said first.';
+    if (text.includes('-->') && parseSubtitles(text).length)
+      return 'This text has times already. Save it as an .srt file and import that: its times are kept.';
+    const p = s.store.get();
+    const heard = heardOn(s, p, tracks, from, to);
+    if (typeof heard === 'string') return heard;
+    const clips = tracks.flatMap((id) => clipsOnTrack(p, id));
+    // Singing and whispering are not always heard as a voice. Then the text has all the time there is.
+    const whole: Span = [
+      Math.max(from, Math.min(...clips.map((c) => c.start))),
+      Math.min(to, Math.max(...clips.map(clipEnd))),
+    ];
+    if (whole[1] <= whole[0])
+      return 'There is no sound in this part. Mark the part in which the text is said.';
+    return { speech: heard.length ? heard : [whole], spread: !heard.length, shape: shapeFor(p) };
+  };
+  const got = yield* settled(read, ({ speech, shape }) => captionsInSteps(text, speech, shape));
+  if (typeof got === 'string') return not(got);
+  const { out: made } = got;
+  const { spread } = got.from;
   if (!made.lines.length) return not('Paste the text that is said first.');
 
+  const p = s.store.get();
   const shape = frameOf(p);
   const track = addTrack(p, 'video');
   const edits: Edit[] = [
@@ -193,12 +227,12 @@ export function captionsFromText(s: TextCaptionHost, request: CaptionRequest, st
   const after = s.store.get();
   const ids = clipsOnTrack(after, track.trackId).map((c) => c.id);
   if (after === p || !ids.length) return not('The captions could not be added.');
-  const unsure = heard.length ? ids.filter((_, i) => made.lines[i]?.sure < SURE) : [];
-  return { done: true, said: madeNotice(made, ids.length, unsure.length, !heard.length), clips: ids, unsure };
+  const unsure = spread ? [] : ids.filter((_, i) => made.lines[i]?.sure < SURE);
+  return { done: true, said: madeNotice(made, ids.length, unsure.length, spread), clips: ids, unsure };
 }
 
 function madeNotice(
-  { names, doubt }: Pick<ReturnType<typeof captionsFor>, 'names' | 'doubt'>,
+  { names, doubt }: Pick<CaptionsMade, 'names' | 'doubt'>,
   count: number,
   unsure: number,
   spread: boolean,
@@ -260,37 +294,61 @@ function captionsAround(p: Project, certain: ReadonlyMap<ID, number>): { clips: 
   return { clips: all.slice(from, to).filter(isCaption), before: all[to]?.start ?? Infinity };
 }
 
+/** What the times of captions are shared out by: see `shareOut`. */
+interface Sharing {
+  ids: ID[];
+  lines: CaptionLine[];
+  /** The frames at which some of them begin for certain, by their place in the list. */
+  sure: [place: number, frame: number][];
+  speech: Span[];
+  shape: CaptionShape;
+  before: number;
+}
+
 /**
- * Where captions go when some of them begin at frames that are certain: those whose time changes. The
- * captions that begin at `until` or later are not touched.
+ * What there is to go by when some captions begin at frames that are `certain`. The captions that begin at
+ * `until` or later are not touched.
  */
-function sharedOut(
+function sharingOf(
   s: TextCaptionHost,
   p: Project,
   certain: ReadonlyMap<ID, number>,
   tracks: readonly ID[],
-  until = Infinity,
-): { edits: Edit[]; clips: ID[]; unsure: ID[] } {
+  until: number,
+): Sharing {
   const around = captionsAround(p, certain);
   const clips = around.clips.filter((c) => c.start < until);
-  const before = Math.min(around.before, until);
-  const lines = clips.map((c): CaptionLine => ({
-    text: c.text!.content,
-    start: c.start,
-    end: clipEnd(c),
-    words: [],
-    sure: 1,
-  }));
-  const sure = new Map<number, number>();
-  clips.forEach((c, i) => {
-    const frame = certain.get(c.id);
-    if (frame !== undefined) sure.set(i, frame);
-  });
   const heard = heardOn(s, p, tracks, 0, Infinity);
-  const speech = typeof heard === 'string' ? [] : heard;
-  const after = shareOut(lines, sure, speech, shapeFor(p), before);
+  return {
+    ids: clips.map((c) => c.id),
+    lines: clips.map((c): CaptionLine => ({
+      text: c.text!.content,
+      start: c.start,
+      end: clipEnd(c),
+      words: [],
+      sure: 1,
+    })),
+    sure: clips.flatMap((c, i): Sharing['sure'] => {
+      const frame = certain.get(c.id);
+      return frame === undefined ? [] : [[i, frame]];
+    }),
+    speech: typeof heard === 'string' ? [] : heard,
+    shape: shapeFor(p),
+    before: Math.min(around.before, until),
+  };
+}
+
+const shared = ({ lines, sure, speech, shape, before }: Sharing): Steps<CaptionLine[]> =>
+  shareOutInSteps(lines, new Map(sure), speech, shape, before);
+
+/** The captions whose time changes when they are to lie as `after` says. */
+function movedTo(
+  p: Project,
+  { ids, speech }: Sharing,
+  after: readonly CaptionLine[],
+): { edits: Edit[]; clips: ID[]; unsure: ID[] } {
   const moved = after.flatMap((line, i) => {
-    const c = clips[i];
+    const c = p.clips[ids[i]];
     return line.start === c.start && line.end === clipEnd(c) ? [] : [{ c, line }];
   });
   const edits = moved.map(({ c, line }): Edit => ({
@@ -331,27 +389,36 @@ export const lockedNotice = (p: Project, trackId: ID): string | null => {
  * before it stays. `certain` are captions somebody has put in their place before, in the same sitting: they
  * stay as well, and what lies behind them is not touched.
  */
-export function moveCaption(
+export function* moveCaption(
   s: TextCaptionHost,
   clipId: ID,
   frame: number,
-  { tracks, certain = [], step }: { tracks: readonly ID[]; certain?: Iterable<ID>; step?: OpenStep },
-): CaptionsDone {
-  const meta = s.getMeta();
-  if (!mayEdit(meta)) return not(refusalNotice(meta));
-  const p = s.store.get();
-  const c = p.clips[clipId] as Clip | undefined;
-  if (c?.type !== 'text') return not('This caption is no longer there.');
-  const locked = lockedNotice(p, c.trackId);
-  if (locked) return not(locked);
+  { tracks, certain, step }: { tracks: readonly ID[]; certain?: () => Iterable<ID>; step?: OpenStep },
+): Steps<CaptionsDone> {
   const at = Math.max(0, Math.round(frame));
-  const later = [...Array.from(certain, (id) => p.clips[id] as Clip | undefined), ...timedOn(p, c.trackId)];
-  const until = Math.min(
-    ...later
-      .filter((d) => d?.trackId === c.trackId && d.id !== clipId && d.start > Math.max(at, c.start))
-      .map((d) => d!.start),
-  );
-  const { edits, clips, unsure } = sharedOut(s, p, new Map([[clipId, at]]), tracks, until);
+  const read = (): Sharing | string => {
+    const meta = s.getMeta();
+    if (!mayEdit(meta)) return refusalNotice(meta);
+    const p = s.store.get();
+    const c = p.clips[clipId] as Clip | undefined;
+    if (c?.type !== 'text') return 'This caption is no longer there.';
+    const locked = lockedNotice(p, c.trackId);
+    if (locked) return locked;
+    const later = [
+      ...Array.from(certain?.() ?? [], (id) => p.clips[id] as Clip | undefined),
+      ...timedOn(p, c.trackId),
+    ];
+    const until = Math.min(
+      ...later
+        .filter((d) => d?.trackId === c.trackId && d.id !== clipId && d.start > Math.max(at, c.start))
+        .map((d) => d!.start),
+    );
+    return sharingOf(s, p, new Map([[clipId, at]]), tracks, until);
+  };
+  const got = yield* settled(read, shared);
+  if (typeof got === 'string') return not(got);
+  const p = s.store.get();
+  const { edits, clips, unsure } = movedTo(p, got.from, got.out);
   if (!edits.length) return not('The caption begins there already.');
   s.store.commit(edits, { into: step });
   if (s.store.get() === p) return not('The caption could not be moved.');
@@ -382,7 +449,7 @@ export interface TapAlong {
   /** The captions that were tapped, in order. */
   put(): ID[];
   /** Put the captions where they were tapped, those after the last one shared out anew: one step to undo. */
-  finish(step?: OpenStep): CaptionsDone;
+  finish(step?: OpenStep): Steps<CaptionsDone>;
 }
 
 /**
@@ -418,25 +485,34 @@ export function tapAlong(
     },
     back: () => void taps.pop(),
     put: () => taps.map(({ id }) => id),
-    finish(step) {
-      const meta = s.getMeta();
-      if (!mayEdit(meta)) return not(refusalNotice(meta));
+    *finish(step) {
+      /** Where those begin that were tapped and are still there. */
+      const sure = (): Map<ID, number> =>
+        new Map(
+          taps.filter(({ id }) => s.store.get().clips[id]?.trackId === track).map(({ id, at }) => [id, at]),
+        );
+      const read = (): Sharing | string => {
+        const meta = s.getMeta();
+        if (!mayEdit(meta)) return refusalNotice(meta);
+        const p = s.store.get();
+        const put = sure();
+        if (!put.size) return 'No caption was tapped, so nothing has changed.';
+        const locked = lockedNotice(p, track);
+        if (locked) return locked;
+        const last = Math.max(...put.values(), ...[...put.keys()].map((id) => p.clips[id].start));
+        const later = timedOn(p, track).filter((c) => c.start > last && !put.has(c.id));
+        return sharingOf(s, p, put, tracks, Math.min(...later.map((c) => c.start)));
+      };
+      const got = yield* settled(read, shared);
+      if (typeof got === 'string') return not(got);
       const p = s.store.get();
-      const sure = new Map(
-        taps.filter(({ id }) => p.clips[id]?.trackId === track).map(({ id, at }) => [id, at]),
-      );
-      if (!sure.size) return not('No caption was tapped, so nothing has changed.');
-      const locked = lockedNotice(p, track);
-      if (locked) return not(locked);
-      const last = Math.max(...sure.values(), ...[...sure.keys()].map((id) => p.clips[id].start));
-      const later = timedOn(p, track).filter((c) => c.start > last && !sure.has(c.id));
-      const until = Math.min(...later.map((c) => c.start));
-      const { edits, clips, unsure } = sharedOut(s, p, sure, tracks, until);
+      const put = sure();
+      const { edits, clips, unsure } = movedTo(p, got.from, got.out);
       s.store.commit(edits, { into: step });
       if (s.store.get() === p) return not('The captions lie where you tapped already.');
       return {
         done: true,
-        said: lined(`Put ${some(sure.size, 'caption', 'captions')} where you tapped`, clips, sure),
+        said: lined(`Put ${some(put.size, 'caption', 'captions')} where you tapped`, clips, put),
         clips,
         unsure,
       };

@@ -57,9 +57,17 @@ test('a text becomes captions under the voice that says it, for everybody, and o
       const { captionsFromText, hearCaptions } = await import('/src/state/textCaptions.ts' as string);
       const { session } = t;
       const voice = { tracks: ['a1'] };
-      const before = captionsFromText(session, { text, ...voice });
+      /** All of its steps. */
+      const made = () => {
+        const steps = captionsFromText(session, { text, ...voice });
+        for (;;) {
+          const step = steps.next();
+          if (step.done) return step.value;
+        }
+      };
+      const before = made();
       await hearCaptions(session, voice);
-      return { before, after: captionsFromText(session, { text, ...voice }) };
+      return { before, after: made() };
     },
     SAID.map(([sentence]) => sentence).join(' '),
   );

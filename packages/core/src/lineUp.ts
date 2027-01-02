@@ -16,6 +16,7 @@
 import { type Script, type ScriptWord, readLines, readScript, widthOf, wordPlaces } from './captionText';
 import type { Span } from './ops';
 import { timedWords, wordsOf } from './spoken';
+import { atOnce, partOf, type Steps } from './steps';
 import type { TimedWord } from './types';
 
 /** A caption: what it says, the frames `[start, end)` it is shown for, and when its words are said. */
@@ -120,7 +121,11 @@ const TRUST = 2;
  * Lays `words` along `speech`: every stretch gets the words that fill it at the pace of the speaker, and
  * the pauses go where somebody is likely to stop. The best of all the ways to do so, stretch by stretch.
  */
-function layAlong(words: readonly ScriptWord[], speech: readonly Speech[], usual: number | null): Laid {
+function* layAlong(
+  words: readonly ScriptWord[],
+  speech: readonly Speech[],
+  usual: number | null,
+): Steps<Laid> {
   const n = words.length;
   const from = new Float64Array(n);
   const to = new Float64Array(n);
@@ -144,9 +149,9 @@ function layAlong(words: readonly ScriptWord[], speech: readonly Speech[], usual
   // Once by the pace of the whole, and again by how fast it was around each stretch.
   for (let round = 0; round < 2; round++) {
     const costs = costsOf(words, speech, lengths, goesOn, likely, paces);
-    const best = bestWay(costs);
+    const best = yield* partOf(bestWay(costs), round * 0.2, round * 0.2 + 0.2);
     ends = best.ends;
-    if (round) odds = allWays(costs, best.costs);
+    if (round) odds = yield* partOf(allWays(costs, best.costs), 0.4, 1);
     const said = speech.map(([a, b], k) => {
       const length = lengths[ends[k]] - lengths[k ? ends[k - 1] : 0];
       return { length, seconds: length > 0 ? b - a : 0 };
@@ -256,7 +261,7 @@ function costsOf(
  * For each stretch how many words are said by its end, over the cheapest way through all of them, and what
  * the cheapest way so far costs by then.
  */
-function bestWay({ n, stretches, steps }: Costs): { ends: number[]; costs: number[] } {
+function* bestWay({ n, stretches, steps }: Costs): Steps<{ ends: number[]; costs: number[] }> {
   const costs: number[] = [];
   /** What it costs that so many words are said by now. Only those from `lo` to `hi` can be. */
   let front = new Float64Array(n + 1).fill(Infinity);
@@ -287,6 +292,7 @@ function bestWay({ n, stretches, steps }: Costs): { ends: number[]; costs: numbe
     let best = Infinity;
     for (let j = lo; j <= hi; j++) if (front[j] < best) best = front[j];
     costs.push(best);
+    yield (k + 1) / stretches;
   }
   const ends = new Array<number>(stretches).fill(n);
   for (let k = stretches - 1, j = n; k >= 0; k--) {
@@ -303,7 +309,7 @@ interface Odds {
 }
 
 /** All the ways through, each counted by how likely it is, and not the best of them alone. */
-function allWays({ n, stretches, steps }: Costs, costs: readonly number[]): Odds[] {
+function* allWays({ n, stretches, steps }: Costs, costs: readonly number[]): Steps<Odds[]> {
   const ahead: Odds[] = [];
   /** What the best way costs in one stretch: beside it the others are numbers that can be told apart. */
   const step = (k: number): number => costs[k] - (k ? costs[k - 1] : 0);
@@ -329,6 +335,7 @@ function allWays({ n, stretches, steps }: Costs, costs: readonly number[]): Odds
     odds = cut({ lo: low, share: sums.slice(low, high + 1) });
     sums.fill(0, low, high + 1);
     ahead.push(odds);
+    yield (k + 1) / stretches / 2;
   }
   // From the end back: how likely what comes after it is, from every number of words that can be said.
   let after = Float64Array.of(1);
@@ -346,6 +353,7 @@ function allWays({ n, stretches, steps }: Costs, costs: readonly number[]): Odds
     });
     after = here.map((h) => h / sum);
     ahead[k - 1] = { lo, share: share.map((s, x) => s * after[x]) };
+    yield 1 - k / stretches / 2;
   }
   return ahead;
 }
@@ -417,7 +425,7 @@ interface Piece {
 }
 
 /** The words of the blocks `[first, last)`, parted into captions with the times they are said at. */
-function parted(
+function* parted(
   words: readonly ScriptWord[],
   laid: Laid,
   from: number,
@@ -425,12 +433,13 @@ function parted(
   letters: number,
   rows: number,
   until: number,
-): Piece[] {
+): Steps<Piece[]> {
   const widths = widthsOf(words);
   const best = new Float64Array(to - from + 1).fill(Infinity);
   const back: (Piece | null)[] = new Array(to - from + 1).fill(null);
   best[0] = 0;
   for (let j = from + 1; j <= to; j++) {
+    if (j % 200 === 0) yield (j - from) / (to - from);
     for (let i = j - 1; i >= from; i--) {
       if (widths[j] - widths[i] > letters * rows + 2 && i < j - 1) break;
       const set = rowsFor(words, widths, i, j, letters, rows);
@@ -494,12 +503,12 @@ function wordTimes(text: string, words: readonly ScriptWord[], laid: Laid, i: nu
 }
 
 /** The captions of a script whose words are said when `laid` says. */
-function madeOf(
+function* madeOf(
   script: Script,
   words: readonly ScriptWord[],
   laid: Laid,
   shape: Required<CaptionShape>,
-): Made[] {
+): Steps<Made[]> {
   const { letters, rows } = shape;
   const out: Made[] = [];
   let first = 0;
@@ -514,7 +523,11 @@ function madeOf(
     }
     const end = first + block.words.length;
     const until = end < words.length ? laid.from[end] : Infinity;
-    const pieces = parted(words, laid, first, end, letters, rows, until);
+    const pieces = yield* partOf(
+      parted(words, laid, first, end, letters, rows, until),
+      first / words.length,
+      end / words.length,
+    );
     const whole = pieces.length === 1 && pieces[0].at < 0 && block.turn && rows > 1;
     if (
       whole &&
@@ -651,14 +664,22 @@ const lengthOf = (words: readonly ScriptWord[]): number => words.reduce((sum, w)
  * The captions of `text`, which is said in the stretches `speech`: frames of the timeline, in order, that
  * do not touch. No lines when there are no words in the text or nobody speaks.
  */
-export function captionsFor(text: string, speech: readonly Span[], options: CaptionShape): CaptionsMade {
+export const captionsFor = (text: string, speech: readonly Span[], options: CaptionShape): CaptionsMade =>
+  atOnce(captionsInSteps(text, speech, options));
+
+/** The same in steps: for an hour of speech it takes seconds. */
+export function* captionsInSteps(
+  text: string,
+  speech: readonly Span[],
+  options: CaptionShape,
+): Steps<CaptionsMade> {
   const shape = shapeOf(options);
   const script = readScript(text);
   const words = script.blocks.flatMap((b) => (b.note ? [] : b.words));
   const said = between(inSeconds(speech, shape.fps), 0, Infinity);
   if (!said.length || !script.blocks.length) return { lines: [], names: script.names, doubt: null };
-  const laid = layAlong(words, said, null);
-  const made = placeNotes(madeOf(script, words, laid, shape), shape);
+  const laid = yield* partOf(layAlong(words, said, null), 0, 0.95);
+  const made = placeNotes(yield* partOf(madeOf(script, words, laid, shape), 0.95, 1), shape);
   const length = lengthOf(words);
   const pace = lasting(said) / Math.max(1e-6, length);
   const doubt = !length ? null : pace < USUAL * PACES[0] ? 'long' : pace > USUAL * PACES[1] ? 'short' : null;
@@ -671,13 +692,22 @@ export function captionsFor(text: string, speech: readonly Span[], options: Capt
  * everything behind it is laid along the speech again, up to the next one that is certain and to the frame
  * `before`. A caption that is moved to before the ones in front of it takes those along.
  */
-export function shareOut(
+export const shareOut = (
   lines: readonly CaptionLine[],
   sure: ReadonlyMap<number, number>,
   speech: readonly Span[],
   options: CaptionShape,
   before = Infinity,
-): CaptionLine[] {
+): CaptionLine[] => atOnce(shareOutInSteps(lines, sure, speech, options, before));
+
+/** The same in steps. */
+export function* shareOutInSteps(
+  lines: readonly CaptionLine[],
+  sure: ReadonlyMap<number, number>,
+  speech: readonly Span[],
+  options: CaptionShape,
+  before = Infinity,
+): Steps<CaptionLine[]> {
   const shape = shapeOf(options);
   const { fps } = shape;
   const points = [...sure].filter(([i]) => i >= 0 && i < lines.length).sort(([a], [b]) => a - b);
@@ -707,7 +737,8 @@ export function shareOut(
     // Nobody is heard any more: the words go on at the usual pace.
     if (!here.length)
       here = [[from, Math.min(end / fps, from + Math.max(0.5, 1.2 * lengthOf(words) * usual))]];
-    const laid = layAlong(words, here, usual);
+    const share = (n: number): number => (n - points[0][0]) / (lines.length - points[0][0]);
+    const laid = yield* partOf(layAlong(words, here, usual), share(i), share(until));
     let w = 0;
     const made = lines.slice(i, until).map(({ text }, n): Made => {
       const { words: own, note } = read[i + n];

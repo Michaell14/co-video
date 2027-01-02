@@ -282,6 +282,73 @@ test('tapping along puts each caption where the space bar was pressed', async ({
   expect(problems(errors)).toEqual([]);
 });
 
+test('the captions of an hour are lined up while the page goes on, and that can be stopped', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  await lay(page);
+  // Somebody who speaks for an hour, as if it had been listened to.
+  const text: string = await inPage(page, (t) => {
+    const { store, speech } = t.session;
+    const { assetId } = store.get().clips.said;
+    store.commit([
+      { op: 'updateAsset', id: assetId, patch: { duration: 3600 } },
+      { op: 'updateClip', id: 'said', patch: { duration: 30 * 3600 } },
+    ]);
+    const said: [number, number][] = [];
+    for (let at = 1, i = 0; at < 3590; i++) {
+      said.push([at, at + 1.5 + ((i * 7) % 11) / 3]);
+      at = said[i][1] + 0.3 + ((i * 5) % 7) / 6;
+    }
+    Object.assign(speech, {
+      known: () => said,
+      said: () => said,
+      unheard: () => false,
+      ready: async () => {},
+    });
+    const words = 'then we went along the river and somebody told a long story about boats'.split(' ');
+    return Array.from({ length: 9000 }, (_, i) => words[(i * 5) % 14] + (i % 11 === 10 ? '.' : '')).join(' ');
+  });
+  const bar = page.locator('.tl__work');
+  await fromText(page, text);
+  await expect(bar).toContainText(/Making the captions….*[1-9]\d? %/s);
+  await expect(toast(page, /^Added \d+ captions/)).toBeVisible({ timeout: 60_000 });
+  const made = await captions(page);
+  expect(made.length).toBeGreaterThan(400);
+
+  // "It begins here" on an early one lines up all the others. Stopped, it has changed nothing.
+  await inPage(page, (t, id) => t.ui.getState().select([id]), made[4].id);
+  await seek(page, made[4].start + 30);
+  const before = await steps(page);
+  const here = check(page).getByRole('button', { name: 'It begins here' });
+  await here.click();
+  await expect(bar).toContainText(/Lining up the captions….*[1-9]\d? %/s);
+  await bar.getByRole('button', { name: 'Stop' }).click();
+  await expect(bar).toHaveCount(0);
+  expect(await captions(page)).toEqual(made);
+  await here.click();
+  await expect(toast(page, /^Moved the caption and lined up \d+ others anew\./)).toBeVisible({
+    timeout: 60_000,
+  });
+  expect((await captions(page))[4].start).toBe(made[4].start + 30);
+  expect(await steps(page)).toBe(before + 1);
+
+  // What was tapped is still there when the lining up after it was stopped.
+  await inPage(page, (t, id) => void t.cmd.tapCaptions(id), made[4].id);
+  await heard(page, made[4].start);
+  await page.keyboard.press('Space');
+  await expect(tapping(page)).toContainText(/1 of \d+/);
+  await page.keyboard.press('Enter');
+  await bar.getByRole('button', { name: 'Stop' }).click();
+  await expect(tapping(page)).toContainText(/1 of \d+/);
+  await page.keyboard.press('Enter');
+  await expect(toast(page, /^Put 1 caption where you tapped/)).toBeVisible({ timeout: 60_000 });
+  await expect(tapping(page)).toHaveCount(0);
+  expect(await steps(page)).toBe(before + 2);
+  expect(problems(errors)).toEqual([]);
+});
+
 test('a window that opens stops the film, and the line is there afterwards as it was', async ({ page }) => {
   const errors = trackErrors(page);
   await localProject(page);

@@ -42,6 +42,7 @@ export { FilmLost, type FilmFault } from './media/film';
 export { watch, WatchingStopped, type WatchOptions } from './media/watching';
 export type { Followed, FollowJob, Lost } from './media/watchJobs';
 export type { Steadied, SteadyJob } from './media/steady';
+export { pageTurn } from './turn';
 export {
   canCapture,
   captureDevices,
