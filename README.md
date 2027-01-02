@@ -195,8 +195,9 @@ at the same time.
   choose by its name. Several selected clips take it over at once, and “Use for all” gives it to every
   keyframe. The arrow keys move a handle by a hundredth, or by a tenth with Shift, and Escape gives up a
   drag
-- A clip's name, start and duration can be typed in the inspector: as timecode, as frames, as
-  seconds (`2.5s`), or relative to where it is (`+12`, `-12`)
+- A clip's name, start and duration can be typed in the inspector: as timecode, with the colons or
+  without them (`3000` is 30 seconds, `45` are 45 frames), as seconds (`2.5s`), or relative to where it is
+  (`+12`, `-12`). So can the place of the playhead, in the timecode under the picture
 - Speed changes from 5 % to 10 000 %, reverse playback and freeze frames
 - **Speed ramps**: a clip's speed can change along its media. The inspector's Speed section has a
   chip for None, Custom (a level ramp to shape by hand) and seven ready-made shapes (Ramp up, Ramp

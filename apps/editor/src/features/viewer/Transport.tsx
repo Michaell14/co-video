@@ -69,7 +69,7 @@ const STAGES = 8;
 /** What the timecode says of itself, and how long the film is where that is not beside it. */
 function TimecodeTip({ bar, whole }: { bar: RefObject<HTMLElement | null>; whole: string | null }) {
   const [short] = useState(() => leftOut(bar.current, GOES.length));
-  return <>Click to type a timecode. +30 / −30 moves relative.{short && whole && ` ${whole}`}</>;
+  return <>Click to type a timecode: 3000 is 30 seconds, +30 / −30 moves on or back.{short && whole && ` ${whole}`}</>;
 }
 
 function Timecode({

@@ -51,9 +51,15 @@ export function formatTimecode(frame: number, s: Fps): string {
   return `${neg ? '-' : ''}${pad(hh)}:${pad(mm)}:${pad(ss)}${drop ? ';' : ':'}${pad(ff, fw)}`;
 }
 
+/** Digits in a run as timecode: the last `frames` of them are frames, and two each are seconds and minutes. */
+const inPairs = (digits: string, frames: number): string =>
+  `${digits.slice(0, -frames).replace(/\B(?=(\d{2}){1,2}$)/g, ':') || '0'}:${digits.slice(-frames)}`;
+
 /**
- * Parses loosely formatted timecode. Accepts `HH:MM:SS:FF`, `MM:SS:FF`, `SS:FF`, a bare frame count
- * (`+12`, `-12` are relative and returned via `relative`), or seconds with an `s` suffix (`12.5s`).
+ * Parses loosely formatted timecode. Accepts `HH:MM:SS:FF`, `MM:SS:FF`, `SS:FF`, a bare frame count of one or
+ * two digits (`+12`, `-12` are relative and returned via `relative`), or seconds with an `s` suffix (`12.5s`).
+ * More digits without a mark between them are read in pairs from the frames up, as every editor does that is
+ * typed into in a hurry: `3000` is thirty seconds, and `10000` a minute.
  */
 export function parseTimecode(input: string, s: Fps): { frame: number; relative: boolean } | null {
   const raw = input.trim();
@@ -64,10 +70,11 @@ export function parseTimecode(input: string, s: Fps): { frame: number; relative:
   if (/^\d+(\.\d+)?s$/i.test(body)) {
     return { frame: sign * secondsToFrame(parseFloat(body), s), relative };
   }
-  const parts = body.split(/[:;.]/).map((p) => p.trim());
+  const base = Math.round(fpsOf(s));
+  const run = /^(\d+)(\d{2})$/.test(body) ? inPairs(body, base > 100 ? 3 : 2) : body;
+  const parts = run.split(/[:;.]/).map((p) => p.trim());
   if (!parts.length || parts.some((p) => !/^\d+$/.test(p))) return null;
   const nums = parts.map((p) => parseInt(p, 10));
-  const base = Math.round(fpsOf(s));
   while (nums.length < 4) nums.unshift(0);
   const [hh, mm, ss, ff] = nums.slice(-4);
   let frame = ((hh * 60 + mm) * 60 + ss) * base + ff;

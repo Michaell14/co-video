@@ -38,11 +38,28 @@ describe('timecode', () => {
 
   it('parses loose input', () => {
     expect(parseTimecode('1:00', f30)?.frame).toBe(30);
-    expect(parseTimecode('100', f30)?.frame).toBe(100);
+    expect(parseTimecode('45', f30)?.frame).toBe(45);
     expect(parseTimecode('+15', f30)).toEqual({ frame: 15, relative: true });
     expect(parseTimecode('-15', f30)).toEqual({ frame: -15, relative: true });
     expect(parseTimecode('2.5s', f30)?.frame).toBe(75);
     expect(parseTimecode('abc', f30)).toBeNull();
+  });
+
+  it('reads digits in a run from the frames up, as it is typed without looking for the colon', () => {
+    const typed = (text: string, fps = f30) => parseTimecode(text, fps)?.frame;
+    expect(typed('100')).toBe(30);
+    expect(typed('3000')).toBe(900);
+    expect(typed('3012')).toBe(912);
+    expect(typed('10000')).toBe(1800);
+    expect(typed('00013000')).toBe(typed('1:30:00'));
+    expect(typed('1000000')).toBe(typed('1:00:00:00'));
+    expect(parseTimecode('-100', f30)).toEqual({ frame: -30, relative: true });
+    expect(typed('10000', f2997)).toBe(typed('1:00;00', f2997));
+    // At 120 frames a second they have three digits.
+    expect(typed('99', f120)).toBe(99);
+    expect(typed('1000', f120)).toBe(120);
+    expect(typed('100', f120)).toBe(100);
+    expect(typed('130005', f120)).toBe(typed('1:30:005', f120));
   });
 
   it('converts between frames and seconds without drift', () => {
