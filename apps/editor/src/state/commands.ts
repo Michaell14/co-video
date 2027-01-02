@@ -181,6 +181,7 @@ import * as captions from './captionCommands';
 import type { BeatChange } from './beats';
 import * as hear from './hearCommands';
 import { hideHere } from './hideCommands';
+import { hides, PLACED_ON_OTHER } from './hiding';
 import type { CaptionRequest } from './textCaptions';
 import { attributePatch, copiedAttributes, partsFor, partsInWords, pastedNotice } from './attributes';
 import { bringBackComment } from './deletedComment';
@@ -2090,6 +2091,7 @@ export const cmd = {
         const media = sourceIn > 0 ? `What is left of “${asset.name}” after its in point` : `“${asset.name}”`;
         sayDone(s, `${media} is shorter than the clip was, so the clip now ends earlier.`, 'info');
       }
+      if (assetId !== p.clips[clipId].assetId && hides(p.clips[clipId])) sayDone(s, PLACED_ON_OTHER, 'info');
     });
   },
   updateSelected(patch: Partial<Clip>, merge = false): void {

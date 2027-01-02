@@ -126,6 +126,10 @@ export const hiddenInFile = (p: Project, assetId: ID): boolean =>
     Object.values(clips).some((c) => c.assetId === assetId && hides(c)),
   );
 
+/** What is said when a file is put behind a clip, or behind all of its own, in which something is hidden. */
+export const PLACED_ON_OTHER =
+  'What is hidden in it was placed on the file before. Look whether it still covers what it is to hide.';
+
 /** The effects of a clip but for its look and for what hides something: those two are shown apart. */
 export const otherEffects = (clip: Clip): EffectInstance[] => effectsOf(clip).filter((fx) => !isHiding(fx));
 

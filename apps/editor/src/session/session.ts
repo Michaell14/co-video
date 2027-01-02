@@ -42,6 +42,7 @@ import {
   type MediaResolver,
 } from '@tandem/engine';
 import { ACCESS_NAME, mayEdit, refusalNotice, refuseEdit } from '../state/access';
+import { hiddenInFile, PLACED_ON_OTHER } from '../state/hiding';
 import { Loudness } from '../state/loudness';
 import {
   followSequences,
@@ -2939,6 +2940,7 @@ export class Session {
         replacing: old.name,
       });
       if (!told) sayDone(this, `Replaced "${old.name}" with "${asset.name}".`, 'info');
+      if (hiddenInFile(this.store.get(), asset.id)) sayDone(this, PLACED_ON_OTHER, 'info');
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         sayDone(
           this,

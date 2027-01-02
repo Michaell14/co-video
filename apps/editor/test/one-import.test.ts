@@ -1,6 +1,14 @@
 /** One import is one step to undo, whatever goes on in the project while its files are read. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ASSET_DEFAULTS, ProjectStore, ReviewStore, type Asset, type Role } from '@tandem/core';
+import {
+  ASSET_DEFAULTS,
+  hideArea,
+  makeClip,
+  ProjectStore,
+  ReviewStore,
+  type Asset,
+  type Role,
+} from '@tandem/core';
 import { Refusal, probeFile } from '@tandem/engine';
 import { importReports } from '../src/features/library/importReport';
 import { asTheyCame } from '../src/features/library/pool';
@@ -8,6 +16,7 @@ import { setCurrentSession } from '../src/session/hooks';
 import { atStake } from '../src/session/leaving';
 import { Session } from '../src/session/session';
 import { cmd } from '../src/state/commands';
+import { PLACED_ON_OTHER } from '../src/state/hiding';
 import { setFrame } from '../src/state/shape';
 import { useUI } from '../src/state/ui';
 import { toast } from '../src/ui/core';
@@ -504,6 +513,24 @@ describe('replacing a file', () => {
     expect((session as unknown as { importing: Set<unknown> }).importing.size).toBe(0);
     expect(pool()).toEqual(['new.png']);
     expect(said()).toEqual(['Replaced "old.png" with "new.png".']);
+  });
+
+  it('says so when something is hidden in it: the area was placed on the other one', async () => {
+    const { store, old, replaced } = await replacing();
+    const [lane] = Object.keys(store.get().tracks);
+    const clip = makeClip('image', lane, { id: 'pic', assetId: old.id, start: 500, duration: 60 });
+    store.commit([{ op: 'addClip', clip }]);
+    store.commit(hideArea(store.get(), 'pic', 500).edits);
+    await read('new.png');
+    const now = (await replaced)!;
+    expect(said()).toEqual(['Replaced "old.png" with "new.png".', PLACED_ON_OTHER]);
+    // The same for one clip alone that gets another file from the pool, and not when it is the one it has.
+    vi.mocked(toast).mockClear();
+    store.commit([{ op: 'addAsset', asset: { ...now, id: 'third', name: 'third.png' } }]);
+    cmd.replaceClip('pic', now.id);
+    expect(said()).toEqual([]);
+    cmd.replaceClip('pic', 'third');
+    expect(said()).toEqual([PLACED_ON_OTHER]);
   });
 
   it('comes to nothing where the project, the access or the file went meanwhile, and says so', async () => {
