@@ -2315,6 +2315,10 @@ test('what somebody has written ends where it is read to, from the right as well
     .first()
     .click();
   await menuEntry(page, /^Delete/).click();
+  // Among the deleted ones, and in the question before one of them is gone for good.
+  await page.getByRole('button', { name: /^Deleted projects/ }).click();
+  await ends('.bin__name', sun);
+  await page.getByRole('button', { name: 'Delete for good…' }).click();
   await ends('.dialog__title', sun);
 });
 
