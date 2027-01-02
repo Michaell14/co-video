@@ -44,6 +44,7 @@ import {
   windowOpens,
   type PopoverPlace,
 } from './layers';
+import { type Standing, staying as stayingBeside } from './notices';
 import { guardTyping, whenLost } from './strayKeys';
 import { said } from './said';
 import { isDoublePress, isDrag, type Press } from './press';
@@ -2595,21 +2596,31 @@ function ToastCard({
 /** The notices, and below them `staying`, for as long as whoever draws the layer gives it. */
 export function ToastLayer({ staying }: { staying?: ReactNode }) {
   const stays = !!staying;
-  const [list, setList] = useState<(Toast & { leaving?: boolean })[]>([]);
+  const [list, setList] = useState<(Standing & { leaving?: boolean })[]>([]);
   const dismiss = useCallback((id: number) => {
     setList((l) => l.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), TOAST_EXIT_MS);
   }, []);
   const goOn = useCallback((id: number, news: ToastNews) => {
-    setList((l) => l.map((t) => (t.id === id ? { ...t, action: undefined, watch: undefined, ...news } : t)));
+    const at = performance.now();
+    setList((l) =>
+      l.map((t) => (t.id === id ? { ...t, at, action: undefined, watch: undefined, ...news } : t)),
+    );
   }, []);
   useEffect(() => {
-    // An offer that is made again takes the place of the earlier one: two buttons with the same
-    // words would leave a person guessing which of them is about now.
-    const outdated = (other: Toast, t: Toast): boolean =>
-      (!!t.about && other.about === t.about) || (!!other.action && !!t.action && other.text === t.text);
-    pushToast = (t) => setList((l) => [...l.filter((other) => !outdated(other, t)).slice(-3), t]);
+    let pressed = 0;
+    const press = () => {
+      pressed = performance.now();
+    };
+    window.addEventListener('pointerdown', press, true);
+    window.addEventListener('keydown', press, true);
+    pushToast = (t) => {
+      const [before, at] = [pressed, performance.now()];
+      setList((l) => [...stayingBeside(l, t, before), { ...t, at }]);
+    };
     return () => {
+      window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('keydown', press, true);
       pushToast = () => {};
     };
   }, []);
