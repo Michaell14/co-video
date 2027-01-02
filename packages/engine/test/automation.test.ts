@@ -1,6 +1,6 @@
 /** Values that change over time, as the straight ways they are written in: see `automation.ts`. */
 import { describe, expect, it } from 'vitest';
-import { dbToGain, duckLine, type Easing } from '@tandem/core';
+import { dbToGain, duckLine, trackLine, type Easing } from '@tandem/core';
 import { Ways, gainOf, keysOf } from '../src/audio/automation';
 
 /** All the ends of the ways from `from` on, up to the last. */
@@ -45,6 +45,50 @@ describe('the ways of a gain that goes down and comes back', () => {
   it('are more for a longer way down', () => {
     const deep = gainOf(duckLine([{ from: 2, to: 3 }], { enabled: true, amount: -40, down: 0.3, up: 0.6 }));
     expect(ends(deep, 1.5).filter((t) => t > 1.7 + 1e-9 && t <= 2 + 1e-9)).toHaveLength(40);
+  });
+});
+
+describe('the ways of a track whose volume goes along a steep curve', () => {
+  const minute = (e: Easing): Ways =>
+    gainOf(
+      trackLine(
+        [
+          { t: 0, v: -30, e },
+          { t: 60, v: -6, e: 'linear' },
+        ],
+        0,
+        30,
+      ),
+    );
+  const steep: Easing = [1, 0, 0, 1];
+
+  it('are close together where it is steep, and nobody hears that they are straight', () => {
+    const line = trackLine(
+      [
+        { t: 0, v: -30, e: steep },
+        { t: 60, v: -6, e: 'linear' },
+      ],
+      0,
+      30,
+    );
+    const ways = minute(steep);
+    let most = 0;
+    for (let t = 0; t < 60; t += 0.0071)
+      most = Math.max(most, Math.abs(20 * Math.log10(ways.at(t)) - line.at(t)));
+    expect(most).toBeLessThan(0.5);
+    const all = ends(ways, 0);
+    expect(all.length).toBeLessThan(60);
+    // A third of them lies in the two seconds in the middle.
+    expect(all.filter((t) => Math.abs(t - 30) < 1).length).toBeGreaterThan(all.length / 3);
+  });
+
+  it('are the same ways wherever one begins, and as many as ever where nothing is steep', () => {
+    const ways = minute(steep);
+    const all = ends(ways, 0);
+    for (const from of [0, 3, 29.5, 29.99, 30, 30.01, 31, 59])
+      expect(ends(ways, from), `from ${from}`).toEqual(all.filter((t) => t > from));
+    expect(ends(minute('linear'), 0)).toHaveLength(24);
+    expect(ends(minute('ease'), 0)).toHaveLength(24);
   });
 });
 

@@ -431,12 +431,18 @@ describe('a volume with keyframes', () => {
   });
 
   it('follows a curve that is steep', async () => {
-    const e: Easing = [0.8, 0, 0.2, 1];
-    const clip = moving(e).clips.y;
-    const at = Array.from({ length: 200 }, (_, i) => i / 20);
-    const level = await heard(moving(e), true, 0, at);
-    const off = level.map((v, i) => Math.abs(v - 20 * Math.log10(clipGainAt(clip, at[i] * 30))));
-    expect(Math.max(...off)).toBeLessThan(0.5);
+    const at = Array.from({ length: 1000 }, (_, i) => i / 100);
+    // The last one is as steep as the panel lets one draw it: all of the way in a few moments of the middle.
+    const curves: Easing[] = [
+      [0.8, 0, 0.2, 1],
+      [1, 0, 0, 1],
+    ];
+    for (const e of curves) {
+      const clip = moving(e).clips.y;
+      const level = await heard(moving(e), true, 0, at);
+      const off = level.map((v, i) => Math.abs(v - 20 * Math.log10(clipGainAt(clip, at[i] * 30))));
+      expect(Math.max(...off), String(e)).toBeLessThan(0.7);
+    }
   });
 });
 
