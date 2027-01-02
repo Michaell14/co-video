@@ -1,13 +1,33 @@
-/** Moving and removing keyframes on the timeline, where a clip shows all of its paths as one row of marks. */
-import { isDoubtPath, maskKeyOf, removeKeyframeAt, writeProp, type Clip, type Keyframe } from '@tandem/core';
+/** Moving and removing keyframes on the timeline, where a clip shows its paths as one row of marks. */
+import {
+  isDoubtPath,
+  isHiding,
+  maskKeyOf,
+  removeKeyframeAt,
+  writeProp,
+  type Clip,
+  type Keyframe,
+} from '@tandem/core';
+
+/** Whether a path is the way of an area that is hidden in the clip. */
+export const isOfHidden = (clip: Clip, path: string): boolean =>
+  path.startsWith('fx:') && clip.effects.some((fx) => isHiding(fx) && path.startsWith(`fx:${fx.id}:`));
+
+/**
+ * What the row of marks leaves alone. A mark stands for all that has a keyframe at that frame, and so does a
+ * curve: whoever moves, removes or shapes the one of a zoom would take the area off the face it covers,
+ * without a word. The keyframes of an area are set by its own rows and by its handles in the picture.
+ */
+const standsApart = (clip: Clip, path: string): boolean => isDoubtPath(path) || isOfHidden(clip, path);
 
 /**
  * Whether the clip has what the keyframes at `path` move. An effect that one person removes while
  * another animates it leaves keyframes behind. They do nothing, and a mark for them would say
- * otherwise. What is known of a way that was followed (`doubts.ts` of packages/core) moves nothing.
+ * otherwise. What is known of a way that was followed (`doubts.ts` of packages/core) moves nothing, and
+ * what is hidden has none here (`standsApart`).
  */
 export const isAnimatable = (clip: Clip, path: string): boolean =>
-  !isDoubtPath(path) &&
+  !standsApart(clip, path) &&
   (maskKeyOf(path)
     ? !!clip.mask
     : !path.startsWith('fx:') || clip.effects.some((fx) => path.startsWith(`fx:${fx.id}:`)));
@@ -38,7 +58,7 @@ export function keyframeRange(clip: Clip, t: number): { min: number; max: number
 }
 
 /**
- * The patch that moves every keyframe the clip has at `from` to `to`, on all of its paths. `to` is
+ * The patch that moves every keyframe the clip has at `from` to `to`, on all paths it shows. `to` is
  * a time `keyframeRange` allows. Empty when nothing moves.
  */
 export function moveKeyframes(clip: Clip, from: number, to: number): Partial<Clip> {
@@ -47,7 +67,7 @@ export function moveKeyframes(clip: Clip, from: number, to: number): Partial<Cli
   let moved = false;
   for (const [path, list] of Object.entries(clip.keyframes)) {
     keyframes[path] = list;
-    if (isDoubtPath(path)) continue;
+    if (standsApart(clip, path)) continue;
     keyframes[path] = list.map((k) => (k.t === from ? { ...k, t: to } : k));
     moved ||= list.some((k) => k.t === from);
   }
@@ -63,7 +83,7 @@ export function removeKeyframes(clip: Clip, t: number): Partial<Clip> {
   const patch: Partial<Clip> = {};
   for (const [path, list] of Object.entries(clip.keyframes)) {
     const key = list.find((k) => k.t === t);
-    if (!key || isDoubtPath(path)) continue;
+    if (!key || standsApart(clip, path)) continue;
     const keyframes = { ...working.keyframes };
     const left = removeKeyframeAt(list, t);
     if (left.length) keyframes[path] = left;

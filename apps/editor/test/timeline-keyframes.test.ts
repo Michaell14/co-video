@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { makeClip, type Clip } from '@tandem/core';
+import { makeClip, makeEffect, type Clip } from '@tandem/core';
+import { hasCurve, stretchesOf } from '../src/features/inspector/curve';
 import {
   keyframeRange,
   keyframeTimes,
@@ -31,6 +32,27 @@ describe('keyframes on the timeline', () => {
     const keyframes = { 'fx:E:radius': [key(20, 1)], 'fx:gone:radius': [key(60, 1)] };
     const clip = makeClip('video', 'v1', { duration: 100, effects: [fx], keyframes });
     expect(keyframeTimes(clip)).toEqual([20]);
+  });
+
+  it('leaves what is hidden on what it hides, whatever is done to the marks and the curves', () => {
+    const hid = { ...makeEffect('hideArea'), id: 'H' };
+    const way = [key(0, 0.2), key(20, 0.5), key(40, 0.9)];
+    const scaleX = [key(0, 1), key(20, 2)];
+    const clip = makeClip('video', 'v1', {
+      duration: 100,
+      effects: [hid],
+      keyframes: { scaleX, 'fx:H:x': way },
+    });
+    // Its own keyframes have no marks: nobody could tell them from those of the zoom.
+    expect(keyframeTimes(clip)).toEqual([0, 20]);
+    expect(moveKeyframes(clip, 20, 30).keyframes).toEqual({
+      scaleX: [key(0, 1), key(30, 2)],
+      'fx:H:x': way,
+    });
+    expect(removeKeyframes(clip, 20).keyframes).toEqual({ scaleX: [key(0, 1)], 'fx:H:x': way });
+    // A curve that is given to all there is, or to what begins together, is none of its business either.
+    expect(stretchesOf(clip).map((s) => s.path)).toEqual(['scaleX']);
+    expect(hasCurve({ ...clip, keyframes: { 'fx:H:x': way } })).toBe(false);
   });
 
   it('moves the keys of all paths at one time together', () => {

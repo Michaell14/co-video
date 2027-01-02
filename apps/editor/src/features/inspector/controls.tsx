@@ -30,7 +30,7 @@ import { cmd } from '../../state/commands';
 import { beginGesture, localFrameOf, patchClips, setClipValues } from '../../state/props';
 import { ROWS } from '../../state/rows';
 import { useUI } from '../../state/ui';
-import { NO_KEYFRAME_HERE, NOTHING_ANIMATED, TWO_KEYFRAMES } from '../../state/why';
+import { GOES_STRAIGHT, NO_KEYFRAME_HERE, NOTHING_ANIMATED, TWO_KEYFRAMES } from '../../state/why';
 import {
   ColorField as KitColorField,
   Labelled,
@@ -44,6 +44,7 @@ import {
   useCollapsed,
 } from '../../ui/core';
 import { spokenValue } from '../../ui/spoken';
+import { isOfHidden } from '../timeline/keyframes';
 import { CURVES, groupOf, sameCurve, stretchesOf } from './curve';
 
 /** What the fields of a panel stand for, as text that is another text for anything else. */
@@ -240,6 +241,7 @@ export function KeyframeButton({
   const isAnimated = !!clips[0].keyframes[paths[0]]?.length;
   const onKey = !!keyAt(clips[0]);
   const here = clips.map(keyAt).find(Boolean);
+  const hidden = clips.some((c) => paths.some((path) => isOfHidden(c, path))) && GOES_STRAIGHT;
   /** Apply `step` to every path of every clip, as one undo step. */
   const each = (step: (c: Clip, path: string) => Partial<Clip>) =>
     patchClips(ids, (c) => {
@@ -261,12 +263,14 @@ export function KeyframeButton({
             label: name,
             checked: !!here && sameCurve(here.e, value),
             radio: true,
-            off: !here && NO_KEYFRAME_HERE,
+            off: hidden || (!here && NO_KEYFRAME_HERE),
             onSelect: () => each((c, path) => setKeyframeEasing(c, path, localFrameOf(c), value)),
           })),
           {
             label: 'Shape the curve…',
-            off: !clips.some((c) => stretchesOf(c).some((s) => paths.includes(s.path))) && TWO_KEYFRAMES,
+            off:
+              hidden ||
+              (!clips.some((c) => stretchesOf(c).some((s) => paths.includes(s.path))) && TWO_KEYFRAMES),
             onSelect: () => {
               useUI.getState().set({ curveOf: groupOf(paths[0]) });
               cmd.showRow('curve');
