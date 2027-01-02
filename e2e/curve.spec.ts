@@ -386,6 +386,20 @@ test.describe('the curve between two keyframes', () => {
     }
   });
 
+  test('leaves the rows of the panel in reach in the low window of a laptop', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 650 });
+    const { errors } = await moving(page);
+    await head(page).click();
+    await expect(graph(page)).toBeInViewport({ ratio: 1 });
+    // It is the last of the rows, and goes with them: the panel is theirs again.
+    await page.locator('.insp').evaluate((el) => el.scrollTo(0, 0));
+    await expect(graph(page)).not.toBeInViewport();
+    // With room for both it stays at the foot of the panel.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(graph(page)).toBeInViewport({ ratio: 1 });
+    expect(faults(errors)).toEqual([]);
+  });
+
   test('is there for a finger on a phone, and leaves the rows of the panel in reach', async ({ browser }) => {
     const ada = await owner(browser);
     const id = await addTitle(ada.page, 'Opening');
