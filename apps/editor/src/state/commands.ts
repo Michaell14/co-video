@@ -243,7 +243,7 @@ import {
   usesOf,
 } from './sequences';
 import { frameOf } from './shape';
-import { NO_MARKERS } from './why';
+import { noMarkers } from './why';
 
 const ui = () => useUI.getState();
 
@@ -2381,7 +2381,7 @@ export const cmd = {
     }
     const to = markerBeside(p, frame(), dir);
     if (to !== null) goTo(to);
-    else if (!Object.keys(p.markers).length) toast(NO_MARKERS, 'info');
+    else if (!Object.keys(p.markers).length) toast(noMarkers(), 'info');
   },
 
   /** Switch whether a step of the playhead and dragging it are heard. */

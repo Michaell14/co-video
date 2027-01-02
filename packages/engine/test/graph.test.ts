@@ -600,4 +600,19 @@ describe('whether a project makes sound', () => {
     expect(hasAudibleAudio(patch(p, 'y', { assetId: null }))).toBe(true);
     expect(hasAudibleAudio(patch(patch(p, 'x', { assetId: null }), 'y', { assetId: null }))).toBe(true);
   });
+
+  it('is asked of some frames alone as well', () => {
+    const { p, q } = pair();
+    const lost = patch(patch(p, 'x', { assetId: null }), 'y', { assetId: null });
+    for (const [what, project] of [
+      ['plain', p],
+      ['inside a compound clip', q],
+      ['lost', lost],
+    ] as const) {
+      const heard = (from: number, to: number) => hasAudibleAudio(project, { in: from, out: to });
+      expect([heard(0, 100), heard(0, 101), heard(120, 130), heard(199, 300), heard(200, 300)], what).toEqual(
+        [false, true, true, true, false],
+      );
+    }
+  });
 });

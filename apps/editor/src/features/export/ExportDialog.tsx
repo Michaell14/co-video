@@ -10,9 +10,11 @@ import {
   framesToSeconds,
   rootOf,
   FRAME_RATE_PRESETS,
+  sameMarks,
   sequenceEnd,
   type Fps,
   type ID,
+  type MarkedRange,
   type Project,
 } from '@tandem/core';
 import {
@@ -343,6 +345,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       ? seconds * s.sampleRate * 4
       : (seconds * ((audioOnly ? 0 : videoBitrate) + draft.audioKbps * 1000)) / 8;
   const sounds = useMemo(() => hasAudibleAudio(project), [project]);
+  // A film may be silent. A file of its sound alone that is silent is a mistake, or soon taken for one.
+  const silent = useMemo(
+    () => audioOnly && !nothing && !hasAudibleAudio(project, { in: span.in, out: span.out }),
+    [project, audioOnly, nothing, span.in, span.out],
+  );
   const less = playsLess(
     {
       container: draft.container,
@@ -681,12 +688,24 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   };
 
+  /** What the marks were shortened to for a GIF, and how that is taken back. */
+  const shortened = useRef<{ to: MarkedRange; back: () => void } | null>(null);
   /** Shorten the range to what a GIF holds. The button goes with it, and the keyboard rests on the dialog. */
   const takeFirst = () => {
     spendKeys();
     content.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
-    exportUpTo(span.in + Math.floor((GIF_SECONDS * s.fpsNum) / s.fpsDen));
+    const out = span.in + Math.floor((GIF_SECONDS * s.fpsNum) / s.fpsDen);
+    shortened.current = { to: { in: inOut ? range.in : null, out }, back: exportUpTo(out) };
   };
+  // It is the GIF that holds no more. The film that is exported after it is whole, and on the timeline the
+  // marks are where the person had them: what is inserted next goes by them.
+  const lengthen = () => {
+    const was = shortened.current;
+    shortened.current = null;
+    const marks = rangeOfMain(useUI.getState().seqPath, session.player?.getState().range ?? null);
+    if (was && sameMarks(marks, was.to)) was.back();
+  };
+  useEffect(() => (gif ? lengthen : undefined), [gif]);
 
   /** There is nothing to export, or this browser cannot make the file. */
   const unable =
@@ -758,6 +777,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               : audioOnly
                 ? 'Mixing audio'
                 : 'Rendering';
+    const doing = audioOnly
+      ? 'The sound is mixed on this machine.'
+      : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}.`;
     // What there is to do about gaps is to cancel, and that is said for as long as it can be
     // done: not while the file is being put in place, beside a Cancel that is withdrawn.
     const gapsAdvice = saving
@@ -814,6 +836,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   {p.speed.toFixed(1)} fps
                   {fps > 0 && p.speed > 0 ? ` · ${(p.speed / fps).toFixed(2)}× real time` : ''}
                 </dd>
+              </>
+            )}
+            {!listening && !colours && (
+              <>
                 <dt>Remaining</dt>
                 <dd>{p.speed > 0 ? formatClock(p.etaSeconds) : '—'}</dd>
               </>
@@ -840,7 +866,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
               : listening
                 ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
-                : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}. ${
+                : `${doing} ${
                     awake === false
                       ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
                       : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
@@ -986,6 +1012,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <div>
               There is nothing between the in and the out point: they are past the end of the timeline. Choose
               “Entire timeline”, or mark another part.
+            </div>
+          </div>
+        )}
+        {silent && (
+          <div className="callout callout--warn" role="status">
+            <TriangleAlert />
+            <div>
+              Nothing is heard in this {inOut && lessThanAll ? 'part' : 'film'}, so the file would be silent.
+              Look whether a track or a clip is muted.
             </div>
           </div>
         )}

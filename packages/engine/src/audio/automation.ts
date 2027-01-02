@@ -4,7 +4,7 @@
  * after a jump or with the next chunk of an export, goes along the same ways as whoever began at the
  * start, and the two sound the same.
  */
-import { dbToGain, HOLD_GLIDE, type Easing, type Line } from '@tandem/core';
+import { dbToGain, gainBreakpoints, HOLD_GLIDE, type Clip, type Easing, type Line } from '@tandem/core';
 
 export class Ways {
   /**
@@ -95,4 +95,27 @@ export function keysOf(
     steps.push(!next || k.e === 'linear' || k.e === 'hold' || next.v === k.v ? 1 : 24);
   });
   return new Ways(marks, value, (i) => steps[i]);
+}
+
+/**
+ * The frames of a clip to which its volume is written in straight ways, its fades with it: so many that
+ * nobody hears that they are straight. A volume that is held stays where it is up to the last moment
+ * before the next keyframe. In as many ways as the others it would be on its way there long before.
+ */
+export function levelFrames(clip: Clip, fps: number): number[] {
+  const bends = gainBreakpoints(clip);
+  const keys = clip.keyframes.volume ?? [];
+  const frames: number[] = [];
+  for (let i = 1; i < bends.length; i++) {
+    const [a, b] = [bends[i - 1], bends[i]];
+    const after = keys.findIndex((k) => k.t > a);
+    const [key, next] = after > 0 ? [keys[after - 1], keys[after]] : [];
+    const jumps = key?.e === 'hold' && next?.t === b;
+    const to = jumps ? Math.max(a, b - HOLD_GLIDE * fps) : b;
+    const curved = key !== undefined && key.e !== 'linear' && key.e !== 'hold';
+    const steps = to - a > 1 ? Math.min(curved ? 24 : 12, Math.ceil(to - a)) : 1;
+    if (to > a) for (let k = 1; k <= steps; k++) frames.push(a + ((to - a) * k) / steps);
+    if (jumps) frames.push(b);
+  }
+  return frames;
 }

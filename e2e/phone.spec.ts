@@ -551,6 +551,8 @@ test.describe('a finger that rests', () => {
     const finger = await fingers(page);
     const menu = page.getByRole('menu');
     await expect(menu).toHaveCount(0);
+    // It waits until it stands still: the panels of another workspace slide to their place.
+    await at.scrollIntoViewIfNeeded();
     const { x, y, width, height } = (await at.boundingBox())!;
     await finger.down(place ? [x + place[0], y + place[1]] : [x + width / 2, y + height / 2]);
     await expect(menu).toHaveCount(1);
@@ -586,6 +588,10 @@ test.describe('a finger that rests', () => {
       await expect(menuEntry(page, 'Rename')).toBeVisible();
       await away(page);
       await holds(page, page.locator('.ruler'), [300, 14]);
+      // Why an entry is off is said without a key, of which a phone has none.
+      await expect(menuEntry(page, /^Copy as chapters/)).toHaveAccessibleDescription(
+        'There are no markers yet.',
+      );
       // In the menu there is none to ask for, and a row that is pressed slowly is pressed.
       const row = (await menuEntry(page, 'Add marker here').boundingBox())!;
       const finger = await fingers(page);

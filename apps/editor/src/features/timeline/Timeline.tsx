@@ -88,7 +88,7 @@ import {
   BOTTOM_ALREADY,
   clipFirst,
   lastTrack,
-  NO_MARKERS,
+  noMarkers,
   NO_RANGE,
   TOP_ALREADY,
   whyNoEdit,
@@ -1158,7 +1158,7 @@ const Ruler = memo(function Ruler({ width, settings, markers: markerMap, inside 
           // What is copied is looked at when it is asked for: by then somebody may have moved a marker.
           !inside && {
             label: 'Copy as chapters',
-            off: !markers.length && NO_MARKERS,
+            off: !markers.length && noMarkers(),
             onSelect: copyAllChapters,
           },
           !inside && 'separator',

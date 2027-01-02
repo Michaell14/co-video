@@ -187,7 +187,7 @@
   }
 }
 /* On a phone and in a low window it would leave nothing of the rows: unfolded, it is the last of them. */
-@media (pointer: coarse), (max-height: 640px) {
+@media (pointer: coarse), (max-height: 700px) {
   .kfcurve:has(.kfcurve__in) {
     position: static;
   }

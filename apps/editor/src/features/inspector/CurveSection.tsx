@@ -16,7 +16,7 @@ import { useSession } from '../../session/hooks';
 import { beginGesture, localFrameOf, patchClips } from '../../state/props';
 import { lettingGo } from '../../state/takenAway';
 import { useUI } from '../../state/ui';
-import { Button, Select, tip, toast } from '../../ui/core';
+import { Button, Chips, Select, tip, toast } from '../../ui/core';
 import { isDrag, type Press } from '../../ui/press';
 import { NumberField, Section } from './controls';
 import {
@@ -191,10 +191,10 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
   };
 
   const others = all.some((s) => !sameCurve(s.e, first.e));
-  const names = groups
-    .filter((g) => at.some((s) => groupOf(s.path) === g.group))
-    .map((g) => g.name)
-    .join(', ');
+  const begin = groups.filter((g) => at.some((s) => groupOf(s.path) === g.group));
+  const names = begin.map((g) => g.name).join(', ');
+  // What begins here alone is in the list by its name already.
+  const alone = group === null && begin.length === 1 ? begin[0].group : null;
 
   return (
     <div
@@ -217,7 +217,9 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
               variant="ghost"
               off={!others && 'Every keyframe has this curve.'}
               onClick={() => write(all, first.e)}
-              {...(others ? tip('Give every keyframe of the clip this curve') : {})}
+              {...(others
+                ? tip(`Give every keyframe of the ${clips.length > 1 ? 'clips' : 'clip'} this curve`)
+                : {})}
             >
               Use for all
             </Button>
@@ -308,9 +310,9 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
             {groups.length > 1 ? (
               <Select
                 ariaLabel="What the curve is for"
-                value={group ?? ''}
+                value={group ?? alone ?? ''}
                 options={[
-                  { value: '', label: group ? 'All that starts together' : names },
+                  ...(alone ? [] : [{ value: '', label: group ? 'All that starts together' : names }]),
                   ...groups.map((g) => ({ value: g.group, label: g.name })),
                 ]}
                 onChange={(value) => useUI.getState().set({ curveOf: value || null })}
@@ -318,7 +320,7 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
             ) : (
               <span className="insp__read kfcurve__name">{groups[0].name}</span>
             )}
-            <div className="kfcurve__ready" role="group" aria-label="Ready-made curves">
+            <Chips label="Ready-made curves" className="kfcurve__ready">
               {CURVES.map(({ value, label }) => (
                 <button
                   key={label}
@@ -339,7 +341,7 @@ export function CurveSection({ clips, settings }: { clips: Clip[]; settings: Pro
                   </svg>
                 </button>
               ))}
-            </div>
+            </Chips>
             {handles ? (
               ([0, 1] as const).map((i) => (
                 <div

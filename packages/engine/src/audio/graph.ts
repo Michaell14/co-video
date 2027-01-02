@@ -42,7 +42,6 @@ import {
   deepEqual,
   duckingOf,
   framesToSeconds,
-  gainBreakpoints,
   memoByRef,
   piecesOf,
   rampKey,
@@ -63,7 +62,7 @@ import {
 import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
 import { ConnectionLost, type Patience } from '../media/patience';
-import { Ways, gainOf, keysOf } from './automation';
+import { Ways, gainOf, keysOf, levelFrames } from './automation';
 import { Cleaned, cleanAhead } from './clean';
 import { Master } from './master';
 import type { NoisePrint } from './noise';
@@ -1480,15 +1479,8 @@ export class AudioGraph {
       const tStart = this.ctxTime(startSec);
       if (tStart > from) g.setValueAtTime(level(0) * eased(0), tStart);
     }
-    // Breakpoints, with fades subdivided so the equal-power curve is followed closely.
-    const pts: number[] = [];
-    const bps = gainBreakpoints(clip);
-    for (let i = 0; i < bps.length - 1; i++) {
-      const a = bps[i];
-      const b = bps[i + 1];
-      const steps = b - a > 1 ? Math.min(12, Math.ceil(b - a)) : 1;
-      for (let k = 1; k <= steps; k++) pts.push(a + ((b - a) * k) / steps);
-    }
+    // Where it bends, with the ways of a fade or a curve subdivided so that it is followed closely.
+    const pts = levelFrames(clip, this.fps);
     // The envelope is a straight line from each point to the next. What happens at the ends of the clip
     // bends it there and leaves it as it is in between: no point goes, and at a bend the line is read off.
     const line = pts.map((f): [number, number] => [f, level(f)]);
@@ -2703,14 +2695,21 @@ export async function renderAudioChunk(
 /**
  * Does anything in the project make sound? A clip of the timeline that plays a file does, and a
  * compound clip that has such a clip in what it shows, however deep: whatever the project's plan
- * has a voice for.
+ * has a voice for. With a `span` it is asked of those frames alone, `out` exclusive.
  */
-export function hasAudibleAudio(project: Project): boolean {
-  if (audioPlan(project).voices.length > 0) return true;
+export function hasAudibleAudio(project: Project, span?: { in: number; out: number }): boolean {
+  const lies = (from: number, to: number): boolean => !span || (from < span.out && to > span.in);
+  if (audioPlan(project).voices.some((v) => lies(v.from, v.to))) return true;
   // An audio clip that has lost its file is silent, and yet counts: the export of a timeline that
   // has nothing else on its audio tracks has always had a (silent) sound track.
   const audible = audibleTracks(project);
   return Object.values(project.clips).some(
-    (c) => c.type === 'audio' && c.seqId == null && c.enabled && !c.audioMuted && audible.has(c.trackId),
+    (c) =>
+      c.type === 'audio' &&
+      c.seqId == null &&
+      c.enabled &&
+      !c.audioMuted &&
+      audible.has(c.trackId) &&
+      lies(c.start, c.start + c.duration),
   );
 }

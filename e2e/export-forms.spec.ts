@@ -186,6 +186,77 @@ test.describe('the sound alone', () => {
     expect(streams.map((s) => s.codec_name)).toEqual(['opus']);
     expect(Math.abs(Number(whole.duration) - seconds)).toBeLessThan(0.1);
   });
+
+  test('of a long film says how long it still takes, and nothing of frames', async ({ page }) => {
+    await newProject(page);
+    await tone(page);
+    // An hour of it, in pieces.
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const [clip] = Object.values(store.get().clips) as any[];
+      const many = Math.ceil((3600 * 30) / clip.duration);
+      store.commit(
+        Array.from({ length: many - 1 }, (_, i) => ({
+          op: 'addClip',
+          clip: { ...clip, id: `again${i}`, start: (i + 1) * clip.duration },
+        })),
+      );
+    });
+    await askFor(page, 'sound only', 'Export audio only…');
+    // What takes long enough to be asked where it is to go is asked by the browser, which nobody answers here.
+    await page.evaluate(() => delete (window as any).showSaveFilePicker);
+    await exportButton(page).click();
+    const running = page.locator('.exp__run');
+    await expect(running).toContainText(/Mixing audio.*Remaining\d+:\d\d/s);
+    await expect(running).toContainText('The sound is mixed on this machine.');
+    await expect(running).not.toContainText(/frame/i);
+    await dialog(page).getByRole('button', { name: 'Cancel export' }).click();
+    await expect(exportButton(page)).toBeVisible();
+  });
+
+  test('is no file of silence without a word', async ({ page }) => {
+    await newProject(page);
+    const seconds = await tone(page);
+    const mute = (muted: boolean): Promise<void> =>
+      page.evaluate((muted) => {
+        const { store } = (window as any).tandem.session;
+        const { trackId } = (Object.values(store.get().clips) as any[]).find((c) => c.type === 'audio');
+        store.commit([{ op: 'updateTrack', id: trackId, patch: { muted } }]);
+      }, muted);
+    await mute(true);
+    await askFor(page, 'sound only', 'Export audio only…');
+    const said = dialog(page).getByText(/^Nothing is heard in this/);
+    await expect(said).toHaveText(
+      'Nothing is heard in this film, so the file would be silent. Look whether a track or a clip is muted.',
+    );
+    // It can be meant.
+    await expect(exportButton(page)).toBeEnabled();
+    // A film may be silent, and a GIF always is.
+    for (const other of ['Match project', 'GIF']) {
+      await card(page, other).click();
+      await expect(said).toHaveCount(0);
+    }
+    await card(page, 'Audio only').click();
+    await expect(said).toBeVisible();
+    await mute(false);
+    await expect(said).toHaveCount(0);
+
+    // A part of it in which there is none.
+    await page.keyboard.press('Escape');
+    await page.evaluate(
+      (from) => {
+        const { session, cmd } = (window as any).tandem;
+        session.player.seek(from);
+        cmd.addSolid('#204060');
+      },
+      Math.ceil(seconds * 30) + 30,
+    );
+    await markRange(page, { in: Math.ceil(seconds * 30) + 30, out: Math.ceil(seconds * 30) + 60 });
+    await askFor(page, 'sound only', 'Export audio only…');
+    await expect(said).toContainText('in this part');
+    await dialog(page).getByRole('button', { name: 'Entire timeline' }).click();
+    await expect(said).toHaveCount(0);
+  });
 });
 
 test.describe('a GIF', () => {
@@ -326,6 +397,45 @@ test.describe('a GIF', () => {
       expect(near(seen[i], colour), `${i}: ${seen[i]}`).toBeLessThan(6);
     // Two pictures that stand still are two pictures.
     expect(readFileSync(path).length).toBeLessThan(6000);
+  });
+
+  test('takes its thirty seconds of the film, and leaves the film and the marks as they were', async ({
+    page,
+  }) => {
+    await newProject(page);
+    await twoColours(page, 1200);
+    const marks = (): Promise<unknown> =>
+      page.evaluate(() => (window as any).tandem.session.player.getState().range);
+    const told = page.locator('.exp__est');
+    const first = dialog(page).getByRole('button', { name: 'Only the first 30 seconds' });
+
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await first.click();
+    await expect(told).toContainText('0:30.0');
+    // The film that is exported after it is the whole one.
+    await card(page, 'Match project').click();
+    await expect(told).toContainText('0:40.0');
+    expect(await marks()).toBe(null);
+
+    // Back on the timeline, the marks are those that were there.
+    await page.keyboard.press('Escape');
+    await markRange(page, { in: 60, out: 1100 });
+    const own = await marks();
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await first.click();
+    await expect(told).toContainText('0:30.0');
+    expect(await marks()).not.toEqual(own);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await marks()).toEqual(own);
+
+    // What somebody has marked since is theirs.
+    await askFor(page, 'gif', 'Export as a GIF…');
+    await first.click();
+    await page.evaluate(() => (window as any).tandem.session.player.setRange({ in: 5, out: 50 }));
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await marks()).toEqual({ in: 5, out: 50 });
   });
 });
 
