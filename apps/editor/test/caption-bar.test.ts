@@ -9,6 +9,7 @@ import {
   toCheck,
   useCaptionBar,
 } from '../src/state/captionBar';
+import type { TapAlong } from '../src/state/textCaptions';
 import { useUI } from '../src/state/ui';
 
 const open: AbortController[] = [];
@@ -123,6 +124,18 @@ describe('the captions that are still to be checked', () => {
     at.store.redo();
     at.store.redo();
     expect(useCaptionBar.getState().mode).toBeNull();
+  });
+
+  it('leave no line behind when somebody takes all captions off the track', () => {
+    const at = sitting();
+    const tapping = { along: {} as TapAlong, presses: [3], slow: false };
+    useCaptionBar.setState({ mode: 'tap', tapping });
+    at.store.commit(['c1', 'c2', 'c3'].map((id): Edit => ({ op: 'removeClip', id })));
+    expect(useCaptionBar.getState().mode).toBe('tap');
+    at.store.commit([{ op: 'removeClip', id: 'c4' }]);
+    expect(useCaptionBar.getState()).toMatchObject({ mode: null, tapping: null });
+    at.store.undo();
+    expect(useCaptionBar.getState()).toMatchObject({ mode: 'check' });
   });
 
   it('are gone through from the one that is selected, whether it is in doubt or not', () => {
