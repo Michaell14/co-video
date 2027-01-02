@@ -19,7 +19,7 @@ import {
   resumeAt,
   UNMARKED,
 } from '../src/features/viewer/sourceMarks';
-import { COMMANDS } from '../src/state/shortcuts';
+import { COMMANDS, MONITOR_KEYS } from '../src/state/shortcuts';
 import { useUI } from '../src/state/ui';
 
 describe('markedRange', () => {
@@ -151,7 +151,10 @@ describe('source monitor commands', () => {
     expect(keysOf('source-insert')).toEqual(['f9']);
     expect(keysOf('source-over')).toEqual(['f10']);
     // Comma and period stay the nudge keys in the catalogue: the open monitor takes them itself.
-    expect(keysOf('nudge-left')).toEqual(['comma']);
-    expect(keysOf('nudge-right')).toEqual(['period']);
+    expect(keysOf('nudge-left')).toContain('comma');
+    expect(keysOf('nudge-right')).toContain('period');
+    // None of the keys that move a clip does so behind its back.
+    for (const c of COMMANDS.filter(({ id }) => /^(nudge|slip|slide)-(left|right)/.test(id)))
+      for (const key of c.keys ?? []) expect(MONITOR_KEYS, key).toHaveProperty([key]);
   });
 });
