@@ -7,6 +7,8 @@ import {
   animated,
   canMove,
   clipEnd,
+  doubtPath,
+  doubtsOf,
   effectsOf,
   everySequence,
   FACE,
@@ -20,6 +22,7 @@ import {
   shownElsewhere,
   sourceTimeAt,
   type Clip,
+  type Doubt,
   type EffectInstance,
   type FilmArea,
   type HideOptions,
@@ -76,7 +79,31 @@ export const hidesSomething = (p: Project): boolean =>
  * The clips of the open timeline in which something is hidden, or inside of which it is, in the order of
  * the film: [from, to) is where each of them is seen.
  */
-export function hiddenPlaces(p: Project): { id: ID; from: number; to: number }[] {
+export const hiddenPlaces = (p: Project): { id: ID; from: number; to: number }[] =>
+  Object.values(p.clips)
+    .filter(seenWith(p, hides))
+    .map((c) => ({ id: c.id, from: c.start, to: clipEnd(c) }))
+    .sort((a, b) => a.from - b.from);
+
+/** Where in a clip an area that is hidden in it went by guess, or no longer went along. */
+const unsureOf = (c: Clip): Doubt[] =>
+  doubtsOf(c).filter(({ path }) =>
+    c.effects.some((fx) => doubtPath({ kind: 'area', effectId: fx.id }) === path),
+  );
+
+/** The places of the open timeline at which that is so. Of a compound clip it is the whole of it. */
+export function unsurePlaces(p: Project): { id: ID; from: number; to: number }[] {
+  const unsure = seenWith(p, (c) => unsureOf(c).length > 0);
+  return hiddenPlaces(p).flatMap(({ id, from, to }) => {
+    const c = p.clips[id];
+    if (!unsure(c)) return [];
+    const own = unsureOf(c).map((d) => ({ id, from: c.start + d.from, to: c.start + d.to }));
+    return own.length ? own : [{ id, from, to }];
+  });
+}
+
+/** Asks of a clip of the open timeline whether it is seen and `is` so, or one of those inside of it. */
+function seenWith(p: Project, is: (c: Clip) => boolean): (c: Clip) => boolean {
   const all = everySequence(p);
   const known = new Map<ID, boolean>();
   const inside = (seq: ID): boolean => {
@@ -84,16 +111,13 @@ export function hiddenPlaces(p: Project): { id: ID; from: number; to: number }[]
     if (before !== undefined) return before;
     // One that shows itself shows nothing of itself.
     known.set(seq, false);
-    const hidden = Object.values(all[seq]?.clips ?? {}).some(shown);
-    known.set(seq, hidden);
-    return hidden;
+    const found = Object.values(all[seq]?.clips ?? {}).some(shown);
+    known.set(seq, found);
+    return found;
   };
   const shown = (c: Clip): boolean =>
-    c.enabled && c.type !== 'audio' && (hides(c) || (!!c.seqId && inside(c.seqId)));
-  return Object.values(p.clips)
-    .filter((c) => !p.tracks[c.trackId]?.hidden && shown(c))
-    .map((c) => ({ id: c.id, from: c.start, to: clipEnd(c) }))
-    .sort((a, b) => a.from - b.from);
+    c.enabled && c.type !== 'audio' && (is(c) || (!!c.seqId && inside(c.seqId)));
+  return (c) => !p.tracks[c.trackId]?.hidden && shown(c);
 }
 
 /** Whether the file is shown somewhere in the project with something hidden in it. */

@@ -19,7 +19,7 @@ import {
 } from '../../state/followFrame';
 import { isTyping } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
-import { whyNoWork } from '../../state/working';
+import { useWork, whyNoWork } from '../../state/working';
 import { Button, Kbd, Switch } from '../../ui/core';
 import { bringFocus } from '../../ui/focus';
 import { layerOpen, spendKeys } from '../../ui/layers';
@@ -239,6 +239,8 @@ function Frame({ box }: { box: FilmBox }) {
 export function FollowBar() {
   const open = useOpen();
   const how = useFollowFrame((f) => f.over);
+  // The button is off for as long as something else is under way.
+  useWork();
   if (!open?.clip) return null;
   const { clip, why } = open;
   const name = calledAs(clip);

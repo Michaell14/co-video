@@ -19,8 +19,10 @@ import {
   tapSlowly,
 } from '../../state/captionCommands';
 import { cmd } from '../../state/commands';
+import { useFollowFrame } from '../../state/followFrame';
 import { isTyping } from '../../state/shortcuts';
 import { useUI } from '../../state/ui';
+import { useZoomFrame } from '../../state/zoomFrame';
 import { Button, IconButton, Kbd, Switch } from '../../ui/core';
 import { layerOpen, useKeepClear } from '../../ui/layers';
 import { isPhone } from '../share/device';
@@ -29,7 +31,10 @@ import './captions.css';
 export function CaptionBar() {
   const mode = useCaptionBar((now) => now.mode);
   const tapping = useCaptionBar((now) => now.tapping);
-  if (mode === 'check') return <CheckLine />;
+  // While a frame is drawn over the picture, its own line is what belongs under it. This one waits.
+  const zooming = useZoomFrame((f) => f.open !== null);
+  const following = useFollowFrame((f) => f.open !== null);
+  if (mode === 'check') return zooming || following ? null : <CheckLine />;
   return mode === 'tap' && tapping ? <TapLine tapping={tapping} /> : null;
 }
 

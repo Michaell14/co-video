@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FACE, fxPath, hiddenAt, makeCompound } from '@tandem/core';
+import { doubtPath, FACE, fxPath, hiddenAt, makeCompound } from '@tandem/core';
 import { HIDE_ONE, hideTarget } from '../src/state/hideCommands';
 import {
   freePlace,
@@ -12,6 +12,7 @@ import {
   otherEffects,
   otherwiseElsewhere,
   sameThereIn,
+  unsurePlaces,
 } from '../src/state/hiding';
 import { describeClip } from '../src/features/timeline/describe';
 import { NO_PICTURE_HERE } from '../src/state/zoomFrame';
@@ -172,5 +173,45 @@ describe('where something is hidden is known to', () => {
     s.store.commit(made.edits);
     const [whole] = Object.values(s.p.clips).filter((c) => c.seqId);
     expect(hiddenPlaces(s.p)).toEqual([{ id: whole.id, from: 100, to: 200 }]);
+    expect(unsurePlaces(s.p)).toEqual([]);
+  });
+
+  it('the export, and where the area may lie beside what it hides', () => {
+    const s = film();
+    const { effectId } = hideIn(s, 'two', 120);
+    const held = ([t, v]: [number, number]) => ({ t, v, e: 'hold' as const });
+    const way = [0, 90].map((t) => ({ t, v: t / 100, e: 'linear' as const }));
+    const area = { kind: 'area', effectId: effectId! } as const;
+    const keyframes = {
+      [fxPath(effectId!, 'x')]: way,
+      [fxPath(effectId!, 'y')]: way,
+      [doubtPath(area)]: (
+        [
+          [-1, 0],
+          [20, 1],
+          [30, 0],
+          [80, 2],
+        ] as [number, number][]
+      ).map(held),
+      // That a title went by guess is no matter of what is hidden.
+      [doubtPath({ kind: 'clip' })]: (
+        [
+          [-1, 0],
+          [50, 1],
+          [60, 0],
+        ] as [number, number][]
+      ).map(held),
+      ...{ x: way, y: way },
+    };
+    s.store.commit([{ op: 'updateClip', id: 'two', patch: { keyframes } }]);
+    expect(unsurePlaces(s.p)).toEqual([
+      { id: 'two', from: 120, to: 130 },
+      { id: 'two', from: 180, to: 200 },
+    ]);
+    const made = makeCompound(s.p, ['two'], { name: 'Two', now: 0 });
+    if ('refused' in made) throw new Error(made.refused);
+    s.store.commit(made.edits);
+    const [whole] = Object.values(s.p.clips).filter((c) => c.seqId);
+    expect(unsurePlaces(s.p)).toEqual([{ id: whole.id, from: 100, to: 200 }]);
   });
 });

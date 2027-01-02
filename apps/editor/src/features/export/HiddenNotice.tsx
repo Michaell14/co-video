@@ -5,8 +5,7 @@
 import { VenetianMask } from 'lucide-react';
 import { useMemo } from 'react';
 import { formatTimecode, type Project } from '@tandem/core';
-import { goalAt, placesToCheck } from '../../state/followFrame';
-import { hiddenPlaces } from '../../state/hiding';
+import { hiddenPlaces, unsurePlaces } from '../../state/hiding';
 import { some } from '../../state/works';
 import { tip } from '../../ui/core';
 
@@ -31,13 +30,10 @@ export function HiddenNotice({
   // Where the area went by guess, or no longer went along.
   const unsure = useMemo(
     () =>
-      placesToCheck(project)
-        .filter(({ id, from, to, doubt }) => {
-          const hides = goalAt(project.clips[id], doubt.path).kind === 'area';
-          return hides && to > span.in && from < span.out && places.some((place) => place.id === id);
-        })
+      unsurePlaces(project)
+        .filter(({ from, to }) => to > span.in && from < span.out)
         .map(({ from }) => Math.max(from, span.in)),
-    [project, span.in, span.out, places],
+    [project, span.in, span.out],
   );
   if (!places.length) return null;
   return (

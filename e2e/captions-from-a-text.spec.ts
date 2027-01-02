@@ -173,6 +173,12 @@ test('a pasted text becomes captions, and those that may be off are put right on
   await expect(line).toContainText(`${many} of ${many} to check`);
   await line.getByRole('button', { name: 'Next caption to check' }).click();
   await expect(line).toContainText(`1 of ${many} to check`);
+  // While the frame of a zoom is over the picture, its line is the only one, and this one is back after it.
+  await page.getByRole('button', { name: 'Zoom', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Zoom here' })).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(line).toContainText(`1 of ${many} to check`);
   // Whoever presses another on its lane means that one, and goes on from there.
   await page.locator(`[data-clip="${made[1].id}"]`).click({ position: { x: 8, y: 30 } });
   await expect(line).toContainText(made[1].text);
