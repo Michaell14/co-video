@@ -9,6 +9,7 @@ import { setCurrentSession } from '../src/session/hooks';
 import type { Session } from '../src/session/session';
 import { cmd } from '../src/state/commands';
 import { useUI } from '../src/state/ui';
+import { workNow } from '../src/state/working';
 import { toast } from '../src/ui/core';
 import { deck, staged } from './compound-stage';
 
@@ -58,8 +59,9 @@ function open(store: ProjectStore): void {
     player: deck(230),
     getMeta: () => meta,
     canEdit: true,
+    closing: new AbortController(),
     thumbs: { library: { get: async () => media } },
-    speech: { ready: async () => {}, knownPrint: () => ({ places: [{}] }) },
+    speech: { ready: async () => {}, leave: () => {}, knownPrint: () => ({ places: [{}] }) },
   } as unknown as Session);
 }
 
@@ -111,6 +113,26 @@ describe('making a clip as loud as the others, and the open timeline', () => {
     store.commit([{ op: 'updateClip', id: 's', patch: { clearVoice: 50, volume: 0 } }]);
     await cmd.normalizeLoudness(-14);
     expect(volumeOf(store, seq) - noisy).toBeCloseTo(6, 1);
+  });
+
+  it('is work like any other: it is named, can be stopped, and changes nothing then', async () => {
+    const { store, seq, pic } = staged();
+    open(store);
+    cmd.openCompound(pic);
+    ui().set({ selection: ['s'] });
+    const done = cmd.normalizeLoudness(-14);
+    expect(workNow()?.name).toBe('Measuring the clip…');
+    workNow()!.stop();
+    await done;
+    expect(workNow()).toBeNull();
+    expect(volumeOf(store, seq)).toBe(0);
+    expect(said()).toEqual([]);
+    // Not twice at once.
+    const first = cmd.normalizeLoudness(-14);
+    await cmd.normalizeLoudness(-14);
+    expect(said()).toEqual(['“Measuring the clip” has to end first.']);
+    await first;
+    expect(volumeOf(store, seq)).toBeGreaterThan(1);
   });
 
   it('leaves alone a clip that was deleted meanwhile, and says that nothing was done', async () => {
