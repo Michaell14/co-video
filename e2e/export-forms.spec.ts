@@ -519,11 +519,11 @@ test.describe('chapters', () => {
     await expect(page.getByText('3 chapters of the whole film copied.')).toBeVisible();
     expect(await pasted(page)).toBe('0:00 Before\n0:22 One\n0:34 Two');
 
-    // The file begins ten seconds in, and its chapters count from there.
+    // The file begins ten seconds in, and its chapters count from there. “Before” is the one it begins in.
     await askFor(page, 'sound only', 'Export audio only…');
     await copy.focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => pasted(page)).toBe('0:00 Start\n0:12 One\n0:24 Two');
+    await expect.poll(() => pasted(page)).toBe('0:00 Before\n0:12 One\n0:24 Two');
     // A GIF has no description to put them into.
     await card(page, 'GIF').press('Enter');
     await expect(copy).toHaveCount(0);
@@ -535,6 +535,6 @@ test.describe('chapters', () => {
     await expect(page.getByText('Export complete')).toBeVisible();
     await copy.focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => pasted(page)).toBe('0:00 Start\n0:12 One\n0:24 Two');
+    await expect.poll(() => pasted(page)).toBe('0:00 Before\n0:12 One\n0:24 Two');
   });
 });
