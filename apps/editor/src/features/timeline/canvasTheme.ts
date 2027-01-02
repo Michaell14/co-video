@@ -21,10 +21,10 @@ export interface CanvasTheme {
   /** The same over a stretch in which a clip is without its picture, or its sound. */
   lostShade: string;
   lostHatch: string;
-  /** The same over a pause that will be taken out of what somebody says. */
   /** Where something that follows was guessed or lost. */
   doubtShade: string;
   doubtHatch: string;
+  /** The same over a pause that will be taken out of what somebody says. */
   pauseShade: string;
   pauseHatch: string;
   /** A beat of a song, and one with which a bar begins. */

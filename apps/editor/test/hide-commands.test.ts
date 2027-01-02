@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FACE, fxPath, hiddenAt } from '@tandem/core';
+import { FACE, fxPath, hiddenAt, makeCompound } from '@tandem/core';
 import { HIDE_ONE, hideTarget } from '../src/state/hideCommands';
 import {
   freePlace,
@@ -107,6 +107,9 @@ describe('the other clips of the recording', () => {
     expect(s.p.clips.two.effects[0].params.x).toBe(0.2);
     put(s, id, { style: 'solid' });
     expect(otherwiseElsewhere(s.p, 'one', id)).toEqual(['two']);
+    // What nobody can change is not asked about.
+    s.store.commit([{ op: 'updateTrack', id: 'v1', patch: { locked: true } }]);
+    expect(otherwiseElsewhere(s.p, 'one', id)).toEqual([]);
   });
 
   it('are compared only where both show the same of it when the area moves', () => {
@@ -159,5 +162,15 @@ describe('where something is hidden is known to', () => {
     expect(hidesSomething(s.p)).toBe(false);
     expect(hiddenPlaces(s.p)).toEqual([]);
     expect(describeClip(s.p.clips.two, 'V1', s.p.settings)).not.toContain('hidden');
+  });
+
+  it('the export also where it is hidden inside a compound clip', () => {
+    const s = film();
+    hideIn(s, 'two', 120);
+    const made = makeCompound(s.p, ['two'], { name: 'Two', now: 0 });
+    if ('refused' in made) throw new Error(made.refused);
+    s.store.commit(made.edits);
+    const [whole] = Object.values(s.p.clips).filter((c) => c.seqId);
+    expect(hiddenPlaces(s.p)).toEqual([{ id: whole.id, from: 100, to: 200 }]);
   });
 });

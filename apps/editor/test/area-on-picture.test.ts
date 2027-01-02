@@ -11,6 +11,7 @@ const CLIPS: [string, Partial<Clip>][] = [
   ['smaller and turned', { scaleX: 0.5, scaleY: 0.4, x: 0.1, y: -0.05, rotation: 20 }],
   ['mirrored', { flipH: true, scaleX: 0.6, scaleY: 0.6, x: -0.1 }],
   ['upside down and turned', { flipV: true, rotation: -35, scaleX: 0.7, scaleY: 0.7 }],
+  ['mirrored, turned about a corner', { flipH: true, flipV: true, rotation: 30, anchorX: 0.2, anchorY: 0.9 }],
   ['stretched', { fit: 'stretch', scaleX: 1.2, scaleY: 0.5, flipH: true, flipV: true }],
   ['cropped', { cropL: 0.2, cropT: 0.1 }],
 ];

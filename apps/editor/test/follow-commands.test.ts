@@ -265,4 +265,24 @@ describe('pasted attributes', () => {
     expect(onto.patch.keyframes).toEqual(other.keyframes);
     expect(onto.stilled).toBe(false);
   });
+
+  it('are the same as what is there already, with doubts about it or without', () => {
+    const s = film();
+    s.store.commit([{ op: 'updateClip', id: 'name', patch: { keyframes: followed } }]);
+    const { name } = s.p.clips;
+    const again = attributePatch(s.p, name, copiedAttributes([name], 30)!, ['transform', 'keyframes']);
+    expect(again?.parts ?? []).toEqual([]);
+
+    const { effectId } = hideIn(s, 'talk', 10);
+    const path = (key: string) => fxPath(effectId!, key);
+    const keyframes = {
+      [path('x')]: followed.x,
+      [path('y')]: followed.y,
+      [path('guessed')]: followed[ofClip],
+    };
+    s.store.commit([{ op: 'updateClip', id: 'talk', patch: { keyframes } }]);
+    const { talk } = s.p.clips;
+    const area = attributePatch(s.p, talk, copiedAttributes([talk], 30)!, ['effects', 'keyframes']);
+    expect((area?.patch.effects ?? talk.effects).map((e) => e.id)).toEqual([effectId]);
+  });
 });

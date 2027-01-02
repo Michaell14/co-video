@@ -315,8 +315,7 @@ function changes(
 ): boolean {
   const others = (keys: readonly (keyof Clip)[]): boolean =>
     keys.some((key) => key in patch && !deepEqual(patch[key], clip[key]));
-  const stopped = (is: (path: string) => boolean): boolean =>
-    gone.some((path) => is(path) && !isDoubtPath(path) && !moves[path]);
+  const stopped = (is: (path: string) => boolean): boolean => gone.some((path) => is(path) && !moves[path]);
   switch (part) {
     case 'grade':
       return others(['grade']);
