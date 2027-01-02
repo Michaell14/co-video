@@ -213,7 +213,7 @@ that. The window says how large the file will be. If that is too much for your c
 **Size** or a shorter part.
 
 **Chapters for YouTube**: put the green line where a chapter begins and press <kbd>M</kbd>. A little
-flag stands there now: double-click it and write a name. When all are there, press **Export** and then
+flag stands there now: press <kbd>M</kbd> again, or double-click it, and write a name. When all are there, press **Export** and then
 **Copy as chapters**, and paste them into the description of your video on YouTube. It wants three
 chapters at least, and ten seconds for each.
 

@@ -545,7 +545,7 @@ at the same time.
   after making a few short pieces of it to find out
 - The markers as **chapters** for the description of a video on YouTube, from the menu of the ruler, the
   palette or the export dialog, where they count from the beginning of the part that is exported. The
-  first is put at 0:00; that YouTube wants three of them and ten seconds for each is said where it is
+  first is put at 0:00, with the name of the chapter that is running where the part begins; that YouTube wants three of them and ten seconds for each is said where it is
   not so
 - Captions as `.srt`, and the cut itself as a CMX 3600 **EDL** for conforming in Resolve, Premiere
   or Avid

@@ -89,8 +89,15 @@ describe('the markers as chapters', () => {
       [150, 'After'],
     ]);
     expect(chaptersOf(p, { in: 50 * 30, out: 110 * 30 })!.text).toBe(
-      '0:00 Start\n0:10 One\n0:25 Two\n0:40 Three',
+      '0:00 Before\n0:10 One\n0:25 Two\n0:40 Three',
     );
+    // Only where no chapter has begun yet is it the start, and a name that nobody has given stays none.
+    expect(chaptersOf(p, { in: 0, out: 70 * 30 })!.text).toBe('0:00 Start\n0:10 Before\n1:00 One');
+    const nameless = film(200, [
+      [10, 'Marker 1'],
+      [60, 'One'],
+    ]);
+    expect(chaptersOf(nameless, { in: 40 * 30, out: 110 * 30 })!.text).toBe('0:00 Chapter 1\n0:20 One');
     expect(chaptersOf(p, { in: 160 * 30, out: 170 * 30 })).toBeNull();
   });
 

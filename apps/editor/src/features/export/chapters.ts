@@ -33,16 +33,17 @@ export function chaptersOf(given: Project, span?: { in: number; out: number }): 
   const project = rootOf(given);
   const from = span?.in ?? 0;
   const to = span?.out ?? sequenceEnd(project);
-  const marks = Object.values(project.markers)
-    .filter((m) => m.frame >= from && m.frame < to)
-    .sort((a, b) => a.frame - b.frame);
+  const markers = Object.values(project.markers).sort((a, b) => a.frame - b.frame);
+  const marks = markers.filter((m) => m.frame >= from && m.frame < to);
   if (!marks.length) return null;
+  // A part that begins in the middle of a chapter goes on with that one.
+  const running = markers.filter((m) => m.frame < from).at(-1);
   // Half a frame more: at 29.97 frames a second none is on the minute, and the nearest one means it.
   const seconds = (frame: number): number => framesToSeconds(frame - from + 0.5, project.settings);
   const all = marks.map((m) => ({ at: Math.floor(seconds(m.frame)), name: oneLine(m.name) }));
   // What comes before the first marker is a chapter too, unless it is too short to be one: then that
   // of the marker begins with the film.
-  if (all[0].at >= SHORTEST) all.unshift({ at: 0, name: 'Start' });
+  if (all[0].at >= SHORTEST) all.unshift({ at: 0, name: running ? oneLine(running.name) : 'Start' });
   else all[0].at = 0;
   const named = all.map(({ at, name }, i) => ({ at, name: unnamed(name) ? `Chapter ${i + 1}` : name }));
   const short = named.find(({ at }, i) => (named[i + 1]?.at ?? seconds(to)) - at < SHORTEST);
