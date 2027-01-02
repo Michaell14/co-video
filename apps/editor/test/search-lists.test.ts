@@ -82,7 +82,11 @@ describe('the search of the shortcuts', () => {
   });
 
   it('has what is done with sounds by hand', () => {
-    expect(rows('crossfade')).toEqual(['Add default transition', 'Crossfade two sounds']);
+    expect(rows('crossfade')).toEqual([
+      'Add default transition',
+      'Add crossfade between sounds',
+      'Crossfade two sounds',
+    ]);
     expect(rows('volume point')).toEqual(
       expect.arrayContaining(['Volume point of a track', 'Remove a volume point']),
     );

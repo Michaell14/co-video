@@ -49,6 +49,13 @@ describe('keys known from other editors', () => {
     expect(ui().dialog).toBe('export');
   });
 
+  it('fade the sounds of a cut into each other with Ctrl+Shift+D', () => {
+    stage();
+    const fade = vi.spyOn(cmd, 'addCrossfade').mockImplementation(() => {});
+    expect(press('D', { ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(fade).toHaveBeenCalledTimes(1);
+  });
+
   it('move the selection with Alt and an arrow, which would leave the project for the page before it', () => {
     const store = stage();
     const alt = { altKey: true };

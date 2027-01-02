@@ -716,6 +716,7 @@ export const COMMANDS: Command[] = [
     id: 'crossfade',
     title: 'Add crossfade between sounds',
     group: 'Audio',
+    keys: ['mod+shift+d'],
     run: () => cmd.addCrossfade(),
   },
   {

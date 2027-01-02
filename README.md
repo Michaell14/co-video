@@ -651,6 +651,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 the selected clip or else the picture under the playhead, and leave a music bed or a title under
 the same frame alone; `Shift+G` closes one gap, the picture's, and the other tracks follow it. `Ctrl+R` loads the
 page again, as in any browser, unless a clip is selected that has a speed, and `Ctrl+M` exports as well.
+`Ctrl+Shift+D` fades the sounds of a cut into each other and leaves its picture as it is.
 `Space` plays and pauses, except on a button the keyboard itself moved to (with `Tab`), where it
 presses the button.
 
