@@ -626,9 +626,10 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Trim the nearest edge by a frame · by five      | `Ctrl+←` `Ctrl+→` · with `Shift`            |
 | Extend the edit to the playhead                 | `E`                                         |
 | Transition, or crossfade, on the selected cuts  | `Shift+D`                                   |
+| The speed of the selected clips                 | `Ctrl+R`                                    |
 | Close the gap at the playhead                   | `Shift+G`                                   |
 | Paste · paste insert (what follows makes room)  | `Ctrl+V` · `Ctrl+Shift+V`                   |
-| Nudge the selection by a frame · by ten         | `,` `.` · `Shift+,` `Shift+.`               |
+| Nudge the selection by a frame · by ten         | `,` `.` or `Alt+←` `Alt+→` · with `Shift`   |
 | Move the selection up / down a track            | `Alt+↑` `Alt+↓`                             |
 | Slip the selected clips by a frame · by ten     | `Alt+,` `Alt+.` · with `Shift`              |
 | Slide them between their neighbours · by ten    | `Ctrl+Alt+,` `Ctrl+Alt+.` · with `Shift`    |
@@ -636,7 +637,7 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 | Open the selected compound clip · go back out   | `Enter` · `U`                               |
 | Marker: add, again to name it · next · previous | `M` · `Shift+M` · `Ctrl+Shift+M` or `Alt+M` |
 | Tools: select · blade · slip · hand             | `V` · `B` · `Y` · `H`                       |
-| Zoom the timeline · fit it · zoom to selection  | `+` `-` · `Shift+Z` · `Z`                   |
+| Zoom the timeline · fit it · zoom to selection  | `+` `-` · `Shift+Z` or `\` · `Z`            |
 | Add a title                                     | `T`                                         |
 | Type into the selected title · end the typing   | `Enter` or `F2` · `Esc` or `Ctrl+Enter`     |
 | Edit · Colour · Audio workspace                 | `Shift+1` · `Shift+2` · `Shift+3`           |
@@ -648,7 +649,8 @@ shortcuts and the command palette (`Ctrl+K`). The ones worth learning first:
 
 `Ctrl` is `⌘` on a Mac. A few of these are narrower than their names: `Q` and `W` trim one shot,
 the selected clip or else the picture under the playhead, and leave a music bed or a title under
-the same frame alone; `Shift+G` closes one gap, the picture's, and the other tracks follow it.
+the same frame alone; `Shift+G` closes one gap, the picture's, and the other tracks follow it. `Ctrl+R` loads the
+page again, as in any browser, unless a clip is selected that has a speed, and `Ctrl+M` exports as well.
 `Space` plays and pauses, except on a button the keyboard itself moved to (with `Tab`), where it
 presses the button.
 

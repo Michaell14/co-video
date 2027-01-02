@@ -727,7 +727,8 @@ function retimeClips(s: Session, p: Project, ids: ID[], asked: Retime): boolean 
 const SELECT_TO_RAMP = 'Select a video or sound clip to ramp its speed.';
 const SELECT_TO_RETIME = 'Select a video or sound clip to change its speed.';
 
-const hasSpeed = (c: Clip | undefined): c is Clip => !!c && hasSourceTime(c.type) && !c.freeze;
+/** Whether a clip has a speed that can be changed: one that plays a file and is not held still. */
+export const hasSpeed = (c: Clip | undefined): c is Clip => !!c && hasSourceTime(c.type) && !c.freeze;
 
 /**
  * What is said when a command has found no clip to change. One that it could change is selected, but

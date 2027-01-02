@@ -6,7 +6,7 @@ import { toast } from '../ui/core';
 import { focusedByKeyboard } from '../ui/focus';
 import { layerOpen } from '../ui/layers';
 import { refuseEdit } from './access';
-import { cmd } from './commands';
+import { cmd, hasSpeed } from './commands';
 import { holdKey } from './held';
 import { eventKeys } from './keys';
 import { MAKE_COMMANDS } from './makeCommands';
@@ -23,6 +23,8 @@ export interface Command {
   /** One or more shortcuts, e.g. `mod+shift+z`. */
   keys?: string[];
   run: () => void;
+  /** Its keys are its own only while this says so, and the browser's at any other time. */
+  when?: () => boolean;
   /** Fire repeatedly while the key is held. */
   repeat?: boolean;
   /** Its keys work out of a field as well (see `handleKeyFirst`). */
@@ -296,6 +298,12 @@ const ROW_COMMANDS: Command[] = [
     id: 'edit-speed',
     title: 'Change the speed of the selected clips',
     group: 'Picture',
+    keys: ['mod+r'],
+    // Without a clip that has a speed it is the browser's, which loads the page again.
+    when: () => {
+      const p = currentSession()?.store.get();
+      return !!p && ui().selection.some((id) => hasSpeed(p.clips[id]));
+    },
     run: () => cmd.showRow('speed'),
   },
   {
@@ -721,7 +729,8 @@ export const COMMANDS: Command[] = [
     id: 'nudge-left',
     title: 'Nudge selection left',
     group: 'Timeline',
-    keys: ['comma'],
+    // With Alt as in Premiere, where the browser would otherwise leave the project for the page before it.
+    keys: ['comma', 'alt+arrowleft'],
     run: () => cmd.nudge(-1),
     repeat: true,
   },
@@ -729,7 +738,7 @@ export const COMMANDS: Command[] = [
     id: 'nudge-right',
     title: 'Nudge selection right',
     group: 'Timeline',
-    keys: ['period'],
+    keys: ['period', 'alt+arrowright'],
     run: () => cmd.nudge(1),
     repeat: true,
   },
@@ -737,7 +746,7 @@ export const COMMANDS: Command[] = [
     id: 'nudge-left-10',
     title: 'Nudge selection left 10 frames',
     group: 'Timeline',
-    keys: ['shift+comma'],
+    keys: ['shift+comma', 'alt+shift+arrowleft'],
     run: () => cmd.nudge(-10),
     repeat: true,
   },
@@ -745,7 +754,7 @@ export const COMMANDS: Command[] = [
     id: 'nudge-right-10',
     title: 'Nudge selection right 10 frames',
     group: 'Timeline',
-    keys: ['shift+period'],
+    keys: ['shift+period', 'alt+shift+arrowright'],
     run: () => cmd.nudge(10),
     repeat: true,
   },
@@ -990,7 +999,7 @@ export const COMMANDS: Command[] = [
     id: 'zoom-fit',
     title: 'Fit timeline to window',
     group: 'View',
-    keys: ['shift+z'],
+    keys: ['shift+z', 'backslash'],
     run: () => cmd.zoomFit(),
   },
   {
@@ -1156,7 +1165,7 @@ export const COMMANDS: Command[] = [
     id: 'export',
     title: 'Export…',
     group: 'File',
-    keys: ['mod+e'],
+    keys: ['mod+e', 'mod+m'],
     run: () => ui().set({ dialog: 'export' }),
   },
   { id: 'share', title: 'Share…', group: 'File', run: () => ui().set({ dialog: 'share' }) },
@@ -1289,7 +1298,7 @@ export function handleKey(e: KeyboardEvent): boolean {
     e.preventDefault();
     return true;
   }
-  if (!c) return false;
+  if (!c || (c.when && !c.when())) return false;
   if (e.repeat && !c.repeat) {
     e.preventDefault();
     return true;
