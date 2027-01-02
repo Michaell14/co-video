@@ -1600,8 +1600,12 @@ export const cmd = {
         )
       )
         return;
-      // With nothing selected under the playhead, cut straight through every unlocked track.
-      const ids = sel.length ? sel : effectiveSelection(p, clipsUnderFrame(p, f));
+      // Whoever goes on cutting along a take has the piece before still selected: it is cut on the same
+      // tracks then, and not through the music as well. With nothing selected it goes through every track.
+      const there = clipsUnderFrame(p, f);
+      const worked = new Set(ui().selection.flatMap((id) => p.clips[id]?.trackId ?? []));
+      const along = there.filter((id) => worked.has(p.clips[id].trackId));
+      const ids = sel.length ? sel : effectiveSelection(p, along.length ? along : there);
       const r = splitClips(p, ids, f);
       if (r.edits.length) s.store.commit(r.edits);
       else if (!allLocked(p, Object.keys(p.clips).filter(under)))

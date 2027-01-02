@@ -149,6 +149,8 @@ at the same time.
   the film, and so does any picture that is added at the end of music that is longer than the film. A
   still, a logo for example, goes over the start. Music gets a track of its own, apart from the one with
   the sound of the film. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
+- Cutting goes on along the take you are at: with a clip selected, `S` cuts it, or what lies at the playhead on the
+  same tracks, and leaves the music whole. With nothing selected it cuts every track
 - A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered
