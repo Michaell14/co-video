@@ -14,6 +14,7 @@ import {
   type Project,
 } from '@tandem/core';
 import { driftOf } from '../../state/inSync';
+import { isPartSteady } from '../../state/steadying';
 import type { CanvasTheme } from './canvasTheme';
 import { filesOf, lacksFile, soundColumns, tilePicture } from './compoundLook';
 import { columnPeak } from './laneTimes';
@@ -98,6 +99,7 @@ export function barFaults(
       overlapping.has(c.id) ||
       unsure.has(c.id) ||
       doubtsOf(c).length ||
+      isPartSteady(p, c) ||
       driftOf(p, c) ||
       media.soundLost(c, p).length ||
       media.pictureLost(c, p).length

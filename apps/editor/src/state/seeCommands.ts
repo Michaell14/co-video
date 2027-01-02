@@ -23,6 +23,7 @@ import { followSelected, leaveFollow, nextPlace } from './followCommands';
 import { hideHere, hidePlace } from './hideCommands';
 import { sayDone } from './sayDone';
 import type { Command } from './shortcuts';
+import { steady } from './steadyCommands';
 import { useUI } from './ui';
 import type { Worked } from './works';
 import { arrives, FIRST_PLACE, useZoomFrame, zoomNow, type ZoomNow } from './zoomFrame';
@@ -201,6 +202,12 @@ export const SEE_COMMANDS: Command[] = [
     title: 'Check the places where following was guessed',
     group: 'Picture',
     run: () => nextPlace(1),
+  },
+  {
+    id: 'steady',
+    title: 'Take the shaking out of the selected videos',
+    group: 'Picture',
+    run: () => void steady(),
   },
   { id: 'zoom-place', title: 'Zoom in on a place', group: 'Picture', run: () => startZoom() },
   { id: 'zoom-back', title: 'Zoom back out', group: 'Picture', run: () => zoomBack() },

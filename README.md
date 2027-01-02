@@ -282,6 +282,10 @@ at the same time.
   what lies under them with one press, and grow as it comes closer. Where the thing was hidden or lost, the
   clip has a band on the timeline and says “Check”: one press leads to each of these places, and another says
   that it is right there. “Let it stand still” takes the way off again. Nothing is sent anywhere for it
+- **Steady picture**: takes the shaking of a camera held by hand out of a video. Pans stay. It is a switch in the
+  section Transform, with a slider for how much. The picture becomes a little larger so that its moving edges
+  stay hidden, and the editor says by how much. A clip that is made longer afterwards says “Check” until the
+  new part was looked at as well
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
   linked. It is moved, cut, trimmed, graded, faded and given effects like any other clip, and what

@@ -126,6 +126,7 @@ import { hasPicture } from '../../state/looks';
 import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
 import { useUnsureCaptions } from '../../state/captionBar';
 import { doubtsTip } from '../../state/followFrame';
+import { isPartSteady, STEADY_PART } from '../../state/steadying';
 import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
 import { isSelecting } from '../../state/selecting';
@@ -2767,6 +2768,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                     fadeMoved={fading?.id === c.id && fading.moved}
                     missing={missing}
                     unsure={unsure.has(c.id)}
+                    partSteady={isPartSteady(live, c)}
                     arrival={arrival}
                     undecodable={damaged}
                     soundLost={lost?.lost ?? null}
@@ -2994,6 +2996,8 @@ interface ClipViewProps {
   missing: boolean;
   /** A caption that may be in the wrong place, while they are gone through. */
   unsure: boolean;
+  /** It was pulled out beyond what was looked through to take its shaking out. */
+  partSteady: boolean;
   /** Somebody else is sending that file, or one inside this compound clip, at this moment. */
   arrival: Arrival | null;
   /** What the clip shows of its media cannot be decoded on this page. */
@@ -3055,6 +3059,7 @@ const ClipView = memo(function ClipView({
   fadeMoved,
   missing,
   unsure,
+  partSteady,
   arrival,
   undecodable,
   soundLost,
@@ -3121,6 +3126,7 @@ const ClipView = memo(function ClipView({
           pictureLost: pictureLost && { lost: pictureLost, from: pictureLostAt ?? clip.start, cut: lossCut },
           overlapping,
           drift,
+          partSteady,
           repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
@@ -3212,11 +3218,11 @@ const ClipView = memo(function ClipView({
               {pictureLost ? pictureLossChip(pictureLost) : soundLossChip(soundLost!)}
             </span>
           )}
-          {(unsure || doubts.length > 0) && (
+          {(unsure || doubts.length > 0 || partSteady) && (
             <span
               className="clip__chip clip__chip--warn clip__chip--tip"
               data-chip="check"
-              {...tip(unsure ? UNSURE : doubtsTip(doubts.length))}
+              {...tip(checkTip(unsure, doubts.length, partSteady))}
             >
               {w >= CHECK_W ? 'Check' : '?'}
             </span>
@@ -3344,6 +3350,14 @@ const CHECK_W = 120;
 /** What is drawn on a lane is made of the files as they are. */
 const HIDES = 'Something is hidden in this clip. The small pictures here still show it.';
 const UNSURE = 'This caption may be more than a second off.';
+const checkTip = (unsure: boolean, doubts: number, partSteady: boolean): string =>
+  [
+    unsure && UNSURE,
+    doubts > 0 && doubtsTip(doubts),
+    partSteady && `${STEADY_PART} The inspector can look at the rest.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
 /** What the chip of a clip that is out of sync means, and where it is put right. */
 const driftTip = (clip: Clip, drift: number): string =>

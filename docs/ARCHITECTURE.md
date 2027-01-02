@@ -1392,6 +1392,11 @@ is found by its first frame fitting nothing before it, and is smooth for itself.
 - It goes by the time of the frame that is really shown (`TextureSource.at`). While a decoder is on its way
   that is an older one than was asked for.
 - `intoPicture` and `outOfPicture` know of it, so handles, hidden areas and following do too.
+- On the screen it is a row of the section Transform (`features/inspector/SteadyRow.tsx`), which goes by
+  `steadyNow` in `state/steadyCommands.ts` for one clip or several. How much is written when the slider is let
+  go of: each writing of `Clip.steady` sends its path to everybody again. A clip in the state `part` has the
+  sign “Check” in the timeline (`isPartSteady`, which remembers its answer for each clip, since it is asked
+  with every picture of the lanes).
 
 ### Recording
 

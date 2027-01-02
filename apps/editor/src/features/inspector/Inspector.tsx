@@ -149,6 +149,7 @@ import { CurveSection, showCurve } from './CurveSection';
 import { hasCurve } from './curve';
 import { CrossfadeInspector, removeAndShow, setTransitionLength, TogetherHint } from './CrossfadeInspector';
 import { SpeechRow } from './SpeechRow';
+import { SteadyRow } from './SteadyRow';
 import { BeatsRow } from './BeatsRow';
 import { ClearVoiceRow } from './ClearVoiceRow';
 import { LinkedSoundSection } from './LinkedSoundSection';
@@ -892,6 +893,7 @@ function TransformSection({
           <TrianglesCenterlineDashedHorizontal />
         </IconButton>
       </Row>
+      <SteadyRow clips={clips} />
     </Section>
   );
 }

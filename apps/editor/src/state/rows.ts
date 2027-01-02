@@ -3,6 +3,7 @@
  * the panel then opens at that row with the keyboard in it. Nothing about the film changes by that.
  */
 import {
+  canSteady,
   clipAt,
   linkedIds,
   lookOf,
@@ -60,6 +61,11 @@ export const ROWS = {
     has: goesAlong,
     without: 'Select the title or the picture that is to go along.',
     shared: true,
+  },
+  steady: {
+    section: 'transform',
+    has: (c) => canSteady(c) || (c.type === 'video' && !!c.seqId),
+    without: 'Select a video to take the shaking out of it.',
   },
   flip: { section: 'transform', has: placed, without: 'Select a clip with a picture to flip it.' },
   rotation: { section: 'transform', has: placed, without: 'Select a clip with a picture to rotate it.' },

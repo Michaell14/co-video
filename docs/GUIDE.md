@@ -166,6 +166,11 @@ and **Change places** makes the small one the large one. Up to four fit on one s
 edge soft, “Invert” shows all but the part. For a mask that moves, press the small diamond beside “Centre X”
 and “Centre Y”, go on in the film and drag the mask to its next place.
 
+**Calm a shaky video.** Click the clip. On the right, in **Transform**, switch on **Steady picture**. For a long
+clip that takes a while, and you can go on working. The slider beside it says how much of the shaking goes. The
+picture gets a little larger, because its edges would move otherwise. When you make the clip longer afterwards,
+press **Look at the rest**.
+
 **Let a name go along with somebody.** Put the title beside the person first. Right-click it in the timeline and
 choose **Follow something…**. A box lies over the picture: draw it round the face and press **Follow**. The
 title keeps its place beside it. Where the face was hidden for a moment, its way is guessed. The title says

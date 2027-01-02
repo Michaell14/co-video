@@ -302,6 +302,8 @@ export const WORDS: Record<string, string> = {
   'cmd:follow':
     'motion tracking, track, tracker, tracking, attach, pin, stick to, follow a face, follow a person, move with, mosaic that moves',
   'cmd:follow-check': 'lost track, check tracking, look through, unsure, next',
+  'cmd:steady':
+    'stabilise, stabiliser, stabilisation, steady, shaky, wobble, wobbly, camera shake, handheld, hand held, gimbal, jitter, smooth, smoother',
   'cmd:hide-place':
     'cover captions, hide text, hide a logo, censor, pixelate, blur, black bar, redact, mosaic, adjustment layer',
   'cmd:edit-opacity': 'transparent, transparency, see through, fade, blend, alpha',

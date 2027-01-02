@@ -95,6 +95,8 @@ export interface ClipTrouble {
   overlapping?: boolean;
   /** By how many frames it is out of sync with its picture or its sound (see `driftOf`). */
   drift?: number;
+  /** It was pulled out beyond what was looked through to take its shaking out. */
+  partSteady?: boolean;
   /** The transition into it repeats frames (see `transitionRepeats`). */
   repeats?: boolean;
 }
@@ -131,6 +133,7 @@ export function describeClip(
   if (hides(clip)) parts.push('something is hidden in it');
   const doubts = doubtsOf(clip).length;
   if (doubts) parts.push(`its way is to be checked in ${some(doubts, 'place', 'places')}`);
+  if (trouble.partSteady) parts.push('a part of it is not steadied yet');
   if (!clip.enabled) parts.push('disabled');
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
   if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);
