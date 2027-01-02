@@ -85,6 +85,28 @@ export const hiddenPlaces = (p: Project): { id: ID; from: number; to: number }[]
     .map((c) => ({ id: c.id, from: c.start, to: clipEnd(c) }))
     .sort((a, b) => a.from - b.from);
 
+/** The recording or the timeline a clip shows: what is hidden in one clip of it can be seen in another. */
+const shows = (c: Clip): ID | null => c.seqId ?? c.assetId;
+
+/**
+ * The places of the open timeline at which a recording is seen in which something is hidden elsewhere,
+ * by clips in which nothing is hidden: the same shot used twice, a piece put in again from the pool.
+ */
+export function barePlaces(p: Project): { id: ID; from: number; to: number }[] {
+  const all = Object.values(everySequence(p)).flatMap(({ clips }) => Object.values(clips));
+  const covered = new Set(all.filter((c) => c.type !== 'adjustment' && hides(c)).map(shows));
+  covered.delete(null);
+  if (!covered.size) return [];
+  const bare = seenWith(p, (c) => covered.has(shows(c)) && !hides(c));
+  return (
+    Object.values(p.clips)
+      // What is hidden in a compound clip as a whole is hidden in the clips inside it too.
+      .filter((c) => bare(c) && !hides(c))
+      .map((c) => ({ id: c.id, from: c.start, to: clipEnd(c) }))
+      .sort((a, b) => a.from - b.from)
+  );
+}
+
 /** Where in a clip an area that is hidden in it went by guess, or no longer went along. */
 const unsureOf = (c: Clip): Doubt[] =>
   doubtsOf(c).filter(({ path }) =>

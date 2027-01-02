@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { doubtPath, FACE, fxPath, hiddenAt, makeCompound } from '@tandem/core';
 import { HIDE_ONE, hideTarget } from '../src/state/hideCommands';
 import {
+  barePlaces,
   freePlace,
   hiddenAreas,
   hiddenInFile,
@@ -174,6 +175,28 @@ describe('where something is hidden is known to', () => {
     const [whole] = Object.values(s.p.clips).filter((c) => c.seqId);
     expect(hiddenPlaces(s.p)).toEqual([{ id: whole.id, from: 100, to: 200 }]);
     expect(unsurePlaces(s.p)).toEqual([]);
+  });
+
+  it('the export also where the same recording is shown with nothing over it', () => {
+    const s = film();
+    expect(barePlaces(s.p)).toEqual([]);
+    const { clipId, effectId } = hideIn(s, 'two', 120);
+    // The one on the locked track and the small one in the corner too, and not the title or the sound.
+    const at = (id: string, from: number, to: number) => ({ id, from, to });
+    expect(barePlaces(s.p)).toEqual([at('one', 0, 100), at('small', 40, 80), at('kept', 300, 400)]);
+    // One with an area of its own has been looked at, and one that nobody sees shows nothing.
+    hideIn(s, 'small', 50);
+    s.store.commit([{ op: 'updateClip', id: 'kept', patch: { enabled: false } }]);
+    expect(barePlaces(s.p)).toEqual([at('one', 0, 100)]);
+    // The whole compound clip, when it is shown inside of one.
+    const made = makeCompound(s.p, ['one'], { name: 'One', now: 0 });
+    if ('refused' in made) throw new Error(made.refused);
+    s.store.commit(made.edits);
+    const [whole] = Object.values(s.p.clips).filter((c) => c.seqId);
+    expect(barePlaces(s.p)).toEqual([at(whole.id, 0, 100)]);
+    hideIn(s, whole.id, 50);
+    expect(barePlaces(s.p)).toEqual([]);
+    expect([clipId, typeof effectId]).toEqual(['two', 'string']);
   });
 
   it('the export, and where the area may lie beside what it hides', () => {

@@ -5,7 +5,7 @@
 import { VenetianMask } from 'lucide-react';
 import { useMemo } from 'react';
 import { formatTimecode, type Project } from '@tandem/core';
-import { hiddenPlaces, unsurePlaces } from '../../state/hiding';
+import { barePlaces, hiddenPlaces, unsurePlaces } from '../../state/hiding';
 import { some } from '../../state/works';
 import { tip } from '../../ui/core';
 
@@ -35,12 +35,24 @@ export function HiddenNotice({
         .map(({ from }) => Math.max(from, span.in)),
     [project, span.in, span.out],
   );
-  if (!places.length) return null;
+  // The same recording once more, with nothing over it.
+  const bare = useMemo(
+    () =>
+      barePlaces(project)
+        .filter(({ from, to }) => to > span.in && from < span.out)
+        .map(({ from }) => Math.max(from, span.in)),
+    [project, span.in, span.out],
+  );
+  if (!places.length && !bare.length) return null;
   return (
     <div className="callout exp__hidden" role="group" aria-label="Hidden areas">
       <VenetianMask />
       <div>
-        <b>Something is hidden in {some(places.length, 'clip', 'clips')}.</b>
+        <b>
+          {places.length
+            ? `Something is hidden in ${some(places.length, 'clip', 'clips')}.`
+            : 'Something is hidden in this project.'}
+        </b>
         {unsure.length > 0 && (
           <>
             <p>
@@ -50,15 +62,28 @@ export function HiddenNotice({
             <Places project={project} frames={[...new Set(unsure)]} onShow={onShow} />
           </>
         )}
-        <p>
-          Look {places.length === 1 ? 'it' : 'them'} through once before you export: a face can come out from
-          under what covers it.
-        </p>
-        <Places
-          project={project}
-          frames={places.map(({ from }) => Math.max(from, span.in))}
-          onShow={onShow}
-        />
+        {bare.length > 0 && (
+          <>
+            <p>
+              {some(bare.length, 'more clip shows', 'more clips show')} the same recording with nothing
+              hidden. Look whether it is to be seen there.
+            </p>
+            <Places project={project} frames={bare} onShow={onShow} />
+          </>
+        )}
+        {places.length > 0 && (
+          <>
+            <p>
+              Look {places.length === 1 ? 'it' : 'them'} through once before you export: a face can come out
+              from under what covers it.
+            </p>
+            <Places
+              project={project}
+              frames={places.map(({ from }) => Math.max(from, span.in))}
+              onShow={onShow}
+            />
+          </>
+        )}
       </div>
     </div>
   );
