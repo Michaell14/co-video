@@ -232,6 +232,28 @@ describe('listening to the noise of a file', () => {
     expect(StandIn.made[2].ended).toBe(true);
   });
 
+  it('leaves the noise of a file that somebody has given up on, though the mixer asks, until somebody wants it', async () => {
+    vi.stubGlobal('Worker', StandIn);
+    StandIn.go = false;
+    files.a = { x: din(0.01) };
+    const finder = new SpeechFinder(library);
+    finder.print('a');
+    await vi.waitFor(() => expect(StandIn.made[0]?.asked).toBeGreaterThan(0));
+    finder.leave(['a'], true);
+    // The mixer asks for as long as it plays the clip.
+    expect(finder.print('a')).toBeNull();
+    expect([finder.noiseLeft('a'), finder.progress()]).toEqual([true, 1]);
+    StandIn.go = true;
+    await finder.ready([], undefined, ['a']);
+    expect(finder.knownPrint('a')!.places.length).toBeGreaterThan(0);
+    expect(finder.noiseLeft('a')).toBe(false);
+    // One that has changed is a file nobody has given up on.
+    finder.forget('a');
+    finder.leave(['a'], true);
+    finder.forget('a');
+    expect(finder.noiseLeft('a')).toBe(false);
+  });
+
   it('works it out on the page where the worker breaks', async () => {
     class Broken extends StandIn {
       override postMessage(ask: PrintAsk): void {

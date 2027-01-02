@@ -3,12 +3,15 @@
  * is heard in them. They are part of `cmd` (`commands.ts`), which hands each on by name; whoever wants
  * one calls it there. What they do is in `clearVoice.ts`, `pauses.ts` and `lineUpSound.ts`.
  */
+import { create } from 'zustand';
 import {
   clipsOnTrack,
   DEFAULT_CLEAR_VOICE,
+  everyClip,
   fpsOf,
   soundTracks,
   withLinked,
+  type Clip,
   type ID,
   type PausePlace,
   type Project,
@@ -16,7 +19,7 @@ import {
 import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
 import { toast, type ToastAction } from '../ui/core';
-import { clearVoiceAt, setClearVoiceIn } from './clearVoice';
+import { clearVoiceAt, hearNoise, setClearVoiceIn } from './clearVoice';
 import { cmd, editing, frame, LOCKED_TRACK } from './commands';
 import {
   canLineUp,
@@ -31,7 +34,7 @@ import { closePauses, listenForPauses, openPauses, pausePlan, pausesAsked, usePa
 import { sayDone } from './sayDone';
 import { useUI } from './ui';
 import { NO_SOUND, SOUND_FIRST } from './why';
-import { whyNoWork, work } from './working';
+import { whyNoWork, work, workNow } from './working';
 
 const ui = () => useUI.getState();
 
@@ -44,6 +47,7 @@ export function setClearVoice(strength: number, ids?: readonly ID[], pieces = fa
     const { done, said } = setClearVoiceIn(s, ids ?? ui().selection, strength, { pieces });
     if (!done) toast(said);
     else if (pieces) cmd.sayWithUndo(said, 'success');
+    if (done) void listenToNoise(s, ids ?? ui().selection);
   });
 }
 
@@ -56,7 +60,46 @@ export function toggleClearVoice(ids?: readonly ID[]): void {
     const { done, said } = setClearVoiceIn(s, asked, on ? 0 : DEFAULT_CLEAR_VOICE);
     if (done) cmd.sayWithUndo(said, 'success');
     else toast(said);
+    if (done) void listenToNoise(s, asked);
   });
+}
+
+/** The files whose noise is being listened to, for the panel that shows how far it is. */
+export const useNoiseWork = create<{ files: readonly ID[] }>(() => ({ files: [] }));
+
+/**
+ * Have the noise in these clips listened to where Clear voice is on for them and it is not known, if nothing
+ * else is being done. It ends when Clear voice is off for the last clip with such a file. Stopped, it begins
+ * again when somebody asks for it (`again`), and what plays such a clip does not begin it either.
+ */
+export async function listenToNoise(s: Session, ids: readonly ID[], again = false): Promise<void> {
+  const p = s.store.get();
+  const { clips, unknown, left } = clearVoiceAt(s, ids);
+  const on = clips.filter((id) => p.clips[id].clearVoice > 0);
+  if (!on.length || !unknown.length || (left && !again) || workNow()) return;
+  const files = new Set(unknown);
+  const ended = new AbortController();
+  const off = s.store.subscribe(() => {
+    const isOn = (c: Clip): boolean => c.clearVoice > 0 && !!c.assetId && files.has(c.assetId);
+    if (!everyClip(s.store.get()).some(isOn)) ended.abort();
+  });
+  useNoiseWork.setState({ files: unknown });
+  try {
+    await work(s, 'Listening to the noise…', async (signal, tell) => {
+      try {
+        await hearNoise(s, on, { signal: AbortSignal.any([signal, ended.signal]), onProgress: tell });
+      } catch (err) {
+        // Before the work is over: the panel would have it begun again by then.
+        s.speech.leave(unknown, !ended.signal.aborted);
+        throw err;
+      }
+    });
+  } catch (err) {
+    if (!ended.signal.aborted) console.error(err);
+  } finally {
+    off();
+    useNoiseWork.setState({ files: [] });
+  }
 }
 
 // ───────────────────────────────────────────────────────────── pauses ──

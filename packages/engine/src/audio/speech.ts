@@ -88,6 +88,8 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
   private readonly prints = new Map<ID, Printed>();
   /** Files whose noise is asked for as well. */
   private readonly noisy = new Set<ID>();
+  /** Files whose noise somebody has given up on: whoever plays them does not have it begun again. */
+  private readonly left = new Set<ID>();
   /** Files still to be listened to, the one that is being listened to first. */
   private readonly waiting = new Set<ID>();
   private readonly listeners = new Set<() => void>();
@@ -182,11 +184,16 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     const known = this.knownPrint(assetId);
     if (known) return known;
     const own = this.prints.get(assetId);
-    if (!own || performance.now() >= own.retryAt!) {
+    if (!this.left.has(assetId) && (!own || performance.now() >= own.retryAt!)) {
       this.noisy.add(assetId);
       this.listenTo(assetId);
     }
     return own?.print ?? null;
+  }
+
+  /** Somebody has given up on the noise of a file, and it is not known. `ready` takes it up again. */
+  noiseLeft(assetId: ID): boolean {
+    return this.left.has(assetId) && !this.knownPrint(assetId);
   }
 
   /** How far the listening is, from 0 to 1, over all the files asked for. 1 when there is nothing left to do. */
@@ -205,9 +212,14 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
    * `noisy` is known. Aborting `signal` ends the wait with its reason.
    */
   async ready(ids: readonly ID[], signal?: AbortSignal, noisy: readonly ID[] = []): Promise<void> {
-    const missing = (): boolean =>
-      ids.filter((id) => this.of(id) === null).length + noisy.filter((id) => this.print(id) === null).length >
-      0;
+    const missing = (): boolean => {
+      for (const id of noisy) this.left.delete(id);
+      return (
+        ids.filter((id) => this.of(id) === null).length +
+          noisy.filter((id) => this.print(id) === null).length >
+        0
+      );
+    };
     while (missing()) {
       signal?.throwIfAborted();
       if (this.disposed) return;
@@ -226,11 +238,13 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
 
   /**
    * Somebody has given up waiting for these files, and they are not listened to any further. Whoever waits
-   * for one of them all the same is told, asks again, and it is begun anew.
+   * for one of them all the same is told, asks again, and it is begun anew. Not so with `noise`, for whoever
+   * has given up on that: the mixer asks for it for as long as it plays such a clip.
    */
-  leave(assetIds: readonly ID[]): void {
+  leave(assetIds: readonly ID[], noise = false): void {
     const first = this.first();
     for (const id of assetIds) {
+      if (noise) this.left.add(id);
       this.noisy.delete(id);
       if (this.waiting.delete(id) && id === first) this.gone?.();
     }
@@ -242,6 +256,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     const first = this.waiting.values().next().value;
     // One that is being listened to now is listened to anew, from its beginning.
     if (first === assetId) this.gone?.();
+    this.left.delete(assetId);
     const print = this.prints.delete(assetId);
     if (!this.heard.delete(assetId) && !print) return;
     this.version++;

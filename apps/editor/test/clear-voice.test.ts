@@ -83,6 +83,7 @@ function seat(role: 'editor' | 'viewer' = 'editor') {
   const speech: VoiceHost['speech'] = {
     knownPrint: (id) => (typeof prints[id] === 'object' ? prints[id] : null),
     whyNoiseUnheard: (id) => (typeof prints[id] === 'string' ? prints[id] : null),
+    noiseLeft: () => false,
     ready: async (_, signal, noisy = []) => {
       for (const id of noisy) {
         await Promise.resolve();
@@ -119,6 +120,8 @@ describe('Clear voice on a clip', () => {
       strength: 0,
       pieces: [],
       says: null,
+      unknown: ['talk'],
+      left: false,
       refused: null,
     });
     expect(setClearVoiceIn(s, ['shot'], 50.4)).toEqual({ done: true, said: 'Clear voice is at 50.' });
@@ -195,6 +198,7 @@ describe('what Clear voice says it does', () => {
     expect(says('song1')).toBe(
       '“song.mp4” is not here. Its noise is listened to as soon as the file is here.',
     );
+    expect(clearVoiceAt(s, ['song1', 'one']).unknown).toEqual([]);
   });
 
   it('knows it once the noise has been listened to, and says how far that is', async () => {

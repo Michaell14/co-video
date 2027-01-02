@@ -30,6 +30,7 @@ export interface VoiceHost extends FileHost {
   speech: {
     knownPrint(id: ID): NoisePrint | null;
     whyNoiseUnheard(id: ID): Unheard | null;
+    noiseLeft(id: ID): boolean;
     ready(ids: readonly ID[], signal?: AbortSignal, noisy?: readonly ID[]): Promise<void>;
     progress(): number;
     subscribe(fn: () => void): () => void;
@@ -48,6 +49,9 @@ export interface ClearVoice {
   pieces: ID[];
   /** What it does to them, in full sentences; null while their noise is not known. */
   says: string | null;
+  /** The files whose noise is not known yet, and whether somebody has given up on one of them. */
+  unknown: ID[];
+  left: boolean;
   /** Why it cannot be set, in a full sentence; null when it can. */
   refused: string | null;
 }
@@ -115,8 +119,19 @@ export function clearVoiceAt(s: VoiceHost, ids: readonly ID[]): ClearVoice {
   const p = s.store.get();
   const { open, locked } = voicesOf(p, ids);
   if (!open.length)
-    return { clips: [], strength: null, pieces: [], says: null, refused: whyNot(p, ids, locked) };
+    return {
+      clips: [],
+      strength: null,
+      pieces: [],
+      says: null,
+      unknown: [],
+      left: false,
+      refused: whyNot(p, ids, locked),
+    };
   const strength = open.every((c) => c.clearVoice === open[0].clearVoice) ? open[0].clearVoice : null;
+  const unknown = [...new Set(open.map((c) => c.assetId!))].filter(
+    (id) => !s.speech.knownPrint(id) && !s.speech.whyNoiseUnheard(id),
+  );
   return {
     clips: open.map((c) => c.id),
     strength,
@@ -124,6 +139,8 @@ export function clearVoiceAt(s: VoiceHost, ids: readonly ID[]): ClearVoice {
       .filter((c) => c.clearVoice !== strength)
       .map((c) => c.id),
     says: wordsFor(s, p, open),
+    unknown,
+    left: unknown.some((id) => s.speech.noiseLeft(id)),
     refused: null,
   };
 }

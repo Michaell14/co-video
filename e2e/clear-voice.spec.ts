@@ -31,9 +31,6 @@ test('is switched on in the inspector, says what it does, and goes on all pieces
   await toggle(page).click();
   await expect(toggle(page)).toBeChecked();
   expect(await strengths(page)).toEqual([50, 0, 0]);
-  await expect(line(page)).toHaveText(
-    /^(Listening to the noise… \d+ %|Takes out the 50 Hz hum and turns down the steady noise\.)$/,
-  );
   await expect(line(page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
 
   // The strength is set once, where the slider is let go of.
@@ -70,6 +67,53 @@ test('is switched on in the inspector, says what it does, and goes on all pieces
     '—',
   );
   expect(problems(errors)).toEqual([]);
+});
+
+test('the listening shows how far it is and can be stopped, and does not begin again by itself', async ({
+  page,
+}) => {
+  await interview(page);
+  // Nobody hears anything until `hear` is called.
+  await inPage(page, (t) => {
+    const { speech } = t.session;
+    const listen = speech.listen.bind(speech);
+    const until = new Promise<void>((go) => ((window as any).hear = go));
+    speech.listen = async (id: string, stopped: () => boolean) => {
+      await until;
+      return stopped() ? null : listen(id, stopped);
+    };
+  });
+  await select(page, ['s1']);
+  await toggle(page).click();
+  const inspector = page.locator('.insp');
+  const inBar = page.locator('.tl__toolbar').getByRole('progressbar');
+  await expect(inspector.getByRole('progressbar')).toBeVisible();
+  await expect(inBar).toHaveCount(0);
+  await expect(page.locator('.toast--working')).toHaveCount(0);
+  // It goes on while somebody works elsewhere, and the bar over the timeline has it then.
+  await select(page, []);
+  await expect(inBar).toBeVisible();
+  await select(page, ['s1']);
+  await expect(inBar).toHaveCount(0);
+  await inspector.getByRole('button', { name: 'Stop' }).click();
+  await expect(inspector.getByRole('progressbar')).toHaveCount(0);
+  await expect(line(page)).toContainText('The noise is not taken out yet.');
+  // What plays the clip would want to know the noise. It goes without.
+  await inPage(page, (t) => t.cmd.togglePlay());
+  await expect.poll(() => inPage(page, (t) => t.session.player.getFrame())).toBeGreaterThan(10);
+  await inPage(page, (t) => t.cmd.togglePlay());
+  expect(await inPage(page, (t) => t.session.speech.waiting.size)).toBe(0);
+  await expect(page.locator('.working')).toHaveCount(0);
+
+  // Switched off, there is nothing left to listen for.
+  await inspector.getByRole('button', { name: 'Listen to it' }).click();
+  await expect(inspector.getByRole('progressbar')).toBeVisible();
+  await toggle(page).click();
+  await expect(page.locator('.working')).toHaveCount(0);
+  await toggle(page).click();
+  await expect(inspector.getByRole('progressbar')).toBeVisible();
+  await page.evaluate(() => (window as any).hear());
+  await expect(line(page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
 });
 
 test('is found and set with the keyboard alone', async ({ page }) => {

@@ -1,15 +1,25 @@
 /** Clear voice in the section Audio: the switch, how strong it is, and what it does to these clips. */
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_CLEAR_VOICE, type Clip } from '@tandem/core';
-import { useProject, useSession } from '../../session/hooks';
-import { useSpeechProgress } from '../../session/useSpeech';
-import { clearVoiceAt, hearNoise } from '../../state/clearVoice';
+import { useArriving, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { useSpeech } from '../../session/useSpeech';
+import { mayEdit } from '../../state/access';
+import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd } from '../../state/commands';
+import { listenToNoise, useNoiseWork } from '../../state/hearCommands';
+import { useWork, useWorkHere, whyNoWork } from '../../state/working';
 import { Button, Slider, Switch } from '../../ui/core';
+import { Working } from '../../ui/Working';
 import { NumberField, Row, Withheld } from './controls';
 
 /** What it is for, for as long as it is off. Nobody has listened to the clip by then. */
 const FOR = 'Takes out a fan, hiss and hum. Music, people and traffic stay.';
+
+/** How far the listening is, with "Stop". While it stands here it is nowhere else. */
+function Listening() {
+  const work = useWorkHere();
+  return work && <Working work={work} />;
+}
 
 /**
  * The row is about the sound of `clips`, which for a picture is what is linked to it. The noise is
@@ -18,7 +28,8 @@ const FOR = 'Takes out a fan, hiss and hum. Music, people and traffic stay.';
 export function ClearVoiceRow({ clips }: { clips: readonly Clip[] }) {
   const session = useSession();
   const p = useProject((now) => now);
-  const speech = useSpeechProgress();
+  useSpeech();
+  const may = mayEdit(useSessionMeta());
   const ids = clips.map((c) => c.id);
   const now = clearVoiceAt(session, ids);
   const strengths = now.clips.map((id) => p.clips[id].clearVoice);
@@ -39,16 +50,16 @@ export function ClearVoiceRow({ clips }: { clips: readonly Clip[] }) {
     if (to !== null) cmd.setClearVoice(to, ids);
   };
 
+  const work = useWork();
+  const heard = useNoiseWork((listening) => listening.files);
+  // A file that somebody is sending comes nearer.
+  useArriving();
   const unknown = on && now.says === null;
+  const begins = unknown && !now.left && !work;
   const asked = ids.join(' ');
   useEffect(() => {
-    if (!unknown) return;
-    const given = new AbortController();
-    hearNoise(session, asked.split(' '), { signal: given.signal }).catch((err: unknown) => {
-      if (!given.signal.aborted) console.error(err);
-    });
-    return () => given.abort();
-  }, [session, unknown, asked]);
+    if (begins) void listenToNoise(session, asked.split(' '));
+  }, [session, begins, asked]);
 
   if (now.refused !== null)
     return (
@@ -83,9 +94,22 @@ export function ClearVoiceRow({ clips }: { clips: readonly Clip[] }) {
           </>
         )}
       </Row>
-      <p className="insp__line">
-        {on ? (now.says ?? `Listening to the noise… ${Math.round(speech.progress() * 100)} %`) : FOR}
-      </p>
+      {!unknown ? (
+        <p className="insp__line">{on ? now.says : FOR}</p>
+      ) : may && now.unknown.some((id) => heard.includes(id)) ? (
+        <Listening />
+      ) : (
+        <div className="insp__line insp__wait">
+          <span>
+            {now.left ? 'The noise is not taken out yet.' : (whyNoWork() ?? 'Listening to the noise…')}
+          </span>
+          {now.left && (
+            <Button size="sm" off={whyNoWork()} onClick={() => void listenToNoise(session, ids, true)}>
+              Listen to it
+            </Button>
+          )}
+        </div>
+      )}
       {now.strength !== null && now.pieces.length > 0 && (
         <div className="insp__acts">
           <Button size="sm" onClick={() => cmd.setClearVoice(now.strength!, ids, true)}>
