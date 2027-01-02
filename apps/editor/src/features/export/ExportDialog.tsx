@@ -21,7 +21,10 @@ import {
   CONTAINER_LABELS,
   exportProject,
   ExportCancelled,
+  fileTypeOf,
+  GIF_SECONDS,
   hasAudibleAudio,
+  isSoundFile,
   probeEncoders,
   suggestBitrate,
   VIDEO_CODEC_LABELS,
@@ -49,7 +52,18 @@ import { missingParts } from '../timeline/missingParts';
 import { keepAwake } from './awake';
 import { findBlack, type Black } from './black';
 import { BlackNotice } from './BlackNotice';
+import { chaptersOf } from './chapters';
+import { ChaptersRow } from './ChaptersRow';
 import { askEncoder, encodingKey } from './encoder';
+import {
+  describeSound,
+  formatOptions,
+  nearestRate,
+  NO_MP3,
+  SOUND_SAYS,
+  soundRates,
+  whyNoFormat,
+} from './formats';
 import {
   awaitedNotice,
   comingNotice,
@@ -63,6 +77,16 @@ import {
   type EncoderVerdict,
   type ProblemPlace,
 } from './plan';
+import {
+  GIF_SAYS,
+  GIF_SIDES,
+  gifHeavy,
+  gifRate,
+  gifSize,
+  gifTooLong,
+  useGifBytes,
+  type GifSide,
+} from './gif';
 import {
   gives,
   heightsFor,
@@ -188,10 +212,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     customMbps: null,
     audioKbps: 192,
     dynamicRange: native,
-    // The first card, which is the project as it is.
-    ...presetsFor(subject)[0].sets,
     range: markedInThisVisit(session) ? 'inout' : 'all',
     hardware: 'no-preference',
+    gifSide: 480,
+    // The card that was asked for, or the first one, which is the project as it is.
+    ...(presetsFor(subject).find((p) => p.id === useUI.getState().exportCard) ?? presetsFor(subject)[0]).sets,
   }));
   const [probed, setProbed] = useState<{ key: string; support: CodecSupport } | null>(null);
   /** Problems found before exporting; null until the first look has finished. */
@@ -235,11 +260,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     (next ?? dialog)?.focus();
   }, [step, phase.kind]);
 
-  const audioOnly = draft.container === 'wav';
-  const hdr = hdrProject && draft.dynamicRange !== 'sdr' && !audioOnly;
-  const { width, height } = sizeAt(s, draft.height);
-  const rate =
-    draft.fps === 'project'
+  const audioOnly = isSoundFile(draft.container);
+  const gif = draft.container === 'gif';
+  const hdr = hdrProject && draft.dynamicRange !== 'sdr' && !audioOnly && !gif;
+  const { width, height } = gif ? gifSize(s, draft.gifSide) : sizeAt(s, draft.height);
+  const rate = gif
+    ? gifRate(s)
+    : draft.fps === 'project'
       ? { fpsNum: s.fpsNum, fpsDen: s.fpsDen }
       : (FRAME_RATE_PRESETS.find((f) => f.label === draft.fps) ?? { fpsNum: s.fpsNum, fpsDen: s.fpsDen });
   const fps = rate.fpsNum / rate.fpsDen;
@@ -269,6 +296,19 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, []);
   const presets = presetsFor(subject, usual);
+  const forSound = presets.find((p) => p.id === 'audio')!.sets;
+  // The card can be chosen before the browser has answered, and it is the one for this browser then.
+  const noFormat = whyNoFormat(draft.container, usual);
+  useEffect(() => {
+    if (noFormat) update(forSound);
+  }, [noFormat]);
+  // Whoever asked for one card has the keyboard on it. The next time the dialog opens it is with the
+  // first card again.
+  useEffect(() => {
+    if (useUI.getState().exportCard)
+      content.current?.querySelector<HTMLElement>('.exp__preset[aria-pressed="true"]')?.focus();
+    return () => useUI.getState().set({ exportCard: null });
+  }, []);
   // A preset or an earlier choice can name a codec this browser cannot encode here (H.264 for a
   // 10-bit HDR export, for one). What is shown, sized and exported is the codec that will be used.
   const videoCodec = usableCodec(draft.videoCodec, support?.video ?? null);
@@ -287,7 +327,21 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const videoBitrate = draft.customMbps
     ? Math.round(draft.customMbps * 1e6)
     : suggestBitrate(width, height, fps, videoCodec ?? draft.videoCodec, draft.quality, hdr);
-  const estBytes = audioOnly ? seconds * 48000 * 4 : (seconds * (videoBitrate + draft.audioKbps * 1000)) / 8;
+  const tooLong = gif && gifTooLong(seconds, s);
+  // Nothing tells the size of a GIF but making some of it, which goes on while there is time to look.
+  const measuring = gif && !nothing && !tooLong && phase.kind === 'idle';
+  const gifBytes = useGifBytes(
+    project,
+    () => session.exportResolver(),
+    measuring ? { width, height, from: span.in, to: span.out, fps } : null,
+  );
+  const estBytes = gif
+    ? typeof gifBytes === 'number'
+      ? gifBytes
+      : 0
+    : draft.container === 'wav'
+      ? seconds * s.sampleRate * 4
+      : (seconds * ((audioOnly ? 0 : videoBitrate) + draft.audioKbps * 1000)) / 8;
   const sounds = useMemo(() => hasAudibleAudio(project), [project]);
   const less = playsLess(
     {
@@ -299,7 +353,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     support,
     usual,
   );
-  const noVideoEncoder = !audioOnly && support !== null && videoCodec === null;
+  const noVideoEncoder = !audioOnly && !gif && support !== null && videoCodec === null;
   const pixels = width * height;
 
   const settings: ExportSettings = {
@@ -314,7 +368,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     audioBitrate: draft.audioKbps * 1000,
     range: inOut ? span : null,
     includeVideo: !audioOnly,
-    includeAudio: true,
+    includeAudio: !gif,
     dynamicRange: hdr ? draft.dynamicRange : 'sdr',
     keyFrameInterval: 2,
     hardwareAcceleration: draft.hardware,
@@ -326,7 +380,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   // 10-bit one: a bitrate above what it takes for this codec and size, or a kind of encoder the
   // browser does not have, otherwise fails the export after the person has been asked where to
   // save it. Like the encoders themselves, the answer is kept with the question it belongs to.
-  const encoding = !audioOnly && videoCodec ? settings : null;
+  const encoding = !audioOnly && !gif && videoCodec ? settings : null;
   const question = encoding ? encodingKey(encoding) : null;
   const [answered, setAnswered] = useState<{ key: string; verdict: EncoderVerdict } | null>(null);
   useEffect(() => {
@@ -344,9 +398,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   // Look for media the export cannot get at while the settings are still on screen, so the gaps
   // are known before a long render and not after it. Only the range and whether there is a
-  // picture decide which clips count.
+  // picture and sound decide which clips count.
   const choosing = phase.kind === 'idle' || phase.kind === 'error' || phase.kind === 'waiting';
-  const scope = `${audioOnly}|${span.in}|${span.out}`;
+  const scope = `${audioOnly}|${gif}|${span.in}|${span.out}`;
   /** What the list in `problems` was made for. */
   const checked = useRef<{ project: Project; scope: string } | null>(null);
   useEffect(() => {
@@ -383,7 +437,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       ...found,
       ...knownLosses(
         p,
-        parts.filter((m) => m.part === 'sound' || !audioOnly),
+        parts.filter((m) => (m.part === 'sound' ? !gif : !audioOnly)),
         found,
       ),
     ];
@@ -392,7 +446,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const gaps = useMemo(
     () => problems && lacking(project, problems),
     // `faults` says that the thumbnails have news of the files.
-    [project, session, span.in, span.out, audioOnly, problems, faults],
+    [project, session, span.in, span.out, audioOnly, gif, problems, faults],
   );
   const coming = comingNotice(project, arriving);
   /** The files that can be waited for: somebody is sending them at this moment. */
@@ -409,6 +463,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const blacks = useMemo(
     () => (audioOnly ? [] : findBlack(project, span.in, span.out)),
     [project, span.in, span.out, audioOnly],
+  );
+
+  // A GIF is not a video with a description under it.
+  const chapters = useMemo(
+    () => (gif ? null : chaptersOf(project, { in: span.in, out: span.out })),
+    [project, span.in, span.out, gif],
   );
 
   useEffect(() => {
@@ -486,11 +546,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           types: [
             {
               description: CONTAINER_LABELS[draft.container],
-              accept: {
-                [audioOnly
-                  ? 'audio/wav'
-                  : `video/${ext === 'mov' ? 'quicktime' : ext === 'mkv' ? 'x-matroska' : ext}`]: [`.${ext}`],
-              },
+              accept: { [fileTypeOf(draft.container)]: [`.${ext}`] },
             },
           ],
         });
@@ -625,6 +681,16 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   };
 
+  /** Shorten the range to what a GIF holds. The button goes with it, and the keyboard rests on the dialog. */
+  const takeFirst = () => {
+    spendKeys();
+    content.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
+    exportUpTo(span.in + Math.floor((GIF_SECONDS * s.fpsNum) / s.fpsDen));
+  };
+
+  /** There is nothing to export, or this browser cannot make the file. */
+  const unable =
+    nothing || tooLong || noVideoEncoder || noFormat !== null || support === null || refused !== null;
   const heights = heightsFor(s, draft.height).map((h) => {
     const at = sizeAt(s, h);
     return {
@@ -669,19 +735,29 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     const p = phase.progress;
     // Music that goes down for a voice waits until it is known where somebody speaks.
     const listening = p.phase === 'preparing' && p.listening !== undefined;
-    const part = listening ? p.listening! : p.totalFrames ? p.frame / p.totalFrames : 0;
+    // And a GIF until the colours it is made of are chosen.
+    const colours = p.phase === 'preparing' && p.colours !== undefined;
+    const part = listening
+      ? p.listening!
+      : colours
+        ? p.colours!
+        : p.totalFrames
+          ? p.frame / p.totalFrames
+          : 0;
     const pct = Math.min(100, part * 100);
     const stage = listening
       ? 'Listening for speech'
-      : p.phase === 'preparing'
-        ? 'Preparing'
-        : p.phase === 'finalizing'
-          ? 'Writing file'
-          : saving
-            ? 'Saving file'
-            : audioOnly
-              ? 'Mixing audio'
-              : 'Rendering';
+      : colours
+        ? 'Choosing the colours'
+        : p.phase === 'preparing'
+          ? 'Preparing'
+          : p.phase === 'finalizing'
+            ? 'Writing file'
+            : saving
+              ? 'Saving file'
+              : audioOnly
+                ? 'Mixing audio'
+                : 'Rendering';
     // What there is to do about gaps is to cancel, and that is said for as long as it can be
     // done: not while the file is being put in place, beside a Cancel that is withdrawn.
     const gapsAdvice = saving
@@ -727,7 +803,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <dl className="kv">
             <dt>Stage</dt>
             <dd>{stage}</dd>
-            {!audioOnly && !listening && (
+            {!audioOnly && !listening && !colours && (
               <>
                 <dt>Frame</dt>
                 <dd>
@@ -764,7 +840,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
               : listening
                 ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
-                : `Rendering happens on this machine, frame by frame, at full quality. ${
+                : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}. ${
                     awake === false
                       ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
                       : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
@@ -828,6 +904,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               </div>
             </div>
           )}
+          {chapters && <ChaptersRow chapters={chapters} />}
         </div>
       </Dialog>
     );
@@ -841,7 +918,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       footer={
         <>
           <span className="exp__est mono">
-            {formatClock(seconds, true)} · ≈ {formatBytes(estBytes)}
+            {formatClock(seconds, true)}
+            {!gif || typeof gifBytes === 'number'
+              ? ` · ≈ ${formatBytes(estBytes)}`
+              : measuring && gifBytes === null
+                ? ' · working out the size…'
+                : ''}
           </span>
           <span style={{ flex: 1 }} />
           <Button variant="ghost" onClick={close}>
@@ -851,17 +933,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             variant={expected.length ? 'default' : 'primary'}
             icon={<Download />}
             busy={checking}
-            disabled={nothing || noVideoEncoder || support === null || refused !== null}
+            disabled={unable}
             onClick={() => void start()}
           >
             {checking ? 'Checking media…' : gaps?.length ? 'Export anyway' : 'Export'}
           </Button>
           {expected.length > 0 && (
-            <Button
-              variant="primary"
-              disabled={checking || nothing || noVideoEncoder || support === null || refused !== null}
-              onClick={() => void start(expected)}
-            >
+            <Button variant="primary" disabled={checking || unable} onClick={() => void start(expected)}>
               Wait, then export
             </Button>
           )}
@@ -911,6 +989,20 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         )}
+        {tooLong && (
+          <div className="callout callout--warn">
+            <TriangleAlert />
+            <div>
+              A GIF is {GIF_SECONDS} seconds long at most, and this is {formatClock(seconds, true)}. Mark a
+              shorter part with I and O, or take the beginning.
+              <div className="exp__acts">
+                <Button size="sm" onClick={takeFirst}>
+                  {`Only the first ${GIF_SECONDS} seconds`}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
         {refused && videoCodec && (
           <div className="callout callout--warn exp__refused" role="alert">
             <TriangleAlert />
@@ -944,23 +1036,44 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           onShow={showBlack}
           onOpen={openBlack}
           onUpTo={exportUpTo}
-          onSoundOnly={() => update({ container: 'wav' })}
+          onSoundOnly={() => update(forSound)}
         />
 
         <div className="exp__cols">
           <div className="form">
-            <div className="color__group">Video</div>
+            <div className="color__group">{audioOnly || gif ? 'File' : 'Video'}</div>
             <Row label="Format">
               <Select<ExportContainer>
                 value={draft.container}
-                options={(Object.keys(CONTAINER_LABELS) as ExportContainer[]).map((c) => ({
-                  value: c,
-                  label: CONTAINER_LABELS[c],
-                }))}
-                onChange={(container) => update({ container })}
+                options={formatOptions(usual)}
+                onChange={(container) =>
+                  update({ container, audioKbps: nearestRate(container, draft.audioKbps) })
+                }
               />
             </Row>
-            {!audioOnly && (
+            {audioOnly && (
+              <p className="form__hint" style={{ margin: 0 }}>
+                {NO_MP3}
+              </p>
+            )}
+            {gif && (
+              <>
+                <Row label="Size">
+                  <Select<GifSide>
+                    value={draft.gifSide}
+                    options={GIF_SIDES.map((side) => {
+                      const at = gifSize(s, side);
+                      return { value: side, label: describeSize(at.width, at.height) };
+                    })}
+                    onChange={(gifSide) => update({ gifSide })}
+                  />
+                </Row>
+                <Row label="Frame rate">
+                  <span className="insp__read">{describeFps(rate)} fps</span>
+                </Row>
+              </>
+            )}
+            {!audioOnly && !gif && (
               <>
                 <Row label="Codec">
                   {support === null ? (
@@ -1038,33 +1151,35 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             )}
           </div>
           <div className="form">
-            <div className="color__group">Audio</div>
-            {audioOnly ? (
-              <Row label="Codec">
-                <span className="insp__read">PCM 16-bit, {s.sampleRate / 1000} kHz stereo</span>
-              </Row>
-            ) : (
+            {!gif && (
               <>
+                <div className="color__group">Audio</div>
                 <Row label="Codec">
-                  <Select<AudioCodec>
-                    value={audioCodec}
-                    options={(support?.audio.length ? support.audio : [audioCodec]).map((c) => ({
-                      value: c,
-                      label: AUDIO_CODEC_LABELS[c] ?? c,
-                    }))}
-                    onChange={(audioCodec) => update({ audioCodec })}
-                  />
+                  {audioOnly ? (
+                    <span className="insp__read">{describeSound(draft.container, s.sampleRate)}</span>
+                  ) : (
+                    <Select<AudioCodec>
+                      value={audioCodec}
+                      options={(support?.audio.length ? support.audio : [audioCodec]).map((c) => ({
+                        value: c,
+                        label: AUDIO_CODEC_LABELS[c] ?? c,
+                      }))}
+                      onChange={(audioCodec) => update({ audioCodec })}
+                    />
+                  )}
                 </Row>
-                <Row label="Bitrate">
-                  <Select
-                    value={draft.audioKbps}
-                    options={[96, 128, 192, 256, 320].map((k) => ({ value: k, label: `${k} kbps` }))}
-                    onChange={(audioKbps) => update({ audioKbps })}
-                  />
-                </Row>
+                {draft.container !== 'wav' && (
+                  <Row label="Bitrate">
+                    <Select
+                      value={draft.audioKbps}
+                      options={soundRates(draft.container).map((k) => ({ value: k, label: `${k} kbps` }))}
+                      onChange={(audioKbps) => update({ audioKbps })}
+                    />
+                  </Row>
+                )}
               </>
             )}
-            <div className="color__group" style={{ marginTop: 10 }}>
+            <div className="color__group" style={gif ? undefined : { marginTop: 10 }}>
               Range
             </div>
             <Row label="Export">
@@ -1094,7 +1209,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 Press I and O {seqPath.length ? 'there' : 'on the timeline'} to mark a range.
               </p>
             )}
-            {!audioOnly && (
+            {chapters && <ChaptersRow chapters={chapters} />}
+            {!audioOnly && !gif && (
               <>
                 <div className="color__group" style={{ marginTop: 10 }}>
                   Encoder
@@ -1119,8 +1235,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <Info />
           <div>
             {audioOnly
-              ? 'Exports the full audio mix as an uncompressed WAV file.'
-              : `${describeSize(width, height)} at ${describeFps(rate)} fps${hdr ? ', 10-bit HDR' : ''}. Your browser encodes the file locally — nothing is uploaded. Available codecs depend on the browser and GPU.`}
+              ? SOUND_SAYS[draft.container]
+              : gif
+                ? GIF_SAYS
+                : `${describeSize(width, height)} at ${describeFps(rate)} fps${hdr ? ', 10-bit HDR' : ''}. Your browser encodes the file locally — nothing is uploaded. Available codecs depend on the browser and GPU.`}
+            {gifHeavy(gif && typeof gifBytes === 'number' ? gifBytes : null) &&
+              ' This one is too large for many chats. A smaller size or a shorter part helps.'}
             {pixels > 8294400 &&
               !audioOnly &&
               ' Above 4K some hardware encoders refuse; if export fails, try AV1 / VP9 or the software encoder.'}

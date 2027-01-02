@@ -3,7 +3,7 @@ import { newProject, trackErrors } from './helpers';
 
 /**
  * A recording that goes into the open project (apps/editor/src/state/recording.ts), with the devices that
- * Chromium makes up. The screens for it are to come: what they will call is called here.
+ * Chromium makes up. What the screens call is called here; the screens are in recorder.spec.ts.
  */
 test.setTimeout(90_000);
 

@@ -45,6 +45,15 @@
   flex: 1;
   height: 28px;
 }
+/* Where the library is narrowest, the words in the field say it alone, or they would not be whole. */
+.pool > .lib__bar {
+  container: lib-bar / inline-size;
+}
+@container lib-bar (max-width: 230px) {
+  .lib__search .field__prefix {
+    display: none;
+  }
+}
 /* The filters scroll away with the tiles: in a low window there is not much more room than for them. */
 .lib__scroll {
   padding: 4px var(--panel-pad, 10px) 14px;

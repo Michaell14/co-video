@@ -8,13 +8,16 @@ import { forgetMarks } from '../state/marks';
 import { forgetSeen } from '../features/collab/unread';
 import { forgetLaneHeights } from '../state/ui';
 import { toast } from '../ui/core';
+import { listed } from '../ui/listed';
 import { isHosted } from './api';
+import { binFate, givenUpFor } from './bin';
 import { deletions } from './deletions';
 import { DocStorage } from './docStorage';
-import { deleteProjectMedia, moveProjectMedia, stopSaving } from './mediaStore';
-import { moves, onceClosed } from './moves';
+import { deleteProjectMedia, moveProjectMedia, projectMediaSize, stopSaving } from './mediaStore';
+import { moves, oneAtATime, onceClosed, openElsewhere, whileOpen } from './moves';
 import { publishPlace } from './place';
 import { registry } from './registry';
+import { whenFull } from './roomHere';
 import { tellTabs } from './tabs';
 
 export const idbName = (id: string, doc: string): string => `tandem:${id}:${doc}`;
@@ -23,7 +26,7 @@ export const idbName = (id: string, doc: string): string => `tandem:${id}:${doc}
 // owner link is made only once. So it is said the moment it happens, wherever in the app that is.
 registry.whenUnsaved(() =>
   toast(
-    'This browser has no room left to save the project list. Delete a project you no longer need: until then, projects and links added in this tab are lost when it closes.',
+    'This browser has no room left to save the project list. Delete projects you no longer need, and then for good under “Deleted projects”: until then, projects and links added in this tab are lost when it closes.',
     'error',
   ),
 );
@@ -139,6 +142,8 @@ export async function createProject(
  * project on the disk: if the computer stops before that, the old one is on it still.
  */
 const SLOW_MS = 10_000;
+/** How long a tab may take to hear that a project is back on the list, a busy one with room to spare. */
+const HEARD_MS = 3000;
 /** How long the tabs that were asleep at the time get to hear of it, where no lock tells that they have it open. */
 const ASLEEP_MS = 60 * 60_000;
 
@@ -150,8 +155,8 @@ const ASLEEP_MS = 60 * 60_000;
  * Returns whether the old project is gone.
  */
 async function finishMove(from: string, to: string): Promise<boolean> {
-  // With the new project off the list there is nothing to bring anything to: it was deleted since.
-  if (registry.get(to)) {
+  // With the new project gone there is nothing to bring anything to: it was deleted since.
+  if (registry.has(to)) {
     try {
       for (const kind of ['project', 'review'] as const) {
         const left = await storedDoc(from, kind);
@@ -194,7 +199,7 @@ let sweeping: Promise<void> = Promise.resolve();
  * of others. Called as the editor starts; what is still open somewhere is left for another time.
  */
 export function sweepLeftovers(): Promise<void> {
-  sweeping = Promise.all([sweepMoved(), sweepDeleted()]).then(
+  sweeping = Promise.all([sweepMoved(), sweepDeleted(), sweepBin()]).then(
     () => {},
     (err: unknown) => console.warn('[project] could not tidy up', err),
   );
@@ -208,7 +213,7 @@ async function sweepDeleted(): Promise<void> {
 async function sweepMoved(): Promise<void> {
   for (const { from, to, at } of moves.list()) {
     const age = Math.abs(Date.now() - at);
-    if (!registry.get(to) && registry.get(from)) {
+    if (!registry.has(to) && registry.has(from)) {
       // The list with the new project on it was never stored, and the old one is all there is. Or
       // it is just being stored, and this tab has not heard of it yet.
       if (age > SLOW_MS) moves.forget(from);
@@ -261,7 +266,7 @@ function letGoOf(id: string): void {
  */
 async function wipeUnlessKept(id: string, now = false): Promise<boolean> {
   const finish = async (): Promise<void> => {
-    if (!registry.get(id)) await wipe(id);
+    if (!registry.has(id)) await wipe(id);
     deletions.forget(id);
   };
   const done = await onceClosed(id, finish, now);
@@ -269,6 +274,94 @@ async function wipeUnlessKept(id: string, now = false): Promise<boolean> {
   if (done === null) await finish();
   return done !== false;
 }
+
+// ─────────────────────────────────────────────────────────────── the bin ──
+
+/**
+ * Bring a project back from the bin. Everything of it is where it was. Returns false when it is not
+ * there any more: another tab has deleted it for good.
+ */
+export function bringBack(id: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    void whileOpen(id, async () => {
+      const there = registry.binned(id) !== undefined;
+      registry.takeOutOfBin(id);
+      resolve(there || registry.has(id));
+      // It is held for as long as another tab may take to hear of it, or that one could still take it
+      // for one that is in the bin, and delete it.
+      if (there) await new Promise((r) => setTimeout(r, HEARD_MS));
+    });
+  });
+}
+
+/** Delete a project of the bin for good, unless somebody has it open or is just bringing it back. */
+async function deleteBinned(id: string): Promise<boolean> {
+  let gone = false;
+  const finish = async (): Promise<void> => {
+    if (!registry.binned(id)) return;
+    letGoOf(id);
+    deletions.note(id);
+    await wipe(id);
+    deletions.forget(id);
+    gone = true;
+  };
+  // Nobody can tell in this browser whether a tab has it open.
+  if ((await onceClosed(id, finish, true)) === null) await finish();
+  return gone;
+}
+
+/** Delete for good what has been in the bin for its time. */
+async function sweepBin(): Promise<void> {
+  const now = Date.now();
+  for (const p of registry.bin()) {
+    const fate = binFate(p, now);
+    if (fate === 'goes') await deleteBinned(p.id);
+    // Noted anew where it was noted by a clock that was ahead.
+    else if (fate === 'stays' || p.dueAt === undefined || p.dueAt > now)
+      registry.noteDue(p.id, fate === 'stays' ? undefined : now);
+  }
+}
+
+/** When something was last given up for want of room. */
+let givenUpAt = -Infinity;
+
+/**
+ * This device is full, and what somebody is doing now has to be stored: the projects in the bin go, the
+ * oldest first, and no more of them than it takes. The person is told which.
+ */
+whenFull(async (missing) => {
+  if (!registry.bin().length) return false;
+  const asked = performance.now();
+  return oneAtATime('room', async () => {
+    // Several things find no room at once, and what was given up for the first may do for all.
+    if (givenUpAt > asked) return true;
+    const open = await openElsewhere();
+    const binned = await Promise.all(
+      registry
+        .bin()
+        .filter(({ id }) => !open.includes(id))
+        .map(async ({ id, name, binnedAt = 0 }) => ({
+          id,
+          name,
+          at: binnedAt,
+          size: await projectMediaSize(id),
+        })),
+    );
+    const names: string[] = [];
+    for (const id of givenUpFor(binned, missing))
+      if (await deleteBinned(id)) names.push(`“${binned.find((p) => p.id === id)!.name}”`);
+    if (!names.length) return false;
+    givenUpAt = performance.now();
+    toast(
+      `There was no room left on this device, so ${
+        names.length > 3
+          ? `${names.length} projects were`
+          : `${listed(names)} ${names.length > 1 ? 'were' : 'was'}`
+      } deleted for good from “Deleted projects”.`,
+    );
+    return true;
+  });
+});
 
 /** How long a browser gets to delete a database before what waits for that goes on. */
 const WIPE_MS = 4000;

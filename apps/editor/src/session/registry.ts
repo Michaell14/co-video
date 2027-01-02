@@ -38,6 +38,13 @@ export interface ProjectEntry {
    * device holds of it is all there is: a local project from now on, and its card says why.
    */
   deletedByOwner?: boolean;
+  /**
+   * When the person deleted the project, while it is in the bin: it is on none of their lists, and
+   * everything of it is on this device still. See `bin.ts`.
+   */
+  binnedAt?: number;
+  /** When it was first seen here that its time in the bin is over: see `binFate`. */
+  dueAt?: number;
   /** Poster frame, small data URL. */
   thumb: string | null;
   width: number;
@@ -90,6 +97,8 @@ export const MAX_ENTRY_THUMB = 64 * 1024;
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let cache: ProjectEntry[] | null = null;
+/** The two parts of `cache`, made anew when it is: what is on the list, and what is in the bin. */
+let parts: { of: ProjectEntry[]; listed: ProjectEntry[]; binned: ProjectEntry[] } | null = null;
 /** What storage held when `cache` was made of it, or written to it. */
 let raw: string | null = null;
 /** How long a tab may take to hear of what another one wrote. A busy one took a quarter of a second. */
@@ -114,6 +123,15 @@ function read(): ProjectEntry[] {
     cache = [];
   }
   return cache;
+}
+
+const isBinned = (p: ProjectEntry): boolean => typeof p.binnedAt === 'number';
+
+function split(): { listed: ProjectEntry[]; binned: ProjectEntry[] } {
+  const all = read();
+  if (parts?.of !== all)
+    parts = { of: all, listed: all.filter((p) => !isBinned(p)), binned: all.filter(isBinned) };
+  return parts;
 }
 
 /**
@@ -161,8 +179,16 @@ function reread(): ProjectEntry[] {
   // This must not go with the old cache.
   const kept = known();
   cache = null;
-  const mine = kept.filter((p) => !read().some(({ id }) => id === p.id));
-  if (mine.length) cache = [...read(), ...mine];
+  const theirs = read();
+  const isMine = (p: ProjectEntry): boolean => {
+    const other = theirs.find(({ id }) => id === p.id);
+    // Of a project that was just put into the bin or taken out of it here, another tab may not know
+    // that yet. One that was in the bin and is nowhere now was deleted for good.
+    if (insisted.has(p.id)) return other ? isBinned(other) !== isBinned(p) : !isBinned(p) || !saved;
+    return !other;
+  };
+  const mine = kept.filter(isMine);
+  if (mine.length) cache = [...theirs.filter((p) => !mine.some(({ id }) => id === p.id)), ...mine];
   return mine;
 }
 
@@ -186,12 +212,15 @@ function put(key: string, value: unknown): string | null {
 function write(next: ProjectEntry[], link = false): void {
   const list = withoutMoved(next);
   cache = list;
-  const kept =
-    put(KEY, list) ??
-    put(
-      KEY,
-      list.map((p) => ({ ...p, thumb: null })),
-    );
+  const without = (which: (p: ProjectEntry) => boolean): string | null =>
+    list.some((p) => p.thumb && which(p))
+      ? put(
+          KEY,
+          list.map((p) => (which(p) ? { ...p, thumb: null } : p)),
+        )
+      : null;
+  // The posters of what is in the bin go first.
+  const kept = put(KEY, list) ?? without(isBinned) ?? without(() => true);
   const tell = kept === null && (saved || link);
   saved = kept !== null;
   if (saved) raw = kept;
@@ -245,12 +274,23 @@ function clip(label: unknown, max: number): string {
   return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
 }
 
+/** An entry as storage has it at this moment, on the list or in the bin. */
+const find = (id: string): ProjectEntry | undefined => readNow().find((p) => p.id === id);
+
 export const registry = {
   list: (): ProjectEntry[] =>
-    read()
-      .slice()
+    split()
+      .listed.slice()
       .sort((a, b) => b.updatedAt - a.updatedAt),
-  get: (id: string): ProjectEntry | undefined => readNow().find((p) => p.id === id),
+  get(id: string): ProjectEntry | undefined {
+    const entry = find(id);
+    return entry && !isBinned(entry) ? entry : undefined;
+  },
+  /**
+   * Whether this device keeps the project, on the list or in the bin. It is this that decides about
+   * its files: what `get` does not know may only be deleted once this says no as well.
+   */
+  has: (id: string): boolean => find(id) !== undefined,
   upsert(entry: Partial<ProjectEntry> & { id: string }): ProjectEntry {
     const list = readNow().slice();
     const i = list.findIndex((p) => p.id === entry.id);
@@ -271,6 +311,8 @@ export const registry = {
             duration: 0,
           };
     const next = { ...base, ...entry };
+    // Somebody has a link to it that works: it is in use again.
+    if (entry.token) next.binnedAt = next.dueAt = undefined;
     // Both come from the project document, which anyone with edit access writes.
     next.name = clip(next.name, MAX_ENTRY_NAME);
     next.thumb = isPoster(next.thumb) ? next.thumb : null;
@@ -288,17 +330,43 @@ export const registry = {
   /**
    * For a moment, put an entry back that another tab's list lacks. Tabs write the list as they know
    * it, and one that has not heard of the entry yet drops it. A project that was just published
-   * must not go that way: its entry holds the only link its owner has.
+   * must not go that way: its entry holds the only link its owner has. Nor is one that was just put
+   * into the bin, or taken out of it, to be where it was before.
    */
   insist(id: string): void {
-    const entry = registry.get(id);
+    const entry = find(id);
     if (entry) insisted.set(id, { entry, since: Date.now() });
   },
   subscribe(fn: Listener): () => void {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
-  snapshot: (): ProjectEntry[] => read(),
+  snapshot: (): ProjectEntry[] => split().listed,
+
+  /** The projects in the bin, and one of them. */
+  bin: (): ProjectEntry[] => split().binned,
+  binned(id: string): ProjectEntry | undefined {
+    const entry = find(id);
+    return entry && isBinned(entry) ? entry : undefined;
+  },
+  /** Take a project off the list and into the bin. Nothing of it is deleted. */
+  putIntoBin(id: string): void {
+    if (!registry.get(id)) return;
+    registry.upsert({ id, binnedAt: Date.now(), dueAt: undefined });
+    registry.insist(id);
+  },
+  /** The way back. Nothing of the entry has changed meanwhile. */
+  takeOutOfBin(id: string): void {
+    if (!registry.binned(id)) return;
+    registry.upsert({ id, binnedAt: undefined, dueAt: undefined });
+    registry.insist(id);
+  },
+  /** Note when the time of a project in the bin was first seen to be over, or that it is not. */
+  noteDue(id: string, dueAt: number | undefined): void {
+    const entry = registry.binned(id);
+    if (entry && entry.dueAt !== dueAt) registry.upsert({ id, dueAt });
+  },
+
   /**
    * False while the list could not be written to this browser's storage: what was added or changed
    * since then is known to this tab only, and is gone when it closes. Subscribers hear of a change.

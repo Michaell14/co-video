@@ -928,14 +928,23 @@ test.describe('what a device keeps of a project that is deleted from it', () => 
       .getByRole('button', { name: /^Options for / })
       .focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('menuitem', { name: 'Delete from this device…' }).focus();
-    await page.keyboard.press('Enter');
-    const sure = page.getByRole('dialog', { name: /from this device\?$/ });
-    await expect(sure.getByRole('button', { name: 'Cancel' })).toBeFocused();
-    await page.keyboard.press('Tab');
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('.pcard')).toHaveCount(0);
     // The card went with its project, and the keyboard is where the next one is made.
+    await expect(page.locator('.starter').first()).toBeFocused();
+
+    // It is only in the bin, and the copy goes on being written, until it is deleted for good there.
+    expect(await filesOnDevice(page, projectId)).toContain('asset_being_saved.crswap');
+    await page.getByRole('button', { name: /^Deleted projects/ }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Delete for good…', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    const sure = page.getByRole('dialog', { name: /for good\?$/ });
+    await expect(sure.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.bin')).toHaveCount(0);
     await expect(page.locator('.starter').first()).toBeFocused();
 
     // The copy that was being written is stopped, and the directory goes with everything in it.

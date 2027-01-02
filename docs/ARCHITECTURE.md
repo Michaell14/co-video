@@ -1282,6 +1282,19 @@ starts is the one the export meets at its first frame, 10-bit HDR included. An e
 cancelled until its file is finished. The abort signal is looked at once more after the muxer has
 finalised; only the closing of a picked file, reported as the phase `saving`, is past stopping.
 
+**A GIF is written by our own hands** (`packages/engine/src/gif`), for no browser writes one. The film
+is drawn as for any export, at 15 pictures a second and without sound, and the pictures go to a worker
+one at a time, so that no more than two are held. One set of 255 colours serves the whole film
+(`palette.ts`): 24 pictures spread over it are drawn first, to choose them from. What lies between two
+of the colours is made of both by a pattern that stands still (`dither.ts`), and a pixel that hardly
+changed stays as it was, so that a wall that stands still takes no room. The size the export dialog
+tells beforehand comes from a few short stretches that are made for it (`measureGif`). The limit of 30
+seconds, `GIF_SECONDS`, holds in the engine as well as in the dialog.
+
+**What a file can be** is one list, `CONTAINER_LABELS` and `SOUND_FILES` in `export.ts`. Whether this
+browser can make it is asked of the encoder, and the dialog says why not beside the format
+(`whyNoFormat` in `features/export/formats.ts`).
+
 ### Looking a file through
 
 Some things are found out by looking at a stretch of a file from end to end: where a thing goes, how the
@@ -1362,7 +1375,16 @@ file of its own. The page only asks the browser. What is taken goes straight to 
 
 `state/recording.ts` takes the files into the project, lays them over one another where the playhead was
 when it began (`placeRecording` of `packages/core`), and lets go of the first copy only when the project has
-its own on the device.
+its own on the device. As it begins it writes beside the recording which project, timeline and frame it is
+made for (`writeBeside`, read with `begunIn`). When a browser does say that the device is nearly full, the
+bin of deleted projects is emptied for it (`makeRoom`), and the writer is told to count anew (`roomMade`).
+
+`state/recorder.ts` is the one recording there can be, from the press on “Start” to the files in the
+project, and `state/recorderNow.ts` what is shown of it. That one knows nothing of the engine: the bar
+(`features/record/RecorderBar.tsx`) hangs in `App.tsx` with the notices, since a recording outlives the
+editor by the time its files take to be kept, and the first page is not to load the engine for it. Leaving
+or moving the project ends whatever is being recorded (`endTakes`), a voiceover as well. What was left behind
+is looked for when a project is opened, and offered in the row above the panels.
 
 ### Audio
 
@@ -2108,6 +2130,11 @@ the device still is not there when the recording runs, the picture does not wait
   nothing was found as typed.
   `apps/editor/test/words.test.ts` fails when something new has no words, or words are left of
   something that is gone.
+- **The curve between two keyframes** is the last section of the inspector and sticks to its foot
+  (`features/inspector/CurveSection.tsx`, with its arithmetic in `curve.ts`), so that nothing above it
+  moves when it comes. It is about the stretch the playhead stands in and has no selection of its own: a
+  press on a keyframe in the timeline goes there. While a handle is held it stays with the keyframes it
+  was taken hold of for.
 - **A row of the inspector has a name** (`state/rows.ts`), so the palette can lead to it: “volume”
   selects what is meant, unfolds the section and puts the keyboard into the number (`cmd.showRow`).
   A numeric row is marked with the property it sets (`data-row`), and needs no more than an entry
@@ -2329,6 +2356,24 @@ goodbye, so each one holds a lock `tandem.tab.<client>`, and whoever has heard f
 that. What comes from another tab is not an undo step of this one. Where it takes away what was
 selected here, or puts another project in its place, that is told as this person's own doing
 (`Session.isFromTab`). A project on a server does not do any of this, since its tabs meet there.
+
+**The bin.** A project that is only on this device, one without a token, is not deleted when somebody
+deletes it: its entry on the list gets `binnedAt` (`registry.putIntoBin`), and everything else stays
+where it is, under the same id. So bringing it back moves nothing and can lose nothing, and a link the
+server refused is still set aside for it. `registry.get`, `list` and `snapshot` leave such entries out,
+and every screen goes by those. Whether files may be deleted is asked of `registry.has`, which knows
+both: a note of an earlier deletion or move never takes a project out of the bin. `session/bin.ts` says
+what goes: 30 days after the deletion, or after the last change if a clock was wrong in between, the
+entry is only marked (`dueAt`), and it is deleted at a start of the editor a day after that at the
+earliest. So nobody who comes back after a long while finds it gone, and no clock that is wrong once
+deletes anything. Two starts at the same moment, or a start and somebody who presses “Bring back”, are
+kept apart by the lock `tandem.open.<id>`, and a project that any tab has open stays. When a write finds
+no room, `makeRoom` (`session/roomHere.ts`) deletes what was deleted first, as much as is missing and
+nothing where all of the bin would not be enough, and the write is tried again. The copies of what a
+server has do not ask for that. An open tab whose project goes to the bin stores its last changes there
+and shows where the project is (`Session.isBinned`), and so does the address of such a project: it
+does not come back by itself. A project with a token is never binned, and an entry in the bin that gets
+one is on the list again.
 
 **Deleting a project that is open.** `deleteLocalProject` takes the project off the list, leaves a
 note (`session/deletions.ts`) and deletes the files once it gets the lock `tandem.open.<id>` alone.

@@ -6,10 +6,13 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { navigate } from '../../App';
+import { daysLeft } from '../../session/bin';
 import { useSession, useSessionMeta } from '../../session/hooks';
+import { registry } from '../../session/registry';
 import { isShown, isUnkept } from '../../session/session';
 import { cmd } from '../../state/commands';
 import { Button, toast } from '../../ui/core';
+import { timeAgo } from '../home/timeAgo';
 import { kept as theirs } from './connection';
 
 /** What the top bar says of a project that only this device has. */
@@ -126,10 +129,37 @@ export function Unread() {
   );
 }
 
-/** Another tab deleted the project, and this one has the last copy: see `SessionMeta.offDevice`. */
+/**
+ * The project was deleted, in another tab or before it was opened by its address. In the bin all of it
+ * is still there. Else this tab has the last copy: see `SessionMeta.offDevice`.
+ */
 export function OffDevice() {
   const session = useSession();
   const { media, store } = session;
+  const { kept } = useSessionMeta();
+  useSyncExternalStore(media.subscribe, media.getVersion);
+  const binned = useSyncExternalStore(registry.subscribe, () => registry.binned(session.id));
+  if (binned) {
+    const days = daysLeft(binned, Date.now());
+    const only = kept === 'failed' || media.unkept > 0;
+    return (
+      <div className="splash" role="alert">
+        <div className="splash__title">This project is in “Deleted projects”</div>
+        <p className="splash__text">
+          {`You deleted it ${timeAgo(binned.binnedAt!)}. It can be brought back for ${days === 1 ? 'another day' : `another ${days} days`}.`}
+          {only &&
+            ' What you did last could not be saved on this device: only this tab has it, until you leave.'}
+        </p>
+        <div className="splash__actions">
+          <Button variant="primary" onClick={() => session.keepOnDevice()}>
+            Bring back
+          </Button>
+          {only && <Button onClick={() => cmd.saveProjectFile()}>Save project file</Button>}
+          <Button onClick={() => navigate(null)}>Back to projects</Button>
+        </div>
+      </div>
+    );
+  }
   // A project that was shared until just now had left its files to the server.
   const isWhole = Object.keys(store.root().assets).every((id) => media.get(id).local);
   return (

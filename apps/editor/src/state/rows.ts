@@ -12,6 +12,7 @@ import {
   type ID,
   type Project,
 } from '@tandem/core';
+import { hasCurve } from '../features/inspector/curve';
 import { hasPicture, isFilm, lookTargets } from './looks';
 
 interface Row {
@@ -63,6 +64,11 @@ export const ROWS = {
     section: 'speed',
     has: (c) => (c.type === 'video' || c.type === 'audio') && !c.freeze,
     without: 'Select a video or a sound to change its speed.',
+  },
+  curve: {
+    section: 'curve',
+    has: hasCurve,
+    without: 'Select a clip that has two keyframes, to shape the way from one to the other.',
   },
   volume: {
     section: 'audio',

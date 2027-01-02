@@ -136,7 +136,8 @@ describe('a device that is full', () => {
     await tick(16_000);
     expect(stored()).toEqual(['as well', 'before', 'lost']);
     expect(storage.kept).toBe('saved');
-    expect(told).toEqual(['saved', 'failed', 'saved']);
+    // For a moment it looks for something that can be given up for it.
+    expect(told).toEqual(['saved', 'saving', 'failed', 'saved']);
     say(doc, 'after');
     await tick();
     expect(stored()).toEqual(['after', 'as well', 'before', 'lost']);

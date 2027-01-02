@@ -30,6 +30,7 @@ export type DialogId =
   | 'profile'
   | 'attributes'
   | 'captions'
+  | 'record'
   | null;
 
 /** What `Paste attributes…` can be told to paste, each part by itself, in the order it lists them. */
@@ -206,6 +207,8 @@ export interface UIState {
   /** Frame position of the active snap, for the indicator line. */
   snapLine: number | null;
   dialog: DialogId;
+  /** The card of the export dialog that was asked for by name: it is the one chosen as the dialog opens. */
+  exportCard: 'audio' | 'gif' | null;
   showSafeAreas: boolean;
   showGrid: boolean;
   showStats: boolean;
@@ -242,6 +245,8 @@ export interface UIState {
   revealEffects: ID[];
   /** The row of the inspector that was asked for by name (see `rows.ts`); it clears it once it has looked. */
   revealRow: RowName | null;
+  /** The property whose curve the inspector shows, by its group (`groupOf`). Null for all that start together. */
+  curveOf: string | null;
   /** What is searched for in the media pool, and the kind it is narrowed to. Another tab does not undo it. */
   poolSearch: string;
   poolKind: PoolKind;
@@ -510,6 +515,7 @@ export const useUI = create<UIState>((set, get) => ({
   pair: null,
   snapLine: null,
   dialog: null,
+  exportCard: null,
   showSafeAreas: false,
   showGrid: false,
   showStats: false,
@@ -528,6 +534,7 @@ export const useUI = create<UIState>((set, get) => ({
   revealComment: null,
   revealEffects: [],
   revealRow: null,
+  curveOf: null,
   poolSearch: '',
   poolKind: 'all',
   poolSelection: [],

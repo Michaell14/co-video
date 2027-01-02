@@ -129,7 +129,7 @@ test.describe('black in the picture', () => {
 
     // From the cards on by Tab: the place, its button, the next place, its button.
     await card(page, 'Audio only').focus();
-    for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
     const second = black(page).getByRole('button', { name: 'Close gap' }).nth(1);
     await expect(second).toBeFocused();
     await expect(second).toHaveAccessibleDescription('2 s between two clips');
@@ -589,7 +589,7 @@ test.describe('the cards', () => {
     await openExport(page);
     const names = page.locator('.exp__preset b');
     const lit = page.locator('.exp__preset[aria-pressed="true"] b');
-    await expect(names).toHaveText(['Match project', '4K master', 'Small file', 'Audio only']);
+    await expect(names).toHaveText(['Match project', '4K master', 'Small file', 'Audio only', 'GIF']);
     await expect(lit).toHaveText('Match project');
     // Anything that is changed below the cards is none of theirs any more, and set back it is.
     const quality = (name: string) => row(page, 'Quality').getByRole('button', { name });
@@ -601,7 +601,14 @@ test.describe('the cards', () => {
     await page.evaluate(() =>
       (window as any).tandem.session.store.commit([{ op: 'settings', patch: { width: 3840, height: 2160 } }]),
     );
-    await expect(names).toHaveText(['Match project', 'Web 1080p', '4K master', 'Small file', 'Audio only']);
+    await expect(names).toHaveText([
+      'Match project',
+      'Web 1080p',
+      '4K master',
+      'Small file',
+      'Audio only',
+      'GIF',
+    ]);
     await card(page, 'Web 1080p').click();
     await expect(row(page, 'Resolution')).toHaveText('1920×1080');
     await card(page, '4K master').click();

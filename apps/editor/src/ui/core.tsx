@@ -1854,6 +1854,8 @@ export interface SelectOption<T extends string | number> {
   label: string;
   group?: string;
   style?: CSSProperties;
+  /** Why it cannot be chosen now. It keeps its place in the list. */
+  off?: string | false | null;
 }
 
 export interface OptionSearch<T extends string | number> {
@@ -2060,6 +2062,12 @@ export function Select<T extends string | number>({
                     aria-selected={o.value === value}
                     className="menu-item"
                     onClick={() => pick(o.value)}
+                    {...(o.off && {
+                      ...tip(o.off, undefined, 'right', { why: true, now: true }),
+                      'aria-disabled': true,
+                      'aria-description': o.off,
+                      onClick: undefined,
+                    })}
                   >
                     <span className="menu-item__check">{o.value === value && <Check />}</span>
                     <span className="menu-item__label" style={o.style}>

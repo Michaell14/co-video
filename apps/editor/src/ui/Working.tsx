@@ -1,5 +1,5 @@
 /** Work that takes a while: what is done, how far it is, and "Stop" (`state/working.ts`). */
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useWorkElsewhere, type Work } from '../state/working';
 import { Button, ToastLayer } from './core';
 import { handFocus } from './layers';
@@ -59,16 +59,24 @@ export function Working({ work }: { work: Work }) {
   );
 }
 
-/** The notices, with one that stays for work whose panel is not open. */
-export function Notices() {
+/**
+ * The notices, with one that stays for work whose panel is not open. `also` is another that stays, for as
+ * long as it is given.
+ */
+export function Notices({ also }: { also?: ReactNode }) {
   const work = useWorkElsewhere();
   return (
     <ToastLayer
       staying={
-        work && (
-          <div className="toast toast--working">
-            <Working work={work} />
-          </div>
+        (work || also) && (
+          <>
+            {work && (
+              <div className="toast toast--working">
+                <Working work={work} />
+              </div>
+            )}
+            {also}
+          </>
         )
       }
     />

@@ -130,7 +130,8 @@ import { shortcutOf, spaceOperates } from '../../state/shortcuts';
 import { areSoundAlone } from '../../state/soundAlone';
 import { lettingGo } from '../../state/takenAway';
 import { useUI } from '../../state/ui';
-import { whyNoEdit } from '../../state/why';
+import { TWO_KEYFRAMES, whyNoEdit } from '../../state/why';
+import { groupAtMark, hasCurve } from '../inspector/curve';
 import { cx, isMac, openContextMenu, tip, toast, type MenuEntry } from '../../ui/core';
 import { CARRIED_BELOW, insideRect, onDrop, refuseDrop, useDrag, type DragPayload } from '../../ui/dnd';
 import { bringFocus } from '../../ui/focus';
@@ -2618,6 +2619,18 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           const t = Number(mark.dataset.t);
           openContextMenu(e, [
             { label: 'Go to keyframe', onSelect: () => cmd.seek((store().clips[id]?.start ?? 0) + t, false) },
+            editEntry(refused())({
+              label: 'Shape the curve…',
+              off: !(store().clips[id] && hasCurve(store().clips[id])) && TWO_KEYFRAMES,
+              onSelect: () => {
+                const c = store().clips[id];
+                if (!c) return;
+                cmd.seek(c.start + t, false);
+                if (!ui().selection.includes(id)) ui().select([id]);
+                ui().set({ curveOf: groupAtMark(c, t) });
+                cmd.showRow('curve');
+              },
+            }),
             editEntry(refused())({
               label: 'Delete keyframe',
               danger: true,

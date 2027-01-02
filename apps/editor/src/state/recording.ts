@@ -18,6 +18,7 @@ import {
   Recording,
   rescueRecording,
   withRecording,
+  writeBeside,
   type CaptureAsk,
   type CaptureKind,
   type CaptureNow,
@@ -25,10 +26,14 @@ import {
   type Recorded,
 } from '@tandem/engine';
 import { guardLeaving } from '../session/leaving';
+import { moves } from '../session/moves';
+import { makeRoom } from '../session/roomHere';
 import { mayNot, not, sentences, type Worked, type WorkHost } from './works';
 
 /** What is needed of the open project. A `Session` is one. */
 export interface RecordingHost extends WorkHost {
+  /** The id of the project. */
+  readonly id?: ID;
   /** The project was left, and takes nothing any more. */
   readonly left?: boolean;
   importFiles(files: File[], options: { step: OpenStep }): Promise<Asset[]>;
@@ -44,6 +49,8 @@ export const NAMES: Record<CaptureKind, string> = {
   microphone: 'Microphone',
   computerSound: 'Computer sound',
 };
+
+const STAYS = 'The recording stays on this device.';
 
 /** What came of a recording. */
 export interface KeptRecording extends Worked {
@@ -94,12 +101,14 @@ async function taken(
     return { ...not(sentences(...recorded.said)), assets: [], stays: false };
   }
   const no = mayNot(s);
-  if (no || s.left) return stays(sentences(...recorded.said, no, 'The recording stays on this device.'));
+  // Whoever may only watch is not asked about it here, but in the next project that they may edit.
+  if (no) return stays(sentences(...recorded.said, no, STAYS, 'A project you may edit offers it to you.'));
+  if (s.left) return stays(sentences(...recorded.said, STAYS));
   const step = s.store.openStep();
   const files = named(s, recorded);
   const assets = await s.importFiles(files, { step });
   // Left while its files were read: what the project was given since then is not kept.
-  if (s.left) return stays(sentences(...recorded.said, 'The recording stays on this device.'));
+  if (s.left) return stays(sentences(...recorded.said, STAYS));
   const parts = recorded.files.flatMap(({ kind }, i): RecordedAsset[] => {
     const asset = assets.find((a) => a.name === files[i].name);
     return asset ? [{ kind, asset }] : [];
@@ -139,6 +148,32 @@ async function taken(
   };
 }
 
+/** Where a recording was begun: written down beside it, for whoever finds it after a crash. */
+export interface BegunIn {
+  project: ID;
+  /** What the project was called then. */
+  name: string;
+  seq: ID;
+  frame: number;
+}
+
+/** Where a recording that was left behind was begun, as far as that is known. A project that was shared since has another id. */
+export function begunIn({ beside }: Pick<LeftBehind, 'beside'>): BegunIn | null {
+  const { project, name, seq, frame } = (beside ?? {}) as Partial<Record<keyof BegunIn, unknown>>;
+  return typeof project === 'string' &&
+    typeof name === 'string' &&
+    typeof seq === 'string' &&
+    Number.isInteger(frame) &&
+    (frame as number) >= 0
+    ? { project: moves.to(project) ?? project, name, seq, frame: frame as number }
+    : null;
+}
+
+/** So many seconds before the device is full something else on it is given up for the recording. */
+const ROOM_SOON = 90;
+/** And so many after that the next thing, should that not have been enough. */
+const ROOM_AGAIN = 5;
+
 /** A recording into the open project. */
 export interface RecordingHere {
   /** What runs: its pictures to be shown, what is recorded and what is `missing`. */
@@ -156,6 +191,8 @@ export interface RecordingTold {
   onNow?: (now: CaptureNow) => void;
   /** Something went away while the rest is recorded on. `said` is to be shown. */
   onGone?: (kind: CaptureKind, said: string) => void;
+  /** It ended by itself, and its files are on their way into the project. */
+  onOver?: () => void;
 }
 
 /**
@@ -171,7 +208,7 @@ export async function openRecording(
   if (no) return { said: no };
   let recording: Recording;
   try {
-    recording = await Recording.open(ask);
+    recording = await Recording.open({ ...ask, makeRoom });
   } catch (err) {
     if (err instanceof CaptureRefused) return { said: err.message };
     console.warn('Recording:', err);
@@ -190,9 +227,18 @@ export async function openRecording(
         done(k);
         return k;
       }));
-  recording.onNow = told.onNow ?? null;
+  let madeRoomAt = -Infinity;
+  recording.onNow = (now) => {
+    told.onNow?.(now);
+    if (now.left === null || now.left > ROOM_SOON || now.seconds - madeRoomAt < ROOM_AGAIN) return;
+    madeRoomAt = now.seconds;
+    void makeRoom().then((made) => made && recording.roomMade());
+  };
   recording.onGone = told.onGone ?? null;
-  recording.onEnd = (recorded) => void keep(recorded);
+  recording.onEnd = (recorded) => {
+    told.onOver?.();
+    void keep(recorded);
+  };
   return {
     recording,
     kept,
@@ -202,6 +248,11 @@ export async function openRecording(
       at = { seq: s.store.looking(), frame };
       leave = guardLeaving(() => 'recording');
       recording.begin();
+      const { name } = s.store.root().settings;
+      if (s.id)
+        void writeBeside(recording.id, { project: s.id, name, ...at } satisfies BegunIn).catch(
+          (err: unknown) => console.warn('Recording:', err),
+        );
     },
     stop: async () => ending ?? keep(await recording.stop()),
     async cancel() {
@@ -217,11 +268,11 @@ export async function openRecording(
 /** The recordings that are on this device and in no project, the newest first. */
 export const recordingsLeft = (): Promise<LeftBehind[]> => leftBehind().catch(() => []);
 
-/** Take one of them into the project, at `at` or only into the library. */
+/** Take one of them into the project, at `at` or only into the library. `seq` is a timeline other than the open one. */
 export async function bringBack(
   s: RecordingHost,
   id: string,
-  at: { frame: number } | null,
+  at: { frame: number; seq?: ID } | null,
   options: { signal?: AbortSignal; onProgress?: (share: number) => void } = {},
 ): Promise<KeptRecording> {
   const seq = s.store.looking();
@@ -240,7 +291,7 @@ export async function bringBack(
           : 'The recording could not be read. Try again.',
     );
   }
-  return keepRecording(s, recorded, at && { seq, frame: at.frame });
+  return keepRecording(s, recorded, at && { seq, ...at });
 }
 
 /** Throw one of them away for good. */

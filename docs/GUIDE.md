@@ -131,6 +131,51 @@ The menu at the top left has **Guide**, a short version of this page, and **Keyb
 **Back to projects** in that menu leads to the first page. All your projects are there. Press one to
 open it. The three dots in its corner are the menu of the project.
 
+### Something that moves
+
+1. Select a clip, go to where the movement is to begin, and press the small diamond beside a number in the
+   inspector: Position X, say.
+2. Go to where it is to end and give the number its new value. That is the second keyframe.
+3. Open **Curve** at the foot of the inspector. It shows the way from the one to the other: time from left
+   to right, the way from bottom to top. Press a ready-made curve, or drag the two handles. A flat
+   beginning starts softly, a flat end stops softly.
+
+The curve is that of the two keyframes the playhead stands between. Press a keyframe on the clip in the
+timeline to see the way that begins there.
+
+### Record your screen or yourself
+
+1. Put the green line where the recording is to go. Press **Record…** beside **Import media**. Once there are
+   files in the library, it is the small ring beside the **+**.
+2. Switch on what you want: the screen, the sound of the computer, your camera, your microphone. Press
+   **Start**. The browser asks which screen, window or tab it may show, and whether it may use the camera and
+   the microphone.
+3. It counts from 3 to 1, and then it records. Go to the window you want to show. In the title of the
+   Tandem tab you see how long it has been running.
+4. Come back to Tandem and press **Stop**. The recording lies on the timeline, each part in a clip of its
+   own. Your camera is small, in a corner of the screen: drag it in the picture to another place.
+
+A long recording needs room: an hour of a large screen can take 3 GB, and for a moment twice that. If the
+browser or the computer goes down meanwhile, open the project again: a line at the top offers what was
+recorded until then. This works in Chrome and Edge on a computer.
+
+### More than a film
+
+**Only the sound**, for a podcast or to send a song: press **Export** and choose the card **Audio
+only**. You get an M4A, which is small and plays on every phone. Some browsers can't make one. Yours
+says so and gives you a WAV, which is large and plays everywhere.
+
+**A GIF**, a short moving picture without sound that plays over and over in a chat: press **Export** and
+choose the card **GIF**. It holds 30 seconds at most. For a part of your film, put the green line where
+it begins and press <kbd>I</kbd>, then where it ends and press <kbd>O</kbd>, and press **Export** after
+that. The window says how large the file will be. If that is too much for your chat, choose a smaller
+**Size** or a shorter part.
+
+**Chapters for YouTube**: put the green line where a chapter begins and press <kbd>M</kbd>. A little
+flag stands there now: double-click it and write a name. When all are there, press **Export** and then
+**Copy as chapters**, and paste them into the description of your video on YouTube. It wants three
+chapters at least, and ten seconds for each.
+
 ## Edit with friends
 
 Your friends open the project from your computer. For that, your computer runs a small program while
@@ -398,6 +443,16 @@ on your disk. So:
 The address in the command window is another kind of key. It lets a browser store projects on your
 computer. It is for your own browser, so do not send it to anyone. If you did, start sharing once
 with `--new-key` ([how to add an option](#options)): the old one then ends.
+
+### Bring back a project you deleted
+
+A project that you never shared is not gone when you delete it. Press **Back to projects** and go to the
+foot of the page. **Deleted projects** keeps it for 30 days. Press **Bring back**, and it is among your
+projects again with everything in it. **Delete for good…** empties its place on your disk at once.
+
+- When your computer runs out of room, the oldest of them are deleted for good first. A notice says
+  which.
+- A shared project does not go there. What you delete of it is deleted at once.
 
 ### Make room on the disk
 

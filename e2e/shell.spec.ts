@@ -1719,20 +1719,14 @@ test.describe('home screen', () => {
     await expect(page.getByLabel('Project name')).toHaveValue('Holiday 2026');
     expect(await clipTypes(page)).toEqual(['audio', 'text']);
 
-    // Delete asks first, and says no when told no.
+    // Deleting asks nothing: the project can be brought back (e2e/bin.spec.ts).
     await goHome(page);
     await expect(page.locator('.pcard')).toHaveCount(2);
-    await answer(
-      page,
-      () => menu(page, 'Holiday 2026 copy', 'Delete from this device…'),
-      'Delete project',
-      false,
-    );
-    await expect(page.locator('.pcard')).toHaveCount(2);
-    await answer(page, () => menu(page, 'Holiday 2026 copy', 'Delete from this device…'), 'Delete project');
+    await menu(page, 'Holiday 2026 copy', 'Delete');
     await expect(page.locator('.pcard')).toHaveCount(1);
     await expect(card(page, 'Holiday 2026')).toHaveCount(1);
-    expect((await registry(page)).map((p) => p.id)).toEqual([source]);
+    const entries = (await registry(page)) as { id: string; binnedAt?: number }[];
+    expect(entries.filter((p) => !p.binnedAt).map((p) => p.id)).toEqual([source]);
   });
 
   test('a link the server has withdrawn is forgotten, so the project opens quietly next time', async ({

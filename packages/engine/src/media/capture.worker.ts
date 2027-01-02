@@ -15,9 +15,15 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         ? writer.record(data.record)
         : 'begin' in data
           ? writer.begin()
-          : 'end' in data
-            ? writer.end('asked')
-            : mend(data.mend, tell);
+          : 'roomMade' in data
+            ? writer.lookForRoom(true)
+            : 'ended' in data
+              ? writer.ended(data.ended)
+              : 'end' in data
+                ? writer.end('asked')
+                : 'letGo' in data
+                  ? writer.letGo()
+                  : mend(data.mend, tell);
     work.catch((err: unknown) => tell({ failed: err instanceof Error ? err.message : String(err) }));
   };
 }

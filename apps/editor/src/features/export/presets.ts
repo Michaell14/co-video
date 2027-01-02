@@ -8,6 +8,8 @@
  */
 import type { CodecSupport, ExportContainer, ExportDynamicRange, ExportSettings } from '@tandem/engine';
 
+import type { GifSide } from './gif';
+
 export type Quality = 'low' | 'medium' | 'high' | 'max';
 export type VideoCodec = ExportSettings['videoCodec'];
 export type AudioCodec = ExportSettings['audioCodec'];
@@ -25,6 +27,8 @@ export interface Draft {
   range: 'all' | 'inout';
   dynamicRange: ExportDynamicRange;
   hardware: ExportSettings['hardwareAcceleration'];
+  /** The longer side of a GIF. */
+  gifSide: GifSide;
 }
 
 /** What a card is made for. */
@@ -133,7 +137,24 @@ export function presetsFor(p: Subject, can: CodecSupport | null = null): Preset[
         dynamicRange: 'pq',
       },
     });
-  all.push({ id: 'audio', label: 'Audio only', hint: 'Uncompressed WAV', sets: { container: 'wav' } });
+  // Small enough to send, where this browser can make one: a WAV is ten megabytes a minute.
+  all.push(
+    !can || can.audio.includes('aac')
+      ? {
+          id: 'audio',
+          label: 'Audio only',
+          hint: 'M4A, plays everywhere',
+          sets: { container: 'm4a', audioCodec: 'aac', audioKbps: 192 },
+        }
+      : { id: 'audio', label: 'Audio only', hint: 'Uncompressed WAV', sets: { container: 'wav' } },
+  );
+
+  all.push({
+    id: 'gif',
+    label: 'GIF',
+    hint: 'Short, without sound',
+    sets: { container: 'gif', gifSide: 480 },
+  });
 
   const out: Preset[] = [];
   for (const preset of all) {

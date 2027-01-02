@@ -253,6 +253,9 @@
 .exp__blackfoot > :empty {
   position: absolute;
 }
+.exp__acts {
+  margin-top: 8px;
+}
 .exp__blackall {
   margin-left: auto;
 }

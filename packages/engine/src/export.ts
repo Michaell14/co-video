@@ -20,6 +20,7 @@ import {
   MkvOutputFormat,
   MovOutputFormat,
   Mp4OutputFormat,
+  OggOutputFormat,
   Output,
   StreamTarget,
   VideoSample,
@@ -56,13 +57,16 @@ import {
 import { AudioRuns, hasAudibleAudio, renderAudioChunk, type AudioProblem } from './audio/graph';
 import { Mastering } from './audio/mastered';
 import { SpeechFinder } from './audio/speech';
+import { GIF_SECONDS, GifMaker, gifClock, gifLooks } from './gif/maker';
 import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { Patience } from './media/patience';
 import { SourceManager, type SourceFault, type SourceProblem } from './media/sources';
 import { pageTurn } from './turn';
 
-export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'wav';
+export type ExportContainer = 'mp4' | 'mov' | 'webm' | 'mkv' | 'gif' | SoundContainer;
+/** The files that hold the sound alone. */
+export type SoundContainer = 'm4a' | 'opus' | 'wav';
 export type ExportDynamicRange = 'sdr' | 'pq' | 'hlg';
 
 export interface ExportSettings {
@@ -96,6 +100,11 @@ export interface ExportProgress {
    * track goes down for that: how far that is, from 0 to 1. Not set at any other time.
    */
   listening?: number;
+  /**
+   * While it is `preparing` and first looks through the film for the colours of a GIF: how far that
+   * is, from 0 to 1. Not set at any other time.
+   */
+  colours?: number;
   /** How far the export is, out of `totalFrames`. Without picture: the frames whose sound is mixed. */
   frame: number;
   totalFrames: number;
@@ -198,7 +207,8 @@ function assertContext(compositor: Compositor): void {
   }
 }
 
-export function outputFormatFor(container: ExportContainer): OutputFormat {
+/** How mediabunny writes a file of this kind. A GIF is not one of its own: that is made in `gif/`. */
+export function outputFormatFor(container: Exclude<ExportContainer, 'gif'>): OutputFormat {
   switch (container) {
     case 'mov':
       return new MovOutputFormat({ fastStart: false });
@@ -206,6 +216,11 @@ export function outputFormatFor(container: ExportContainer): OutputFormat {
       return new WebMOutputFormat();
     case 'mkv':
       return new MkvOutputFormat();
+    case 'm4a':
+      // Small enough to be held until its end, and it plays on a website as soon as it begins to come.
+      return new Mp4OutputFormat({ fastStart: 'in-memory' });
+    case 'opus':
+      return new OggOutputFormat();
     case 'wav':
       return new WavOutputFormat();
     default:
@@ -218,8 +233,30 @@ export const CONTAINER_LABELS: Record<ExportContainer, string> = {
   mov: 'QuickTime (MOV)',
   webm: 'WebM',
   mkv: 'Matroska (MKV)',
-  wav: 'WAV (audio only)',
+  gif: 'GIF',
+  m4a: 'M4A',
+  opus: 'Opus',
+  wav: 'WAV',
 };
+
+/** What each file of the sound alone is written with, and what such a file is called by its type. */
+const SOUND_FILES: Record<SoundContainer, { codec: AudioCodec; type: string }> = {
+  m4a: { codec: 'aac', type: 'audio/mp4' },
+  opus: { codec: 'opus', type: 'audio/ogg' },
+  wav: { codec: 'pcm-s16', type: 'audio/wav' },
+};
+
+/** Whether a file of this kind has the sound alone in it. */
+export const isSoundFile = (container: ExportContainer): container is SoundContainer =>
+  container in SOUND_FILES;
+
+/** The type of a finished file, as a browser asks for it where the file is to be put. */
+export const fileTypeOf = (container: ExportContainer): string =>
+  isSoundFile(container)
+    ? SOUND_FILES[container].type
+    : container === 'gif'
+      ? 'image/gif'
+      : outputFormatFor(container).mimeType;
 
 export const VIDEO_CODEC_LABELS: Record<string, string> = {
   avc: 'H.264 (AVC)',
@@ -388,9 +425,11 @@ export async function probeEncoders(
   height: number,
   hdr: boolean,
 ): Promise<CodecSupport> {
+  // It needs none: the pictures are written here, and there is no sound.
+  if (container === 'gif') return { video: [], audio: [] };
   const format = outputFormatFor(container);
   const video: VideoCodec[] = [];
-  for (const codec of format.getSupportedVideoCodecs()) {
+  for (const codec of isSoundFile(container) ? [] : format.getSupportedVideoCodecs()) {
     if (codec === 'prores') continue;
     if (hdr && (codec === 'avc' || codec === 'vp8')) continue;
     try {
@@ -401,7 +440,9 @@ export async function probeEncoders(
     }
   }
   const audio: AudioCodec[] = [];
-  for (const codec of format.getSupportedAudioCodecs()) {
+  // A file of the sound alone goes by its name: an M4A with anything but AAC in it plays hardly anywhere.
+  const sounds = isSoundFile(container) ? [SOUND_FILES[container].codec] : format.getSupportedAudioCodecs();
+  for (const codec of sounds) {
     if (!['aac', 'opus', 'flac', 'pcm-s16', 'pcm-s24', 'pcm-f32', 'mp3', 'vorbis'].includes(codec)) continue;
     try {
       if (await canEncodeAudio(codec, { numberOfChannels: 2, sampleRate: 48000 })) audio.push(codec);
@@ -572,8 +613,9 @@ function exportScope(project: Project, settings: ExportSettings) {
     startFrame,
     Math.min(settings.range?.out ?? sequenceEnd(project), sequenceEnd(project)),
   );
-  const audioOnly = settings.container === 'wav' || !settings.includeVideo;
-  const wantAudio = settings.includeAudio && (audioOnly || hasAudibleAudio(project));
+  const audioOnly = isSoundFile(settings.container) || !settings.includeVideo;
+  const wantAudio =
+    settings.includeAudio && settings.container !== 'gif' && (audioOnly || hasAudibleAudio(project));
   return { startFrame, endFrame, audioOnly, wantAudio };
 }
 
@@ -983,11 +1025,17 @@ export async function exportProject(
   const totalFrames = Math.max(1, Math.round(durationSec * outFps));
 
   if (audioOnly && !wantAudio) throw new Error('Nothing to export: enable video or audio.');
-  const hdr = settings.dynamicRange !== 'sdr' && isHdrMode(project.settings.colorMode) && !audioOnly;
+  const gif = settings.container === 'gif';
+  // A frame more is allowed, for a rate that does not come to whole seconds.
+  if (gif && durationSec > GIF_SECONDS + 1 / projFps)
+    throw new Error(`A GIF is ${GIF_SECONDS} seconds long at most.`);
+  const hdr = settings.dynamicRange !== 'sdr' && isHdrMode(project.settings.colorMode) && !audioOnly && !gif;
 
-  const format = outputFormatFor(settings.container);
-  let target: StreamTarget | BufferTarget;
-  if (handle.writable) {
+  const format = settings.container === 'gif' ? null : outputFormatFor(settings.container);
+  let target: StreamTarget | BufferTarget | null = null;
+  if (!format) {
+    // The GIF is made in memory, and written in one piece at the end.
+  } else if (handle.writable) {
     const fsWritable = handle.writable;
     target = new StreamTarget(
       new WritableStream({
@@ -996,7 +1044,8 @@ export async function exportProject(
       { chunked: true, chunkSize: 8 * 1024 * 1024 },
     );
   } else target = new BufferTarget();
-  const output = new Output({ format, target });
+  const output = format && target ? new Output({ format, target }) : null;
+  const maker = gif ? new GifMaker() : null;
 
   // ── picture ─────────────────────────────────────────────────────────────
   const library = new MediaLibrary(resolver, new Patience(), handle.withoutServer ?? false);
@@ -1011,6 +1060,9 @@ export async function exportProject(
     compositor.setSize(settings.width, settings.height);
     sources = new SourceManager(compositor.glx, library);
     sources.sequential = true;
+  }
+  if (compositor && output) {
+    const { canvas } = compositor;
     const encoding = videoEncoding({ ...settings, dynamicRange: hdr ? settings.dynamicRange : 'sdr' });
     const config = {
       codec: encoding.codec,
@@ -1029,17 +1081,22 @@ export async function exportProject(
 
   // ── sound ───────────────────────────────────────────────────────────────
   let audioSource: AudioBufferSource | null = null;
-  if (wantAudio) {
+  if (wantAudio && output) {
+    const codec = isSoundFile(settings.container)
+      ? SOUND_FILES[settings.container].codec
+      : settings.audioCodec;
     audioSource = new AudioBufferSource(
-      settings.container === 'wav'
-        ? { codec: 'pcm-s16' }
-        : { codec: settings.audioCodec, bitrate: Math.round(settings.audioBitrate) },
+      codec === 'pcm-s16' ? { codec } : { codec, bitrate: Math.round(settings.audioBitrate) },
     );
     output.addAudioTrack(audioSource);
   }
 
   const t0 = performance.now();
-  const report = (phase: ExportProgress['phase'], frame: number, listening?: number) => {
+  const report = (
+    phase: ExportProgress['phase'],
+    frame: number,
+    first: Pick<ExportProgress, 'listening' | 'colours'> = {},
+  ) => {
     if (!onProgress) return;
     const elapsed = (performance.now() - t0) / 1000;
     const speed = frame > 0 ? frame / Math.max(elapsed, 1e-3) : 0;
@@ -1050,7 +1107,7 @@ export async function exportProject(
       speed,
       etaSeconds: speed > 0 ? (totalFrames - frame) / speed : 0,
       elapsedSeconds: elapsed,
-      ...(listening !== undefined && { listening }),
+      ...first,
     });
   };
 
@@ -1141,7 +1198,7 @@ export async function exportProject(
     const files = wantAudio ? speechFiles(project) : [];
     const noisy = wantAudio ? clearVoiceFiles(project) : [];
     if (files.every((id) => speech.known(id)) && noisy.every((id) => speech.knownPrint(id))) return;
-    const tell = () => report('preparing', 0, speech.progress());
+    const tell = () => report('preparing', 0, { listening: speech.progress() });
     const off = speech.subscribe(tell);
     try {
       for (let ids = Array.from(new Set([...files, ...noisy])); ids.length;) {
@@ -1165,19 +1222,52 @@ export async function exportProject(
     }
   };
 
+  /** The project frame on screen at an output time. */
+  const frameAt = (t: number): number =>
+    startFrame + Math.min(endFrame - startFrame - 1, Math.floor(t * projFps + 1e-6));
+
+  /**
+   * The colours of a GIF are chosen for all of it, from pictures out of the whole film. What a file
+   * is without is not told of here: the export comes to the same places again.
+   */
+  const lookAtColours = async (gifs: GifMaker, on: Compositor) => {
+    const looking = new SourceManager(on.glx, library);
+    looking.sequential = true;
+    try {
+      const looks = gifLooks(totalFrames);
+      for (const [k, i] of looks.entries()) {
+        report('preparing', 0, { colours: k / looks.length });
+        const desc = resolveFrame(project, frameAt(i / outFps));
+        await looking.prepare(project, desc, true, settings.width, settings.height);
+        check();
+        on.render(project, desc, looking, { skipPresent: true });
+        const pixels = on.readPixels();
+        assertContext(on);
+        await gifs.look(pixels);
+        looking.releaseUnused();
+        looking.collect();
+        await pageTurn();
+        check();
+      }
+      await gifs.begin(settings.width, settings.height);
+    } finally {
+      looking.dispose();
+    }
+  };
+
   try {
     report('preparing', 0);
     await listen();
-    await output.start();
+    await output?.start();
     check();
+    if (maker && compositor) await lookAtColours(maker, compositor);
 
     if (compositor && sources) {
       const frameDur = 1 / outFps;
       for (let i = 0; i < totalFrames; i++) {
         check();
         const t = i * frameDur;
-        // The project frame on screen at this output time.
-        const frame = startFrame + Math.min(endFrame - startFrame - 1, Math.floor(t * projFps + 1e-6));
+        const frame = frameAt(t);
         const desc = resolveFrame(project, frame);
         const p0 = performance.now();
         let problems: SourceProblem[];
@@ -1194,12 +1284,15 @@ export async function exportProject(
         const p1 = performance.now();
         compositor.render(project, desc, sources, {
           output: hdr ? (settings.dynamicRange as 'pq' | 'hlg') : 'display',
-          skipPresent: hdr,
+          skipPresent: hdr || gif,
         });
         const p2 = performance.now();
         timings.decode += (p1 - p0) / 1000;
         timings.render += (p2 - p1) / 1000;
-        if (canvasSource) await canvasSource.add(t, frameDur);
+        if (maker) {
+          const pixels = compositor.readPixels();
+          await maker.add(pixels, gifClock(i + 1, outFps) - gifClock(i, outFps));
+        } else if (canvasSource) await canvasSource.add(t, frameDur);
         else if (sampleSource) {
           const data = compositor.readYuv10(settings.dynamicRange as 'pq' | 'hlg');
           const sample = new VideoSample(data.buffer as ArrayBuffer, {
@@ -1234,14 +1327,18 @@ export async function exportProject(
     await pumpAudio(durationSec, true);
     check();
     report('finalizing', totalFrames);
-    await output.finalize();
-    const mimeType = await output.getMimeType().catch(() => format.mimeType);
+    const pictures = (await maker?.end()) ?? null;
+    await output?.finalize();
+    const written = fileTypeOf(settings.container);
+    const mimeType = (await output?.getMimeType().catch(() => null)) ?? written;
     // Flushing the encoders and writing the end of the file takes its time, and a cancel that
     // came in meanwhile is one like any other: nothing has been handed over yet. From this look
     // on nothing is awaited but the closing of a picked file, so no later cancel goes unseen
     // while it could still be honoured.
     check();
     if (handle.writable) {
+      if (pictures) await handle.writable.write(pictures);
+      check();
       // What was written so far went to the side; closing is what puts it in the place that was
       // picked, and that can neither be stopped half-way nor be taken back.
       report('saving', totalFrames);
@@ -1249,11 +1346,11 @@ export async function exportProject(
     }
     report('done', totalFrames);
 
-    const buffer = target instanceof BufferTarget ? target.buffer : null;
+    const buffer = target instanceof BufferTarget ? target.buffer : handle.writable ? null : pictures;
     return {
-      blob: buffer ? new Blob([buffer], { type: format.mimeType }) : null,
+      blob: buffer ? new Blob([buffer], { type: written }) : null,
       mimeType,
-      extension: format.fileExtension,
+      extension: !format || isSoundFile(settings.container) ? `.${settings.container}` : format.fileExtension,
       frames: audioOnly ? 0 : totalFrames,
       seconds: (performance.now() - t0) / 1000,
       timings,
@@ -1261,10 +1358,11 @@ export async function exportProject(
     };
   } catch (err) {
     // A finalised output has let go of its encoders and has nothing left to cancel.
-    if (output.state !== 'finalized') await output.cancel().catch(() => {});
+    if (output && output.state !== 'finalized') await output.cancel().catch(() => {});
     if (handle.writable) await handle.writable.abort().catch(() => {});
     throw err;
   } finally {
+    maker?.close();
     audioRuns.dispose();
     speech.dispose();
     sources?.dispose();

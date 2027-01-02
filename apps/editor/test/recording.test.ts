@@ -133,7 +133,9 @@ describe('a recording that is over', () => {
     const viewer = host('viewer');
     const no = await keepRecording(viewer, recorded(), null);
     expect(no).toMatchObject({ done: false, stays: true });
-    expect(no.said).toMatch(/The recording stays on this device\.$/);
+    expect(no.said).toMatch(
+      /The recording stays on this device\. A project you may edit offers it to you\.$/,
+    );
     expect(viewer.files).toEqual([]);
     expect(forgotten).toEqual([]);
     // Nothing is kept of nothing.

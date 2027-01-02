@@ -66,8 +66,8 @@ function useLookAnyway(): [boolean, () => void] {
 
 /** Whether a phone has something to show there: what somebody has sent it a link to, or has been here before. */
 function opensOnPhone(route: Route): boolean {
-  if (route.screen === 'project') return !!route.token || !!registry.get(route.projectId);
-  return route.screen === 'home' && registry.list().length > 0;
+  if (route.screen === 'project') return !!route.token || registry.has(route.projectId);
+  return route.screen === 'home' && registry.list().length + registry.bin().length > 0;
 }
 
 /**

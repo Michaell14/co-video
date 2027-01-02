@@ -236,6 +236,52 @@ test('a window that changes its size is whole in the first size, and a screen th
   near(r.last[1], [255, 0, 0]);
 });
 
+test('a screen on which nothing has moved since it was shared is seen from the beginning', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    rec.share(640, 360, (g: CanvasRenderingContext2D) => {
+      g.fillStyle = '#0f0';
+      g.fillRect(0, 0, 640, 360);
+      return false;
+    });
+    await rec.wait(500);
+    const it = await lab.engine.Recording.open({ screen: true, microphone: true });
+    it.begin();
+    await rec.wait(2500);
+    const { files, said } = await rec.about(await it.stop());
+    const seen = files[0].kind === 'screen' && rec.dot(await rec.frame(files[0].asset, 1), 320, 180);
+    return { kinds: files.map((f: any) => f.kind), said, seen, seconds: files[0].asset.duration };
+  });
+  expect(r.kinds).toEqual(['screen', 'microphone']);
+  expect(r.said).toEqual([]);
+  expect(r.seconds).toBeGreaterThan(2.3);
+  expect(r.seen[0]).toBeLessThan(40);
+  expect(r.seen[1]).toBeGreaterThan(200);
+});
+
+test('a recording is no slide show because the browser has lost a frame of the screen before', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    // It gives a page two at a time. One that was never closed is one that never comes back.
+    const [track] = (await navigator.mediaDevices.getDisplayMedia({ video: true })).getVideoTracks();
+    const frames = new (window as any).MediaStreamTrackProcessor({ track }).readable.getReader();
+    (window as any).neverClosed = (await frames.read()).value;
+    track.stop();
+    await rec.wait(300);
+    const it = await lab.engine.Recording.open({ screen: true });
+    it.begin();
+    await rec.wait(3000);
+    return rec.about(await it.stop());
+  });
+  expect(r.files).toHaveLength(1);
+  // The made-up screen gives twenty a second. One that stands still is written once a second.
+  expect(r.files[0].asset.fps).toBeGreaterThan(10);
+});
+
 test('a camera that is pulled out ends its own file, and the end of the sharing ends the recording', async ({
   page,
 }) => {
@@ -302,6 +348,42 @@ test('a screen that is not shared any more before it was begun leaves nothing', 
   });
   expect(r.left).toEqual([]);
   expect(r.again).toEqual([]);
+});
+
+test('what goes while the browser is still asking for the rest is not recorded without a word', async ({
+  page,
+}) => {
+  const r = await page.evaluate(async () => {
+    const { lab, rec } = window as any;
+    const { Recording } = lab.engine;
+    const devices = navigator.mediaDevices;
+    const real = devices.getUserMedia.bind(devices);
+    const { stream } = rec.share(320, 180, () => true);
+    // Somebody ends the sharing, and is asked for the microphone meanwhile.
+    devices.getUserMedia = async (c: any) => {
+      const got = await real(c);
+      stream.getVideoTracks()[0].stop();
+      return got;
+    };
+    const screen = await Recording.open({ screen: true, microphone: true }).then(
+      () => 'opened',
+      (e: Error) => e.message,
+    );
+    rec.share(320, 180, () => true);
+    devices.getUserMedia = async (c: any) => {
+      const got = await real(c);
+      got.getAudioTracks()[0].stop();
+      return got;
+    };
+    const it = await Recording.open({ screen: true, microphone: true });
+    const { missing, kinds } = it;
+    await it.cancel();
+    return { screen, missing, kinds, left: await lab.engine.leftBehind() };
+  });
+  expect(r.screen).toBe('The screen is not shared any more, so nothing was recorded.');
+  expect(r.missing).toEqual([{ kind: 'microphone', said: 'The microphone is not there any more.' }]);
+  expect(r.kinds).toEqual(['screen']);
+  expect(r.left).toEqual([]);
 });
 
 test('a browser that crashes costs seconds, and the rest is found again', async ({ page, context }) => {
@@ -531,6 +613,59 @@ test('a device that gets full ends the recording and keeps it', async ({ page, c
   ]);
   expect(r.files).toHaveLength(2);
   for (const f of r.files) expect(f.asset.duration).toBeGreaterThan(2.4);
+});
+
+test('room that is made for it counts, before it begins and while it runs', async ({ page }) => {
+  const asked = await page.evaluate(async () => {
+    const { Recording } = (window as any).lab.engine;
+    let usage = 9e8;
+    navigator.storage.estimate = async () => ({ quota: 1e9, usage });
+    const missing: number[] = [];
+    const makeRoom = (made: boolean) => async (n: number) => {
+      missing.push(n);
+      if (made) usage -= n;
+      return made;
+    };
+    const open = (made: boolean) =>
+      Recording.open({ microphone: true, makeRoom: makeRoom(made) }).then(
+        (it: any) => it.cancel().then(() => 'opened'),
+        (e: Error) => e.name,
+      );
+    const out = [await open(false), await open(true), await open(true)];
+    delete (navigator.storage as any).estimate;
+    return { out, missing };
+  });
+  // The last one found the room that was made for the one before.
+  expect(asked.out).toEqual(['CaptureRefused', 'opened', 'opened']);
+  expect(asked.missing).toEqual([250 * 2 ** 20 - 1e8, 250 * 2 ** 20 - 1e8]);
+
+  await page.evaluate(async () => {
+    const it = await (window as any).lab.engine.Recording.open({ microphone: true });
+    it.onNow = (now: any) => ((window as any).left = now.left);
+    (window as any).it = it;
+    it.begin();
+  });
+  // Chromium says the same of every device, so what it says is made up, where it is asked.
+  const worker = page.workers().find((w) => w.url().includes('capture'))!;
+  const free = (mb: number) =>
+    worker.evaluate(
+      (quota) => {
+        navigator.storage.estimate = async () => ({ quota, usage: 0 });
+      },
+      mb * 2 ** 20,
+    );
+  const left = () => page.evaluate(() => (window as any).left as number | null);
+  await expect.poll(left).toBeGreaterThan(20_000);
+  await free(600);
+  await expect.poll(left).toBeLessThan(10_000);
+  const before = (await left())!;
+  // That there is more all at once is not believed: others delete and write as well.
+  await free(6000);
+  await page.waitForTimeout(3000);
+  expect(await left()).toBeLessThan(before * 1.5);
+  await page.evaluate(() => (window as any).it.roomMade());
+  await expect.poll(left).toBeGreaterThan(before * 5);
+  await page.evaluate(() => (window as any).it.cancel());
 });
 
 test('whoever refuses is told so, and what else there is can be recorded', async ({ page }) => {

@@ -84,6 +84,8 @@ const LEFT_OUT = new Set([
   'toggle-proxies',
   'sample',
   'export',
+  'export-audio',
+  'export-gif',
   'share',
   'save-file',
   'open-file',
@@ -93,6 +95,9 @@ const LEFT_OUT = new Set([
   'export-edl',
   'versions',
   'project-settings',
+  'record',
+  // Leads to the home screen.
+  'deleted-projects',
 ]);
 
 /** The steps that may change a timeline other than the open one, or the open one's place in the project. */
@@ -408,7 +413,7 @@ async function begin(seen: Seen, run: (action: Action, before: Seen) => Promise<
 }
 
 /** The commands that edit and are left out of a walk, which someone who may not edit can still ask for. */
-const EDITS_LEFT_OUT = ['add-text', 'normalize-14', 'normalize-16', 'normalize-23'];
+const EDITS_LEFT_OUT = ['add-text', 'normalize-14', 'normalize-16', 'normalize-23', 'record'];
 
 /**
  * The catalogue and a walk by someone who may not edit: every command with every clip of the main

@@ -217,7 +217,8 @@ export interface SessionMeta {
   unread: 'unread' | 'empty' | null;
   /**
    * The project was deleted from this device in another tab, and is not on a server either. This
-   * tab holds what there was of it until the person has said what is to become of that.
+   * tab holds what there was of it until the person has said what is to become of that. It may be in
+   * the bin: `registry.binned` says so.
    */
   offDevice: boolean;
   /**
@@ -486,7 +487,7 @@ export class Session {
    * The project left the project list while this session had it open: another tab deleted it
    * from this device. Its databases and its media go once this session lets go of them, and it
    * writes nothing to either any more. A shared project goes on without them; see `meta.offDevice`
-   * for one that is not.
+   * for one that is not. One in the bin keeps both, and gets what this session had not stored yet.
    */
   private offDevice = false;
   /** This session has said that whoever deletes the project's files may. */
@@ -1005,9 +1006,10 @@ export class Session {
 
     // Published in another tab while this one was still opening it.
     if (this.followMove()) return;
-    // Deleted from this device, and there only for as long as a tab has it open: this one is
-    // to ask as that tab does, and not to put it back on the list by opening it.
-    if (!entry && !this.hasLink && !this.store.isEmpty() && deletions.has(this.id)) {
+    // Deleted from this device, and there only for as long as a tab has it open, or in the bin: this
+    // one is to ask as that tab does, and not to put it back on the list by opening it.
+    const isDeleted = deletions.has(this.id) || registry.binned(this.id) !== undefined;
+    if (!entry && !this.hasLink && !this.store.isEmpty() && isDeleted) {
       this.offDevice = true;
       this.askWhetherToKeep();
     }
@@ -1860,10 +1862,26 @@ export class Session {
    * they are for as long as this tab holds on to them.
    */
   private askWhetherToKeep(): void {
-    void this.device?.rest();
-    void this.finishTake();
+    const taken = this.finishTake();
+    void (this.isBinned ? this.finishInBin(taken) : this.device?.rest());
     this.hush();
     this.setMeta({ offDevice: true, leftDevice: false });
+  }
+
+  /** The project is in the bin: it was deleted, and everything of it stays on this device for a while. */
+  private get isBinned(): boolean {
+    return this.offDevice && registry.binned(this.id) !== undefined;
+  }
+
+  /**
+   * What this tab has of a project that is in the bin now, and is not stored yet, is to be there when
+   * it is brought back. Where the device does not take it, that is tried for as long as this tab is there.
+   */
+  private async finishInBin(taken: Promise<void> | null): Promise<void> {
+    const { device } = this;
+    await taken;
+    await this.importsSettled();
+    if (await device?.finish()) await device?.rest();
   }
 
   /**
@@ -1876,10 +1894,12 @@ export class Session {
     this.setMeta({ offDevice: false });
     // On the list first: whoever is waiting to delete its files leaves them alone then.
     this.listed = true;
+    registry.takeOutOfBin(this.id);
     this.flushRegistry();
     if (this.hasLetGo) this.letGo = holdOpen(this.id);
     this.hasLetGo = false;
     this.device?.leave();
+    void this.device?.rest();
     this.openDevice();
     this.media.returnToDevice();
     this.followTabs(true);
@@ -2403,7 +2423,8 @@ export class Session {
     // What is under way comes to its end. Until then the files of the project are in use, and other
     // tabs hear of what becomes of it.
     const { device } = this;
-    const storing = this.offDevice || this.moved ? device?.rest() : this.storeTheLast(matters);
+    const gone = this.moved !== null || (this.offDevice && !this.isBinned);
+    const storing = gone ? device?.rest() : this.storeTheLast(matters);
     const media = [this.media.savesSettled(), this.media.stopProxies()];
     void Promise.allSettled([this.carrying, storing, ...media]).then(async () => {
       await device?.rest();

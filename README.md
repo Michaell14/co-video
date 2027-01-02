@@ -183,6 +183,14 @@ at the same time.
   parameter — with linear, hold, ease-in, ease-out or ease-in-out interpolation chosen per keyframe.
   The keyframes of a selected clip are marked on it in the timeline, where they can be dragged, and
   `[` and `]` step from one to the next
+- **The curve between two keyframes** is a small graph at the foot of the inspector while something in
+  the selected clip moves: two handles to drag, six ready-made curves (Linear, Hold, Ease in, Ease out,
+  Ease in-out, and Overshoot, which goes a little too far and comes back) and the four numbers of the
+  curve to type. It shows the stretch the playhead is on, and a press on a keyframe in the timeline goes
+  there. What starts at the same moment takes a curve over together, or one property alone that you
+  choose by its name. Several selected clips take it over at once, and “Use for all” gives it to every
+  keyframe. The arrow keys move a handle by a hundredth, or by a tenth with Shift, and Escape gives up a
+  drag
 - A clip's name, start and duration can be typed in the inspector: as timecode, as frames, as
   seconds (`2.5s`), or relative to where it is (`+12`, `-12`)
 - Speed changes from 5 % to 10 000 %, reverse playback and freeze frames
@@ -262,6 +270,12 @@ at the same time.
   Apple's HEIC format, camera raw, AVI, Windows Media and the like are called what they are. The
   message stays until you close it. When you leave the project while files are still read, it comes on the
   page you are on by then, and names the project
+- **Record** the screen, your camera, a microphone and the sound of the computer, together or one alone,
+  beside “Import” in the library: each comes as a file and a clip of its own, in step with the others, and
+  a camera lies small in the corner of the screen it was recorded with. A bar shows the time and how loud you
+  are, and says when nothing is heard, when something was unplugged and when the computer cannot keep up. It
+  is written to the device as it comes: what a crash cuts off is offered the next time the editor opens, and
+  lacks its last few seconds. In Chrome and Edge on a computer
 - SVG drawings are drawn as large as they are seen, and stay sharp when they are enlarged
 - A source monitor that shows and sounds a file exactly as the timeline will, frame by frame at the
   file's own rate, with a line to drag through it and in / out marks. The keys and the buttons under
@@ -314,9 +328,10 @@ at the same time.
   sample for sample, in the same place
 - Projects save to a portable `.tandem` file. Opening one makes a new project, from the home screen
   or the editor; replacing the open project with one is a separate command that asks first
-- The home screen renames, duplicates and deletes the projects on your device. The owner of a
-  shared project can also delete it for everyone there: the server then holds nothing of it and
-  every link to it stops working
+- The home screen renames, duplicates and deletes the projects on your device. One that is only on
+  this device goes to “Deleted projects” at the foot of the home screen: for 30 days you can bring it
+  back whole, or delete it for good. The owner of a shared project can also delete it for everyone
+  there: the server then holds nothing of it and every link to it stops working
 - Search by the words you have: “slow motion”, “black bars”, “brighter” or “blur face” find what
   does it, in the library, the command palette, the shortcuts and the typefaces, with a slip of the
   hand in them too
@@ -488,7 +503,19 @@ at the same time.
 
 ### Export
 
-- H.264, HEVC, VP9 and AV1 into MP4, MOV, WebM or MKV; WAV for audio; PNG stills
+- H.264, HEVC, VP9 and AV1 into MP4, MOV, WebM or MKV; PNG stills
+- The sound alone as M4A (AAC), Opus or WAV, from the card “Audio only” or by typing “mp3” into the
+  command palette. The card gives an M4A where the browser can write AAC and a WAV where it can't, as
+  in Chrome on Linux; a format this browser can't make is greyed in the list and says why. There is no
+  MP3, because browsers don't make one
+- A **GIF** of up to 30 seconds, 320, 480 or 640 on the longer side, with 15 frames a second. It is made
+  here, in a worker: 255 colours chosen from the whole film, a pattern that stands still for what lies
+  between them, and in each picture only what has changed. The dialog says how large the file will be,
+  after making a few short pieces of it to find out
+- The markers as **chapters** for the description of a video on YouTube, from the menu of the ruler, the
+  palette or the export dialog, where they count from the beginning of the part that is exported. The
+  first is put at 0:00; that YouTube wants three of them and ten seconds for each is said where it is
+  not so
 - Captions as `.srt`, and the cut itself as a CMX 3600 **EDL** for conforming in Resolve, Premiere
   or Avid
 - Any resolution up to the encoder's limit (8K where the hardware allows) and any frame rate up to
@@ -496,7 +523,7 @@ at the same time.
   rendered, in 10 bits for an HDR export, and says what it would take instead of failing after the
   file has been named
 - Presets for what is wanted most: the project as it is, the web, a 4K master, a small file to share
-  (720p, H.264 in MP4) and the sound alone. A size counts by the shorter side, so that an upright
+  (720p, H.264 in MP4), the sound alone and a GIF. A size counts by the shorter side, so that an upright
   film in 1080p is 1080 wide. Two presets that would give the same file are shown as one. Where the
   browser cannot write AAC or H.264, the dialog says what the file gets instead, and which browser
   to use for one that plays everywhere
@@ -531,6 +558,8 @@ at the same time.
   One with a part that cannot be read, because the disk or the card has a bad place, goes on being used
   here. After the third attempt at the same place it is no longer copied nor uploaded: a notice says so
   and offers to replace the file or to try again, and the others see on whose computer it is stuck
+- Deleted projects take up room until they go. When something you make does not fit on the device any
+  more, the oldest of them are deleted for good to let it, no more than it takes, and a notice names them
 - A duplicated project, or one opened from a project file, brings its media along as far as the device
   has room, and says how many files did not fit
 - Closing or reloading the page asks first while something is not saved, or is being imported,
@@ -1037,7 +1066,8 @@ Three ideas carry most of the weight:
   device. Such a version says of a `.tandem` file with compound clips that it is no project file.
   Do not take a server back to such a version: its editor opens the project, shows compound clips as
   empty clips and offers to restore or discard what is inside, as clips that have lost their track.
-- Keyframes ease by preset; there is no curve editor with bezier handles.
+- A curve is that of two keyframes. No graph shows all the keyframes of a property in one line, and the
+  points of a speed ramp have no handles.
 - No multicam, no motion tracking, no AI features. Not yet.
 - The browser words the question it asks before a page is closed, and asks it only on a page you have
   clicked or typed on. Browsers on phones often close a page without asking.
@@ -1065,7 +1095,8 @@ Three ideas carry most of the weight:
 - Whose comment is whose is kept by the editor, not by the server, which knows roles and not
   people: anyone with a comment link and a client of their own can rewrite or delete other people's
   comments.
-- Deleting is final. The owner of a shared project can delete it for everyone from its card on the
+- Deleting a shared project is final, and “Deleted projects” never holds one, neither one you share nor
+  one somebody shared with you. The owner of a shared project can delete it for everyone from its card on the
   home screen or from the editor's menu (“Delete for everyone…”; from the editor the project is left
   first and its card asks): the server then holds nothing of it, every link to it stops working, and
   people who had it open keep what was on their device as a local project that is no longer shared.

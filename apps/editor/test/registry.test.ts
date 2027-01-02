@@ -169,6 +169,22 @@ describe('the project list', () => {
   });
 });
 
+describe('a list that does not fit', () => {
+  it('gives up the posters of what is in the bin before those of what is on it', async () => {
+    const { registry } = await load();
+    registry.upsert({ id: 'here', thumb: poster(1000) });
+    registry.upsert({ id: 'gone', thumb: poster(1000) });
+    registry.putIntoBin('gone');
+    storage.quota = 2000;
+    registry.upsert({ id: 'here', name: 'Renamed' });
+    expect(registry.saved()).toBe(true);
+    expect(stored().map((p) => [p.name, p.thumb?.length ?? 0])).toEqual([
+      ['Renamed', poster(1000).length],
+      ['Untitled project', 0],
+    ]);
+  });
+});
+
 describe('what another tab wrote a moment ago', () => {
   const theirs = { id: 'c', name: 'Theirs', token: tokenFor('owner') };
 

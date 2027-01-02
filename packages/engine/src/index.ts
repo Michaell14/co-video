@@ -36,6 +36,7 @@ export * from './audio/sound';
 export * from './audio/recorder';
 export * from './player';
 export * from './export';
+export { GIF_RATE, GIF_SECONDS, measureGif, type GifFilm } from './gif/maker';
 export * from './gl/shaders';
 export { FilmLost, type FilmFault } from './media/film';
 export { watch, WatchingStopped, type WatchOptions } from './media/watching';
@@ -56,6 +57,7 @@ export {
   forgetRecording,
   leftBehind,
   withRecording,
+  writeBeside,
   type CaptureKind,
   type LeftBehind,
 } from './media/captureStore';
