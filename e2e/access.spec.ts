@@ -777,6 +777,16 @@ for (const colorScheme of ['dark', 'light'] as const)
         return [content, outlineStyle, position];
       }),
     ).toEqual(['""', 'solid', 'absolute']);
+    // A drawing is in the colour of the words, and on the ground they have.
+    await page.getByRole('button', { name: 'Arrange & Move' }).click();
+    const drawing = page.locator('.way__screen').first();
+    const colours = (el: Element) => {
+      const { color, backgroundColor } = getComputedStyle(el);
+      return [color, backgroundColor];
+    };
+    expect(await drawing.evaluate(colours)).toEqual(
+      await page.locator('[data-part="column"]').evaluate(colours),
+    );
     // Clips too narrow for an element are painted, with the same edge around them.
     await select(page, null);
     const zoomed = await tandem(page, (t) => t.ui.getState().ppf);
