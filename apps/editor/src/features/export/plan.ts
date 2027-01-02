@@ -1,5 +1,5 @@
 /** Decisions of the export dialog that need no browser to make, so they can be tested without one. */
-import { clipLabel, isCompound, type ID, type Project } from '@tandem/core';
+import { clipLabel, closedOff, isCompound, type ID, type Project } from '@tandem/core';
 import { describeProblem, type ExportWarning } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
 import type { MissingPart } from '../timeline/missingParts';
@@ -50,8 +50,8 @@ export const comingNotice =
     const asset = project.assets[w.assetId];
     if (!from || !asset) return null;
     return exported
-      ? `${from.who} was still uploading “${asset.name}”, so it is missing from the export.`
-      : `${from.who} is uploading “${asset.name}” (${from.percent}%). Wait for it, or export without it.`;
+      ? `${closedOff(from.who)} was still uploading “${asset.name}”, so it is missing from the export.`
+      : `${closedOff(from.who)} is uploading “${asset.name}” (${from.percent}%). Wait for it, or export without it.`;
   };
 
 /** What is said of a file that an export waits for: how far it is, or that nobody is sending it now. */
@@ -59,7 +59,7 @@ export function awaitedNotice(project: Project, arriving: ReadonlyMap<ID, Arriva
   const name = `“${project.assets[id]?.name ?? 'A file'}”`;
   const from = arriving.get(id);
   return from
-    ? `${from.who} is uploading ${name} (${from.percent}%).`
+    ? `${closedOff(from.who)} is uploading ${name} (${from.percent}%).`
     : `${name} is not here yet, and nobody is sending it at the moment.`;
 }
 

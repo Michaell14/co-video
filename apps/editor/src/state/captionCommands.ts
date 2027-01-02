@@ -14,6 +14,7 @@ import {
   type Clip,
   type ID,
   type Project,
+  type Steps,
 } from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
@@ -46,6 +47,7 @@ import {
 } from './textCaptions';
 import { useUI } from './ui';
 import { NO_SOUND } from './why';
+import { inPieces, soon } from './pieces';
 import { work } from './working';
 
 const ui = () => useUI.getState();
@@ -63,16 +65,17 @@ const isHeard = (s: Session, tracks: readonly ID[]): boolean =>
   talkFiles(s.store.get(), { tracks }).every((id) => s.speech.known(id) !== null || s.speech.unheard(id));
 
 /**
- * Have the voice listened to where it is not known yet, and then do `then`. Null when it was given up or
- * something else is going on: nothing was done then. Where the tracks were `guessed` and nobody is heard on
- * them, the others are listened to as well, and `then` is given the one somebody is heard on.
+ * Have the voice listened to where it is not known yet, and then do `then`, which is called `after` while it
+ * goes on. Null when it was given up or something else is going on: nothing was done then. Where the tracks
+ * were `guessed` and nobody is heard on them, the others are listened to as well, and `then` is given the one
+ * somebody is heard on.
  */
 async function heardFirst<T>(
   s: Session,
   name: string,
   tracks: readonly ID[],
-  then: (tracks: readonly ID[]) => T,
-  guessed = false,
+  then: (tracks: readonly ID[]) => Steps<T>,
+  { after = name, guessed = false }: { after?: string; guessed?: boolean } = {},
 ): Promise<T | null> {
   const files = talkFiles(s.store.get(), { tracks });
   let done: T | null = null;
@@ -86,11 +89,8 @@ async function heardFirst<T>(
         const likely = voiceTracks(s).filter((t) => t.likely);
         if (likely.length) voices = likely.map(({ id }) => id);
       }
-      tell(null);
-      // The page stands still for a second or two over a text of an hour: first it is to say why.
-      await new Promise((go) => setTimeout(go, 50));
-      signal.throwIfAborted();
-      return then(voices);
+      tell(null, after);
+      return inPieces(then(voices), signal, tell);
     });
   } catch (err) {
     console.error(err);
@@ -127,7 +127,7 @@ export async function makeCaptions(request: CaptionRequest, guessed = false): Pr
     'Making the captions…',
     request.tracks,
     (tracks) => captionsFromText(s, { ...request, tracks: (voices = tracks) }, step),
-    guessed,
+    { guessed },
   );
   if (!made || currentSession() !== s) return;
   if (!made.done) {
@@ -240,6 +240,9 @@ export function hearCaption(): void {
   s.player.play();
 }
 
+/** What is going on while the captions behind one that was put somewhere get their places. */
+const LINING_UP = 'Lining up the captions…';
+
 const before = (s: Session, at: number): number =>
   Math.max(0, Math.round(at - BEFORE * fpsOf(s.store.get().settings)));
 
@@ -264,13 +267,14 @@ export async function captionBegins(id?: ID): Promise<void> {
   const caption: Clip = c;
   const tracks = voicesFor(s, caption.trackId);
   const step = s.store.openStep();
-  const move = (): CaptionsDone => {
-    const { track, certain } = bar();
+  const move = (): Steps<CaptionsDone> => {
     const to = playing && rate > 0 ? pressedAt(s, tracks, at, rate) : at;
-    const known = track === caption.trackId ? certain : [];
-    return moveCaption(s, caption.id, to, { tracks, certain: known, step });
+    const certain = (): Iterable<ID> => (bar().track === caption.trackId ? bar().certain : []);
+    return moveCaption(s, caption.id, to, { tracks, certain, step });
   };
-  const got = isHeard(s, tracks) ? move() : await heardFirst(s, 'Listening…', tracks, move);
+  const got = isHeard(s, tracks)
+    ? await soon(s, LINING_UP, move())
+    : await heardFirst(s, 'Listening…', tracks, move, { after: LINING_UP });
   if (!got || currentSession() !== s) return;
   if (!got.done) {
     say(got.said);
@@ -285,6 +289,11 @@ export async function captionBegins(id?: ID): Promise<void> {
 
 const SLOW = 0.5;
 const rateOf = ({ slow }: Pick<Tapping, 'slow'>): number => (slow ? SLOW : 1);
+
+/** There is only the voice to be listened to. */
+function* nothingMore(): Steps<true> {
+  return true;
+}
 
 /** The first caption that is tapped: `id`, else the selected one, else the one that is seen or comes next, else the first. */
 function tapsFrom(p: Project, id?: ID): Clip | null {
@@ -316,7 +325,7 @@ export async function tapCaptions(id?: ID): Promise<void> {
   const { trackId, start } = first;
   const tracks = voicesFor(s, trackId);
   // A press goes to where somebody begins to speak, if that is near. So the voice has to be known.
-  if (!isHeard(s, tracks) && !(await heardFirst(s, 'Listening…', tracks, () => true))) return;
+  if (!isHeard(s, tracks) && !(await heardFirst(s, 'Listening…', tracks, nothingMore))) return;
   if (currentSession() !== s || !s.player) return;
   sitWith(s, trackId, tracks);
   const along = tapAlong(s, { track: trackId, tracks, frame: start });
@@ -372,7 +381,7 @@ export function tapSlowly(slow: boolean): void {
 }
 
 /** Put the captions where they were tapped. */
-export function finishTapping(): void {
+export async function finishTapping(): Promise<void> {
   const on = now();
   if (!on) return;
   const { s, tapping } = on;
@@ -386,9 +395,19 @@ export function finishTapping(): void {
   }
   s.player!.pause();
   const step = s.store.openStep();
-  const got = tapping.along.finish(step);
+  const { track } = bar();
+  // For as long as it takes there is nothing to tap. Once it is stopped nothing of it is lost.
+  useCaptionBar.setState({ mode: null, tapping: null });
+  const got = await soon(s, LINING_UP, tapping.along.finish(step));
+  if (currentSession() !== s || bar().track !== track) return;
+  // Somebody may have begun to tap anew in the meantime.
+  const free = !bar().tapping;
+  if (!got) {
+    if (free) useCaptionBar.setState({ mode: 'tap', tapping });
+    return;
+  }
   if (got.done) keepStep(s, { step, put: tapping.along.put(), clips: got.clips, unsure: got.unsure });
-  endTapping(s.store.get());
+  if (free) endTapping(s.store.get());
   if (!got.done) {
     say(got.said);
     return;

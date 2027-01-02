@@ -8,7 +8,15 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { MAIN, hasKeyframes, isCompound, pictureFrame, resolveFrame, sequenceOf } from '@tandem/core';
+import {
+  MAIN,
+  closedOff,
+  hasKeyframes,
+  isCompound,
+  pictureFrame,
+  resolveFrame,
+  sequenceOf,
+} from '@tandem/core';
 import {
   captionEdge,
   fontEpoch,
@@ -636,7 +644,7 @@ function PeerCursors() {
                 strokeLinejoin="round"
               />
             </svg>
-            <span>{p.user.name}</span>
+            <span dir="auto">{p.user.name}</span>
           </div>
         ) : null,
       )}
@@ -666,10 +674,10 @@ function FollowSync() {
     <div className="following" data-waiting={!peer} style={{ ['--c' as string]: user.color }}>
       <span className="following__who" role={peer ? undefined : 'status'}>
         {peer
-          ? `Following ${user.name}`
+          ? `Following ${closedOff(user.name)}`
           : followed.offline
-            ? `Following ${user.name} once you are connected`
-            : `${user.name} is reconnecting…`}
+            ? `Following ${closedOff(user.name)} once you are connected`
+            : `${closedOff(user.name)} is reconnecting…`}
       </span>
       {place && <span className="following__place">{inside(place)}</span>}
       <button onClick={() => useUI.getState().set({ following: null })} aria-label="Stop following">

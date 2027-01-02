@@ -103,7 +103,7 @@ test('in the menu of a title, for the ones that are selected, and it says what i
   await page.getByRole('menuitemradio', { name: 'Light up' }).click();
   expect(await styles(page)).toEqual(['light', 'light', 'light']);
   await expect(
-    toast(page, 'Each word lights up as it is said, in 3 titles. The words are timed by their length'),
+    toast(page, 'Each word lights up as it is said, in 3 captions. The words are timed by their length'),
   ).toBeVisible();
   // Several selected: these, and no others.
   await select(page, ['title', ids[0]]);
@@ -112,6 +112,7 @@ test('in the menu of a title, for the ones that are selected, and it says what i
   await page.getByRole('menuitemradio', { name: 'Boxed' }).click();
   expect(await styles(page)).toEqual(['box', 'light', 'light']);
   expect((await root(page)).clips.title.text!.spoken.style).toBe('box');
+  await expect(toast(page, 'Each word gets a box as it is said, in 1 caption and 1 title.')).toBeVisible();
   // Back as it was, a title keeps no colour of its own.
   await words('title');
   await page.getByRole('menuitemradio', { name: 'Together' }).click();

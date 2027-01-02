@@ -677,7 +677,9 @@ function Shared({ host }: { host: boolean }) {
             <span className="avatar avatar--sm" style={{ background: meta.user.color }}>
               {initials(meta.user.name)}
             </span>
-            <span>{meta.user.name} (you)</span>
+            <span>
+              <bdi>{meta.user.name}</bdi> (you)
+            </span>
             <span className="badge">{roleLabel(meta.role)}</span>
           </div>
           {peers.map((p) => (
@@ -685,7 +687,7 @@ function Shared({ host }: { host: boolean }) {
               <span className="avatar avatar--sm" style={{ background: p.user.color }}>
                 {initials(p.user.name)}
               </span>
-              <span>{p.user.name}</span>
+              <span dir="auto">{p.user.name}</span>
               <span className="badge">{roleLabel(p.role)}</span>
             </div>
           ))}

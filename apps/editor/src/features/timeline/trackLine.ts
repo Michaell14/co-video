@@ -3,7 +3,7 @@
  * does to the track's volume. The grammar is that of the level line of a clip (`levelLine.ts`), with
  * the points of the track in place of the clip's keyframes, and it runs through the gaps as well.
  */
-import { clamp, fpsOf, trackLabel, type Project, type Track, type TrackKey } from '@tandem/core';
+import { calledTrack, clamp, fpsOf, type Project, type Track, type TrackKey } from '@tandem/core';
 import { pointAt, volumeAt, withPoint } from '../../state/trackPoints';
 import {
   LEVEL_CEILING,
@@ -181,7 +181,7 @@ function room(all: readonly TrackKey[], t: number, later: number, fps: number): 
 export function lineLost(p: Project, hold: LineHold): string | null {
   const track = p.tracks[hold.trackId];
   if (!track) return 'That track is no longer there.';
-  if (track.locked) return `${track.name || trackLabel(p, track)} is locked now.`;
+  if (track.locked) return `${calledTrack(p, track)} is locked now.`;
   return linePatch(track, hold, fpsOf(p.settings)) ? null : 'Somebody else has just changed this line.';
 }
 

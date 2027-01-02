@@ -38,12 +38,15 @@ const START = 0.25;
 let read: [id: string, from: number | null][] = [];
 /** Called before each block that is read. */
 let onBlock: ((id: string) => void) | null = null;
+/** Files that open, and of whose sound nothing can be decoded. */
+const damaged = new Set<string>();
 let opened: Map<string, OpenMedia>;
 let library: MediaLibrary;
 
 beforeEach(() => {
   read = [];
   onBlock = null;
+  damaged.clear();
   opened = new Map();
   library = {
     patience: null,
@@ -64,9 +67,10 @@ beforeEach(() => {
     },
   } as unknown as MediaLibrary;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (this: Sound, from, to) {
+  vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (this: Sound, from, to, report) {
     read.push([this.assetId, from ?? null]);
     const x = FILES[this.assetId];
+    if (damaged.has(this.assetId)) return report({ lost: 'all', from: START, cause: 'EncodingError' });
     const size = 4096;
     for (
       let i = Math.max(0, Math.floor((((from ?? 0) - START) * RATE) / size) * size);
@@ -214,7 +218,15 @@ describe('the listening', () => {
     };
     expect(names(await alignFiles(library, ['third', 'second', 'first']))).toEqual({
       groups: [['third', 'first']],
-      unsure: { second: 'missing' },
+      unsure: { second: 'unreadable' },
+    });
+  });
+
+  it('tells a file that gives no sound because it is damaged from one that is silent', async () => {
+    damaged.add('second');
+    expect(names(await alignFiles(library, ['third', 'second', 'first', 'nothing']))).toEqual({
+      groups: [['third', 'first']],
+      unsure: { second: 'unreadable', nothing: 'silent' },
     });
   });
 
@@ -227,7 +239,7 @@ describe('the listening', () => {
       if (id === 'second' && ++blocks > (15 * RATE) / 4096) throw new Error('the disk is gone');
     };
     const { groups, unsure } = await alignFiles(library, ['second', 'third', 'first']);
-    expect(unsure.map(({ id, why }) => [id, why])).toEqual([['second', 'missing']]);
+    expect(unsure.map(({ id, why }) => [id, why])).toEqual([['second', 'unreadable']]);
     expect(groups).toEqual(whole.groups);
   });
 });
@@ -285,6 +297,11 @@ describe('finding the beats of a file', () => {
     expect(await findBeats(library, 'nothing')).toEqual({ beats: null, why: 'none' });
     expect(await findBeats(library, 'mute')).toEqual({ beats: null, why: 'silent' });
     expect(await findBeats(library, 'gone')).toEqual({ beats: null, why: 'missing' });
+    damaged.add('song');
+    expect(await findBeats(library, 'song')).toEqual({ beats: null, why: 'unreadable' });
+    // Also where it is on a server, and not on this device: it was to be had, and is what is broken.
+    opened.set('song', { ...opened.get('song')!, local: false });
+    expect(await findBeats(library, 'song')).toEqual({ beats: null, why: 'unreadable' });
   });
 
   it('is given up at once while the server with the file does not answer, and so is lining up', async () => {

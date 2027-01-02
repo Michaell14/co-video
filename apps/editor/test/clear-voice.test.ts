@@ -9,7 +9,7 @@ import {
   type ID,
   type Track,
 } from '@tandem/core';
-import type { NoisePrint } from '@tandem/engine';
+import type { NoisePrint, Unheard } from '@tandem/engine';
 import type { Session } from '../src/session/session';
 import { clearVoiceAt, hearNoise, setClearVoiceIn, type VoiceHost } from '../src/state/clearVoice';
 import { useUI } from '../src/state/ui';
@@ -78,12 +78,13 @@ const HARDLY = 1e-9;
 const DOWN = 'Turns down the steady noise in this clip.';
 
 function seat(role: 'editor' | 'viewer' = 'editor') {
-  const prints: Record<ID, NoisePrint | 'unheard'> = {};
+  const prints: Record<ID, NoisePrint | Unheard> = {};
   const told = new Set<() => void>();
   let part = 0;
   const speech: VoiceHost['speech'] = {
     knownPrint: (id) => (typeof prints[id] === 'object' ? prints[id] : null),
-    noiseUnheard: (id) => prints[id] === 'unheard',
+    whyNoiseUnheard: (id) => (typeof prints[id] === 'string' ? prints[id] : null),
+    noiseLeft: () => false,
     ready: async (_, signal, noisy = []) => {
       for (const id of noisy) {
         await Promise.resolve();
@@ -120,6 +121,8 @@ describe('Clear voice on a clip', () => {
       strength: 0,
       pieces: [],
       says: null,
+      unknown: ['talk'],
+      left: false,
       refused: null,
     });
     expect(setClearVoiceIn(s, ['shot'], 50.4)).toEqual({ done: true, said: 'Clear voice is at 50.' });
@@ -203,8 +206,16 @@ describe('what Clear voice says it does', () => {
     expect(says('two', 'three')).toBe(DOWN);
     expect(says('one', 'two')).toMatch(/^The noise is not the same in all of these clips\. Select one/);
     expect(says('song1')).toBe('There is no noise to take out of this clip.');
-    s.prints.song = 'unheard';
-    expect(says('song1')).toBe('“song.mp4” cannot be listened to, so its noise is not known.');
+    s.prints.song = 'unreadable';
+    expect(says('song1')).toBe('“song.mp4” cannot be read, so its noise is not known.');
+    s.prints.song = 'undecodable';
+    expect(says('song1')).toMatch(/the sound of “song\.mp4”.*, so its noise is not known\.$/);
+    // One that is on its way is not listened to a second time either, until it is here.
+    s.prints.song = 'away';
+    expect(says('song1')).toBe(
+      '“song.mp4” is not here. Its noise is listened to as soon as the file is here.',
+    );
+    expect(clearVoiceAt(s, ['song1', 'one']).unknown).toEqual([]);
   });
 
   it('knows it once the noise has been listened to, and says how far that is', async () => {

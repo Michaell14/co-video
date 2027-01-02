@@ -6,13 +6,13 @@
 import {
   applyEdits,
   DEFAULT_DUCK,
+  calledTrack,
   duckingOnTrack,
   duckPress,
   nobodyOn,
   soundTracks,
   speechFiles,
   speechGuess,
-  trackLabel,
   tracksOf,
   type Clip,
   type DuckPress,
@@ -22,7 +22,7 @@ import {
   type Project,
   type Track,
 } from '@tandem/core';
-import type { SpeechFinder } from '@tandem/engine';
+import type { SpeechFinder, Unheard } from '@tandem/engine';
 import { listed } from '../ui/listed';
 import { areSoundAlone, carriesFilm } from './soundAlone';
 
@@ -38,7 +38,7 @@ const setSpeech = (id: ID, speech: boolean): Edit => ({ op: 'updateTrack', id, p
 
 /** Tracks in a sentence, each by its name or its place: `Music`, `A1 and A3`, `A1, A2 and Music`. */
 export function tracksSaid(p: Project, ids: readonly ID[]): string {
-  return listed(ids.map((id) => p.tracks[id].name || trackLabel(p, p.tracks[id])));
+  return listed(ids.map((id) => calledTrack(p, p.tracks[id])));
 }
 
 /** The other tracks that are ticked as those somebody speaks on. */
@@ -231,8 +231,8 @@ export type DuckNow =
   | { kind: 'untold' }
   /** The voices are being listened to; `part` of it is done. */
   | { kind: 'listening'; part: number }
-  /** Nothing is said on those tracks. `absent`: or it is not known yet, as a file of theirs is not here. */
-  | { kind: 'none'; absent: boolean }
+  /** Nothing is said on those tracks, or it is not known of a file of theirs, and why (`unheard`). */
+  | { kind: 'none'; unheard: Unheard | null }
   | { kind: 'dips'; times: number };
 
 /** How the track `trackId` goes down now. Asking has the voices listened to: only for one that does. */
@@ -242,8 +242,15 @@ export function duckNow(p: Project, trackId: ID, speech: SpeechFinder): DuckNow 
   if (files.some((id) => speech.of(id) === null)) return { kind: 'listening', part: speech.progress() };
   const times = duckingOnTrack(p, trackId, speech)?.dips.length ?? 0;
   if (times) return { kind: 'dips', times };
-  return { kind: 'none', absent: files.some((id) => speech.known(id) === null) };
+  const unheard = files.map((id) => speech.whyUnheard(id)).find((why) => why !== null) ?? null;
+  return { kind: 'none', unheard };
 }
+
+const VOICE_UNHEARD: Record<Unheard, string> = {
+  away: 'A file with a voice is not here yet',
+  unreadable: 'A file with a voice cannot be read',
+  undecodable: 'A file with a voice cannot be played here',
+};
 
 /** The same in words, as a sentence without its full stop. */
 export function duckNowSaid(now: DuckNow): string {
@@ -253,7 +260,7 @@ export function duckNowSaid(now: DuckNow): string {
     case 'listening':
       return `Listening to the voices… ${Math.round(now.part * 100)} %`;
     case 'none':
-      return now.absent ? 'A file with a voice is not here yet' : 'No speech found';
+      return now.unheard ? VOICE_UNHEARD[now.unheard] : 'No speech found';
     case 'dips':
       return `Goes down ${['', 'once', 'twice'][now.times] ?? `${now.times} times`}`;
   }
@@ -285,7 +292,7 @@ export function nobodyFound(p: Project, music: readonly ID[], voices: readonly I
   const still = music.filter((id) => {
     if (!ducks(p.tracks[id])) return false;
     const now = duckNow(p, id, speech);
-    return now.kind === 'none' && !now.absent;
+    return now.kind === 'none' && !now.unheard;
   });
   const on = voices.filter((id) => p.tracks[id]?.speech);
   if (!still.length || !on.length) return null;

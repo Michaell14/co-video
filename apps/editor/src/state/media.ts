@@ -1,5 +1,5 @@
 /** What the interface says about an asset's file, where more than one place has to say the same. */
-import type { Asset } from '@tandem/core';
+import { closedOff, type Asset } from '@tandem/core';
 import type { Arrival } from '../session/arriving';
 import type { MediaStatus } from '../session/mediaStore';
 
@@ -15,7 +15,7 @@ export function mediaAvailable(asset: Asset, status: Pick<MediaStatus, 'local'>,
 
 /** What is said of a file that somebody else is sending: it is on its way, and nothing is wrong. */
 export const arrivalNotice = ({ who, percent }: Arrival, file = 'this'): string =>
-  `${who} is uploading ${file}, ${percent}%`;
+  `${closedOff(who)} is uploading ${file}, ${percent}%`;
 
 /**
  * What is said of a file that is nowhere to be had. One that never got to the server is on the
@@ -37,8 +37,8 @@ export function offlineNotice(
     return `Media offline: its file can no longer be read${mayEdit ? '. Relink it in the library' : ''}`;
   const maker = asset.createdBy;
   if (asset.partUnread && !asset.uploaded)
-    return `Media offline: part of the file can’t be read ${maker ? `on ${maker}’s computer` : 'where it is'}${mayEdit ? '. Relink it with another copy' : ''}`;
+    return `Media offline: part of the file can’t be read ${maker ? `on ${closedOff(maker)}’s computer` : 'where it is'}${mayEdit ? '. Relink it with another copy' : ''}`;
   return here && maker && !asset.uploaded && !here.includes(maker)
-    ? `Media offline: waiting for ${maker}’s device to send it`
+    ? `Media offline: waiting for ${closedOff(maker)}’s device to send it`
     : `Media offline: not on ${places}`;
 }

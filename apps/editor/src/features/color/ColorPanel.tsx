@@ -22,6 +22,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import {
+  calledTrack,
   clipLabel,
   DEFAULT_GRADE,
   FLAT_CURVE,
@@ -29,7 +30,6 @@ import {
   INPUT_COLOR_SPACES,
   isCompound,
   resolveInputSpace,
-  trackLabel,
   type Clip,
   type CurvePoint,
   type Grade,
@@ -156,7 +156,7 @@ export function ColorPanel() {
   // control off it all the same.
   const trackName = useLiveSelect((p) => {
     const track = clip ? p.tracks[clip.trackId] : undefined;
-    return track ? track.name || trackLabel(p, track) : '';
+    return track ? calledTrack(p, track) : '';
   });
   const locked = !!clip && !ids.length;
   // A grade that is one of several is bypassed and reset with them, though it may have none itself.
@@ -330,7 +330,7 @@ function GradedChip({ now, readOnly }: { now: Graded; readOnly: boolean }) {
       {...tip(hint)}
     >
       <span className="color__called">
-        <span>{calledGraded(called, ids.length)}</span>
+        <span dir="auto">{calledGraded(called, ids.length)}</span>
         {notice && <small>{notice}</small>}
       </span>
       {ids.length > 1 && <span className="badge">{ids.length} clips</span>}
@@ -1297,7 +1297,7 @@ function LutTab({ grade, set, clip, ids, frozen }: TabProps & { clip: Clip; ids:
                 commit([{ op: 'updateAsset', id: asset.id, patch: { inputColorSpace } }]);
                 sayDone(
                   session,
-                  `${asset.name} is now interpreted as ${inputColorSpace === 'auto' ? INPUT_COLOR_SPACES[detected].label : INPUT_COLOR_SPACES[inputColorSpace].label}`,
+                  `“${asset.name}” is now interpreted as ${inputColorSpace === 'auto' ? INPUT_COLOR_SPACES[detected].label : INPUT_COLOR_SPACES[inputColorSpace].label}`,
                   'info',
                 );
               }}

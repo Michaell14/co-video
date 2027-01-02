@@ -12,6 +12,7 @@ import {
   FRAME_RATE_PRESETS,
   sameMarks,
   sequenceEnd,
+  speechFiles,
   type Fps,
   type ID,
   type MarkedRange,
@@ -27,6 +28,7 @@ import {
   GIF_SECONDS,
   hasAudibleAudio,
   isSoundFile,
+  leavesNoise,
   probeEncoders,
   suggestBitrate,
   VIDEO_CODEC_LABELS,
@@ -611,8 +613,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           if (progress.phase === 'saving') flushSync(show);
           else show();
         },
-        onWarning: (w) =>
-          setPhase((prev) => (prev.kind === 'running' ? { ...prev, warnings: [...prev.warnings, w] } : prev)),
+        onWarning: (w) => {
+          // Noise that is still there is no gap, and is only told of when all is done.
+          if (leavesNoise(w)) return;
+          setPhase((prev) => (prev.kind === 'running' ? { ...prev, warnings: [...prev.warnings, w] } : prev));
+        },
       });
       if (result.blob) downloadBlob(result.blob, name);
       console.info('[export] finished', {
@@ -756,6 +761,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     const p = phase.progress;
     // Music that goes down for a voice waits until it is known where somebody speaks, and Clear voice for its noise.
     const listening = p.phase === 'preparing' && p.listening !== undefined;
+    const forSpeech = listening && speechFiles(project).length > 0;
     // And a GIF until the colours it is made of are chosen.
     const colours = p.phase === 'preparing' && p.colours !== undefined;
     const part = listening
@@ -880,12 +886,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   }
 
   if (phase.kind === 'done') {
+    // Noise that is still there is no gap.
+    const gappy = phase.warnings.some((w) => !leavesNoise(w));
     return (
       <Dialog
-        title={phase.warnings.length ? 'Exported with gaps' : 'Export complete'}
+        title={gappy ? 'Exported with gaps' : 'Export complete'}
         onClose={close}
         icon={
-          phase.warnings.length ? (
+          gappy ? (
             <TriangleAlert size={18} style={{ color: 'var(--amber)' }} />
           ) : (
             <CircleCheck size={18} style={{ color: 'var(--accent)' }} />
@@ -921,7 +929,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <div className="callout callout--warn">
               <TriangleAlert />
               <div>
-                <b>The file was written, but not everything is in it.</b>
+                <b>
+                  {gappy
+                    ? 'The file was written, but not everything is in it.'
+                    : 'Everything is in the file, and some noise is still there.'}
+                </b>
                 <ProblemList
                   warnings={phase.warnings}
                   project={project}

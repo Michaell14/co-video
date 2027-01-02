@@ -11,6 +11,7 @@ import { putOffRecording, takeInRecording, throwAwayLeft } from '../../state/rec
 import { useWork } from '../../state/working';
 import { Button, IconButton } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
+import { said } from '../../ui/said';
 import './record.css';
 
 /** “27 December, 14:05”. */
@@ -37,7 +38,7 @@ export function LeftRecording({ recording }: { recording: LeftBehind }) {
       <CircleDot />
       <span>
         A recording from {when(begun)} was not saved.
-        {from && !here && ` It was made in “${registry.get(from.project)?.name ?? from.name}”.`}
+        {from && !here && said(` It was made in “${registry.get(from.project)?.name ?? from.name}”.`)}
       </span>
       <Button
         size="sm"

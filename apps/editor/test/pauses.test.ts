@@ -17,6 +17,7 @@ import {
   type Spans,
   type Track,
 } from '@tandem/core';
+import type { Unheard } from '@tandem/engine';
 import type { Session } from '../src/session/session';
 import { hearPauses, lasting, pausesIn, removePausesIn, type PauseHost } from '../src/state/pauses';
 import { useUI } from '../src/state/ui';
@@ -281,6 +282,20 @@ describe('removing the pauses of a film', () => {
     s.store.commit(FILM);
     const keep = new Set(pausesIn(s, { clips: ['voice'] })!.pauses.map((x) => x.id));
     expect(removePausesIn(s, { clips: ['voice'], keep }).said).toBe('All of the pauses stay.');
+  });
+
+  it('says of a file it could not listen to what is the matter with it', () => {
+    const s = seat({ talk: [], shots: [] });
+    s.store.commit(FILM);
+    let why: Unheard = 'unreadable';
+    s.speech.unheard = (id) => id === 'talk';
+    s.speech.whyUnheard = (id) => (id === 'talk' ? why : null);
+    const said = (): string => removePausesIn(s, { clips: ['voice'] }).said;
+    expect(said()).toBe('“talk.mp4” cannot be read, so its pauses are not known.');
+    why = 'undecodable';
+    expect(said()).toMatch(/the sound of “talk\.mp4”.*, so its pauses are not known\.$/);
+    why = 'away';
+    expect(said()).toBe('“talk.mp4” is not here. Its pauses are looked for as soon as the file is here.');
   });
 
   it('does not say that no pause is longer where the room beside the words leaves nothing of it', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASSET_DEFAULTS,
+  atOnce,
   clipEnd,
   clipsOnTrack,
   DEFAULT_TEXT,
@@ -12,6 +13,7 @@ import {
   type Edit,
   type ID,
   type Spans,
+  type Steps,
 } from '@tandem/core';
 import type { Session } from '../src/session/session';
 import { CAPTION_TRACK } from '../src/state/edits';
@@ -93,6 +95,7 @@ function seat(talk: Spans = SAID, edits: Edit[] = []): Seat {
       said: of,
       talk: of,
       unheard: (id) => s.lost.includes(id),
+      whyUnheard: (id) => (s.lost.includes(id) ? 'away' : null),
       ready: async (ids, signal) => {
         signal?.throwIfAborted();
         s.asked.push([...ids]);
@@ -144,14 +147,14 @@ describe('listening to the voice', () => {
     // Somebody else who speaks beside it does not matter here.
     const s = seat(SAID, [{ op: 'updateTrack', id: 'a2', patch: { speech: true } }]);
     s.known = false;
-    expect(captionsFromText(s, { text: TEXT, ...VOICE })).toMatchObject({
+    expect(atOnce(captionsFromText(s, { text: TEXT, ...VOICE }))).toMatchObject({
       done: false,
       said: 'The sound is still being listened to.',
     });
     const parts: number[] = [];
     await hearCaptions(s, VOICE, { onProgress: (part) => parts.push(part) });
     expect([s.asked, parts]).toEqual([[['voice']], [0.5]]);
-    expect(captionsFromText(s, { text: TEXT, ...VOICE }).done).toBe(true);
+    expect(atOnce(captionsFromText(s, { text: TEXT, ...VOICE })).done).toBe(true);
     s.known = false;
     const given = new AbortController();
     given.abort();
@@ -164,7 +167,7 @@ describe('captions from a text', () => {
   it('are laid under the voice on a track of their own, in one step', () => {
     const s = seat();
     const before = s.store.get();
-    const got = captionsFromText(s, { text: TEXT, ...VOICE });
+    const got = atOnce(captionsFromText(s, { text: TEXT, ...VOICE }));
     const p = s.store.get();
     expect(got).toMatchObject({ done: true, unsure: [] });
     expect(got.said).toBe(`Added ${got.clips.length} captions, lined up roughly with the voice.`);
@@ -196,15 +199,15 @@ describe('captions from a text', () => {
     }));
     const s = seat(SAID, cut);
     const end = () => Math.max(...Object.values(s.store.get().clips).map(clipEnd));
-    const { clips } = captionsFromText(s, { text: TEXT, ...VOICE });
+    const { clips } = atOnce(captionsFromText(s, { text: TEXT, ...VOICE }));
     expect(end()).toBe(over);
-    moveCaption(s, clips[1], starts(s, clips)[1] + 20, VOICE);
+    atOnce(moveCaption(s, clips[1], starts(s, clips)[1] + 20, VOICE));
     expect(end()).toBe(over);
   });
 
   it('know when each of their words is said, so that these can light up', () => {
     const s = seat();
-    const { clips } = captionsFromText(s, { text: TEXT, ...VOICE });
+    const { clips } = atOnce(captionsFromText(s, { text: TEXT, ...VOICE }));
     for (const id of clips) {
       const { duration, text } = s.store.get().clips[id];
       const words = text!.words!;
@@ -219,7 +222,7 @@ describe('captions from a text', () => {
     const upright = seat(SAID, [{ op: 'settings', patch: { width: 1080, height: 1920 } }]);
     const longest = (s: Seat): number =>
       Math.max(
-        ...captionsFromText(s, { text: TEXT, ...VOICE })
+        ...atOnce(captionsFromText(s, { text: TEXT, ...VOICE }))
           .clips.flatMap((id) => s.store.get().clips[id].text!.content.split('\n'))
           .map((line) => line.length),
       );
@@ -233,7 +236,7 @@ describe('captions from a text', () => {
     const s = seat();
     // The third to the fifth sentence.
     const part = { from: BEGINS[2] - 10, to: BEGINS[5] - 10 };
-    const got = captionsFromText(s, { text: SENTENCES.slice(2, 5).join(' '), ...VOICE, ...part });
+    const got = atOnce(captionsFromText(s, { text: SENTENCES.slice(2, 5).join(' '), ...VOICE, ...part }));
     expect(got.done).toBe(true);
     for (const by of off(s, got.clips)) expect(by).toBeLessThan(8);
     const p = s.store.get();
@@ -241,27 +244,31 @@ describe('captions from a text', () => {
       expect(p.clips[id].start).toBeGreaterThanOrEqual(part.from);
       expect(clipEnd(p.clips[id])).toBeLessThanOrEqual(part.to + 60);
     }
-    expect(captionsFromText(s, { text: TEXT, ...VOICE, from: 1600, to: 1650 })).toMatchObject({
+    expect(atOnce(captionsFromText(s, { text: TEXT, ...VOICE, from: 1600, to: 1650 }))).toMatchObject({
       done: false,
       said: 'There is no sound in this part. Mark the part in which the text is said.',
     });
   });
 
   it('say what is lost, and what is not in its place', () => {
-    const named = captionsFromText(seat(), { text: `ANNA: ${TEXT}\nBEN: Thank you, Anna.`, ...VOICE });
+    const named = atOnce(
+      captionsFromText(seat(), { text: `ANNA: ${TEXT}\nBEN: Thank you, Anna.`, ...VOICE }),
+    );
     expect(named.said).toContain('The names ANNA and BEN are left out.');
-    const long = captionsFromText(seat(SAID.slice(0, 2)), { text: `${TEXT} ${TEXT}`, ...VOICE });
+    const long = atOnce(captionsFromText(seat(SAID.slice(0, 2)), { text: `${TEXT} ${TEXT}`, ...VOICE }));
     expect(long.said).toContain('The text is longer than what is said here, so many are in the wrong place.');
-    const short = captionsFromText(seat(), { text: SENTENCES[0], ...VOICE });
+    const short = atOnce(captionsFromText(seat(), { text: SENTENCES[0], ...VOICE }));
     expect(short.said).toContain(
       'Much more is said here than the text has. Mark the part it belongs to and try again.',
     );
     const nobody = seat([]);
-    const spread = captionsFromText(nobody, { text: TEXT, ...VOICE });
+    const spread = atOnce(captionsFromText(nobody, { text: TEXT, ...VOICE }));
     expect(spread.said).toBe(
       `Added ${spread.clips.length} captions. Nobody was heard speaking, so they are spread evenly.`,
     );
-    const tight = captionsFromText(seat([]), { text: `${TEXT} ${TEXT}`, ...VOICE, from: 60, to: 360 });
+    const tight = atOnce(
+      captionsFromText(seat([]), { text: `${TEXT} ${TEXT}`, ...VOICE, from: 60, to: 360 }),
+    );
     expect(tight.said).toContain('The text is too long for this part, so they pass too quickly.');
     const p = nobody.store.get();
     expect(p.clips[spread.clips[0]].start).toBeLessThan(120);
@@ -272,7 +279,7 @@ describe('captions from a text', () => {
     const s = seat();
     const before = s.store.get();
     const said = (text: string, tracks: ID[] = ['a1']): string => {
-      const got = captionsFromText(s, { text, tracks });
+      const got = atOnce(captionsFromText(s, { text, tracks }));
       expect(got).toMatchObject({ done: false, clips: [], unsure: [] });
       return got.said;
     };
@@ -282,7 +289,7 @@ describe('captions from a text', () => {
     );
     expect(said(TEXT, ['v1'])).toBe('No sound is heard on this track. Choose the one with the voice.');
     s.lost = ['voice'];
-    expect(said(TEXT)).toBe('“voice.wav” cannot be listened to. Try again when it has loaded.');
+    expect(said(TEXT)).toBe('“voice.wav” is not here. Try again when the file is here.');
     s.lost = [];
     s.role = 'viewer';
     expect(said(TEXT)).toMatch(/view/i);
@@ -294,7 +301,7 @@ describe('putting captions right', () => {
   /** Captions as they were made, and all of them from the third sentence on two seconds late. */
   function late(): { s: Seat; ids: ID[]; first: ID; right: number[] } {
     const s = seat();
-    const { clips: ids } = captionsFromText(s, { text: TEXT, ...VOICE });
+    const { clips: ids } = atOnce(captionsFromText(s, { text: TEXT, ...VOICE }));
     const right = starts(s, ids);
     const k = texts(s, ids).findIndex((t) => t.startsWith('You need'));
     s.store.commit(
@@ -324,7 +331,7 @@ describe('putting captions right', () => {
     });
     s.store.commit([{ op: 'addClip', clip: title }]);
     s.store.undoManager.clear();
-    const got = moveCaption(s, first, right[k], VOICE);
+    const got = atOnce(moveCaption(s, first, right[k], VOICE));
     expect(got.done).toBe(true);
     expect(got.said).toBe(`Moved the caption and lined up ${got.clips.length - 1} others anew.`);
     expect(got.clips).toEqual(ids.slice(k));
@@ -335,6 +342,38 @@ describe('putting captions right', () => {
     expect(starts(s, ids)).toEqual(wrong);
   });
 
+  it('goes by what has been changed while it was being worked out', () => {
+    /** The first steps, then what somebody does, and the rest. */
+    const amid = <T>(steps: Steps<T>, change: () => void): T => {
+      for (let i = 0; i < 5; i++) expect(steps.next().done).toBe(false);
+      change();
+      return atOnce(steps);
+    };
+    // The voice is moved on by two seconds while captions are made for it.
+    const s = seat();
+    const later = (by: number) => () =>
+      s.store.commit([{ op: 'updateClip', id: 'said', patch: { start: 60 + by } }]);
+    const made = amid(captionsFromText(s, { text: TEXT, ...VOICE }), later(60));
+    const there = BEGINS.map((at) => at + 60);
+    for (const d of off(s, made.clips, SENTENCES, there)) expect(d).toBeLessThan(6);
+    // One is moved, and meanwhile the last one is removed and another is put in its place.
+    const [first, second] = made.clips;
+    const last = made.clips.at(-1)!;
+    const certain = new Set<ID>();
+    const was = starts(s, made.clips);
+    const moved = amid(moveCaption(s, first, was[0] + 15, { ...VOICE, certain: () => certain }), () => {
+      s.store.commit([{ op: 'removeClip', id: last }]);
+      certain.add(second);
+    });
+    expect(moved).toMatchObject({ done: true, said: 'Moved the caption.', clips: [first] });
+    expect(starts(s, made.clips.slice(0, -1))).toEqual([was[0] + 15, ...was.slice(1, -1)]);
+    // Nothing is made of it where somebody may no longer change anything.
+    const before = s.store.get();
+    const refused = amid(moveCaption(s, first, was[0], VOICE), () => void (s.role = 'viewer'));
+    expect(refused.done).toBe(false);
+    expect(s.store.get()).toBe(before);
+  });
+
   it('by moving one gives the words of all that move another time, and leaves those of the others', () => {
     const { s, ids, first, right } = late();
     const words = (id: ID) => s.store.get().clips[id].text!.words!;
@@ -343,7 +382,7 @@ describe('putting captions right', () => {
     const { text } = s.store.get().clips[first];
     s.store.commit([{ op: 'updateClip', id: first, patch: { text: { ...text!, words: slow } } }]);
     const before = words(ids[0]);
-    moveCaption(s, first, right[ids.indexOf(first)], VOICE);
+    atOnce(moveCaption(s, first, right[ids.indexOf(first)], VOICE));
     expect(words(ids[0])).toEqual(before);
     for (const id of ids) expect(words(id).at(-1)![0]).toBeLessThan(s.store.get().clips[id].duration);
     expect(words(first).map(([, word]) => word)).toEqual(slow.map(([, word]) => word));
@@ -361,12 +400,12 @@ describe('putting captions right', () => {
       );
       const before = starts(s, ids);
       if (how === 'moved')
-        expect(moveCaption(s, first, before[k] - 30, VOICE).said).toBe('Moved the caption.');
+        expect(atOnce(moveCaption(s, first, before[k] - 30, VOICE)).said).toBe('Moved the caption.');
       else {
         const { trackId } = s.store.get().clips[first];
         const along = tapAlong(s, { track: trackId, ...VOICE, frame: before[k] });
         along.tap(before[k] - 24);
-        expect(along.finish().said).toBe('Put 1 caption where you tapped.');
+        expect(atOnce(along.finish()).said).toBe('Put 1 caption where you tapped.');
       }
       expect(
         starts(s, ids).filter((at, i) => at !== before[i]),
@@ -380,7 +419,7 @@ describe('putting captions right', () => {
     const { s, ids, first, right } = late();
     const k = ids.indexOf(first);
     const wrong = starts(s, ids);
-    const got = moveCaption(s, first, right[k], { ...VOICE, certain: [ids[0], ids[k + 2]] });
+    const got = atOnce(moveCaption(s, first, right[k], { ...VOICE, certain: () => [ids[0], ids[k + 2]] }));
     expect(got.done).toBe(true);
     expect(starts(s, ids.slice(k + 2))).toEqual(wrong.slice(k + 2));
     expect(starts(s, ids.slice(0, k))).toEqual(right.slice(0, k));
@@ -396,14 +435,14 @@ describe('putting captions right', () => {
     s.store.commit([{ op: 'updateTrack', id: trackId, patch: { locked: true } }]);
     const before = s.store.get();
     const locked = `${CAPTION_TRACK} is locked. Unlock it to move its captions.`;
-    expect(moveCaption(s, first, right[0], VOICE).said).toBe(locked);
+    expect(atOnce(moveCaption(s, first, right[0], VOICE)).said).toBe(locked);
     const along = tapAlong(s, { track: trackId, ...VOICE });
     along.tap(100);
-    expect(along.finish().said).toBe(locked);
-    expect(moveCaption(s, 'gone', 100, VOICE).said).toBe('This caption is no longer there.');
-    expect(moveCaption(s, 'said', 100, VOICE).said).toBe('This caption is no longer there.');
+    expect(atOnce(along.finish()).said).toBe(locked);
+    expect(atOnce(moveCaption(s, 'gone', 100, VOICE)).said).toBe('This caption is no longer there.');
+    expect(atOnce(moveCaption(s, 'said', 100, VOICE)).said).toBe('This caption is no longer there.');
     s.role = 'viewer';
-    expect(moveCaption(s, first, right[0], VOICE).done).toBe(false);
+    expect(atOnce(moveCaption(s, first, right[0], VOICE)).done).toBe(false);
     expect(s.store.get()).toBe(before);
   });
 
@@ -413,7 +452,7 @@ describe('putting captions right', () => {
     const before = s.store.get();
     const along = tapAlong(s, { track: trackId, ...VOICE });
     const all = clipsOnTrack(before, trackId).map((c) => c.id);
-    expect(along.finish().said).toBe('No caption was tapped, so nothing has changed.');
+    expect(atOnce(along.finish()).said).toBe('No caption was tapped, so nothing has changed.');
     // A press comes a fifth of a second after the word it is for.
     ids.slice(0, 5).forEach((id, i) => {
       expect(along.next()?.id).toBe(id);
@@ -426,7 +465,7 @@ describe('putting captions right', () => {
     });
     expect(along.next()?.id).toBe(ids[5]);
     expect(s.store.get()).toBe(before);
-    const got = along.finish();
+    const got = atOnce(along.finish());
     expect(got.said).toBe('Put 5 captions where you tapped and lined up 3 others anew.');
     expect(clipsOnTrack(s.store.get(), trackId).map((c) => c.id)).toEqual(all);
     // Those that were tapped, and those behind them that were not.
@@ -438,11 +477,11 @@ describe('putting captions right', () => {
   it('by tapping along takes off how late a hand is, which is more in a film played quickly', () => {
     // Where nobody is heard, there are no words that the press could belong to.
     const s = seat([]);
-    const { clips } = captionsFromText(s, { text: TEXT, ...VOICE });
+    const { clips } = atOnce(captionsFromText(s, { text: TEXT, ...VOICE }));
     const along = tapAlong(s, { track: s.store.get().clips[clips[0]].trackId, ...VOICE });
     along.tap(206);
     along.tap(412, 2);
-    expect(along.finish().done).toBe(true);
+    expect(atOnce(along.finish()).done).toBe(true);
     expect(starts(s, clips.slice(0, 2))).toEqual([200, 400]);
   });
 
@@ -456,7 +495,7 @@ describe('putting captions right', () => {
     expect(along.next()?.id).toBe(ids[3]);
     along.tap(p.clips[ids[3]].start);
     s.store.commit([{ op: 'removeClip', id: ids[3] }]);
-    expect(along.finish()).toMatchObject({ done: false });
+    expect(atOnce(along.finish())).toMatchObject({ done: false });
   });
 
   it('by tapping along goes on behind the one tapped last when somebody removes that', () => {
@@ -481,7 +520,7 @@ describe('putting captions right', () => {
     const along = tapAlong(s, { track: trackId, ...VOICE });
     const at = ids.map((id) => s.store.get().clips[id].start + 40);
     for (const frame of at) along.tap(frame + 6);
-    const got = along.finish();
+    const got = atOnce(along.finish());
     expect(got.said).toBe('Put 8 captions where you tapped.');
     expect(starts(s, ids)).toEqual(at);
   });
@@ -500,7 +539,7 @@ describe('putting captions right', () => {
         ids.slice(4).map((id) => ({ op: 'updateClip', id, patch: { start: p.clips[id].start + 600 } })),
       );
       const to = Math.max(0, s.store.get().clips[ids[k]].start + by);
-      expect(moveCaption(s, ids[k], to, VOICE).done).toBe(true);
+      expect(atOnce(moveCaption(s, ids[k], to, VOICE)).done).toBe(true);
       expect(s.store.get().clips[ids[k]].start).toBe(to);
       const all = clipsOnTrack(s.store.get(), trackId);
       expect(all.map((c) => c.id)).toEqual(ids);

@@ -6,6 +6,7 @@
 import { Check, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
+  calledTrack,
   clipsOnTrack,
   DEFAULT_PAUSES,
   fpsOf,
@@ -17,10 +18,10 @@ import {
   type PausePlan,
   type Project,
 } from '@tandem/core';
-import { useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { useArriving, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { listen, takePausesOut } from '../../state/hearCommands';
-import { lasting, noPause, some } from '../../state/pauses';
+import { lasting, noPause, some, whyNoPlan } from '../../state/pauses';
 import { closePauses, usePausePlan, usePauses } from '../../state/pausesPanel';
 import { whatIsOn } from '../../state/trackNames';
 import { whyNoEdit } from '../../state/why';
@@ -39,8 +40,6 @@ import './pauses.css';
 const FINDS = 'It finds silence, not “um” or repeats.';
 const FEW = 'With music or loud noise in the recording it finds little.';
 
-const nameOf = (p: Project, id: ID): string => p.tracks[id].name || trackLabel(p, p.tracks[id]);
-
 /** Why the tick of such a track cannot be taken away. */
 const ANYWAY = 'The sound of a picture always counts, and so does what was recorded here.';
 
@@ -50,12 +49,12 @@ const TAB = '.dock [role="tab"][aria-selected="true"]';
 function asked(p: Project, { clips, tracks }: { clips?: readonly ID[]; tracks?: readonly ID[] }): string {
   if (clips) return some(clips.filter((id) => p.clips[id]).length, 'clip', 'clips');
   const here = (tracks ?? []).filter((id) => p.tracks[id]);
-  return here.length === 1 ? nameOf(p, here[0]) : some(here.length, 'track', 'tracks');
+  return here.length === 1 ? calledTrack(p, p.tracks[here[0]]) : some(here.length, 'track', 'tracks');
 }
 
-/** The pauses there are, and how much shorter the film gets. */
-function found(plan: PausePlan, fps: number): string {
-  const { pauses, frames, refused } = plan;
+/** The pauses there are, and how much shorter the film gets; or why there are none to be had (`refused`). */
+function found(plan: PausePlan, refused: string | null, fps: number): string {
+  const { pauses, frames } = plan;
   if (refused) return refused;
   if (!pauses.length) return noPause(plan);
   const going = pauses.filter((pause) => !pause.kept).length;
@@ -72,6 +71,9 @@ export function PausesPanel() {
   const plan = usePausePlan();
   const { place, shortest, room, stopped, listening } = usePauses();
   const work = useWork();
+  // A file that somebody is sending comes nearer.
+  useArriving();
+  const why = plan && whyNoPlan(session, plan);
   const fps = fpsOf(p.settings);
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -96,7 +98,7 @@ export function PausesPanel() {
   const going = plan?.refused ? 0 : (plan?.pauses.filter((pause) => !pause.kept).length ?? 0);
   const off =
     refused ??
-    (plan === null ? 'The sound has not been listened to yet.' : plan.refused) ??
+    (plan === null ? 'The sound has not been listened to yet.' : why) ??
     (going ? null : 'There is nothing to remove.');
   const number = (value: number, digits: number): string =>
     spokenValue(value, { precision: digits, suffix: 's' });
@@ -129,8 +131,9 @@ export function PausesPanel() {
           <Listening />
         ) : (
           plan && (
-            <p className="pauses__found" role="status">
-              {found(plan, fps)}
+            // How far a file has come changes all the time, and is not read out each time.
+            <p className="pauses__found" role="status" aria-live={plan.unheard ? 'off' : undefined}>
+              {found(plan, why, fps)}
             </p>
           )
         )}
@@ -218,7 +221,8 @@ function Stays({ p, plan }: { p: Project; plan: PausePlan }) {
   if (stay.length)
     lines.push(
       <p key="stay">
-        {listed(stay.map((id) => nameOf(p, id)))} {stay.length === 1 ? 'is' : 'are'} locked and will not move.
+        {listed(stay.map((id) => calledTrack(p, p.tracks[id])))} {stay.length === 1 ? 'is' : 'are'} locked and
+        will not move.
       </p>,
     );
   if (whole.length)

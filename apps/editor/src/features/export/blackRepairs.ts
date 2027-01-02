@@ -6,11 +6,11 @@
  */
 import {
   applyEdits,
+  calledTrack,
   clipEnd,
   retime,
   rippleCloseStretch,
   secondsToFrames,
-  trackLabel,
   withLinked,
   type Clip,
   type Edit,
@@ -22,11 +22,6 @@ import type { Black } from './black';
 
 /** Seconds: how long the sound takes to go when it is ended with the picture, where there is room for it. */
 const FADE = 2;
-
-const nameOf = (p: Project, trackId: ID): string => {
-  const track = p.tracks[trackId];
-  return track.name || trackLabel(p, track);
-};
 
 /** Without the captions that go along by themselves (see `withCaptions`), and are no picture that fills a hole. */
 function withoutCaptions(p: Project): Project {
@@ -73,7 +68,7 @@ export function enableEdits(p: Project, clipIds: ID[]): { edits: Edit[]; refused
   if (locked)
     return {
       edits: [],
-      refused: `Unlock ${nameOf(p, locked)} to enable ${clipIds.length > 1 ? 'these clips' : 'this clip'}.`,
+      refused: `Unlock ${calledTrack(p, p.tracks[locked])} to enable ${clipIds.length > 1 ? 'these clips' : 'this clip'}.`,
     };
   return { edits: ids.map((id) => ({ op: 'updateClip', id, patch: { enabled: true } })), refused: null };
 }

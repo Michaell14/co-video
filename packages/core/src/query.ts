@@ -35,6 +35,20 @@ export function trackLabel(p: Project, track: Track): string {
   return `${track.kind === 'video' ? 'V' : 'A'}${idx + 1}`;
 }
 
+/** Any letter of a script that is read from the right, some of them by the half of a pair that they begin with. */
+export const FROM_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\ud802\ud803\ud83a\ud83b]/;
+
+/**
+ * A name as it goes into a sentence of ours without quotes around it. One in Arabic or Hebrew is closed off by
+ * two signs nobody sees: its full stop stays at its own end, and two names in a list keep their order. In
+ * quotes it needs none, since the screen closes those off.
+ */
+export const closedOff = (name: string): string => (FROM_RIGHT.test(name) ? `\u2068${name}\u2069` : name);
+
+/** What a track is called in a sentence: by its name, else by its place. */
+export const calledTrack = (p: Project, track: Track): string =>
+  track.name ? closedOff(track.name) : trackLabel(p, track);
+
 const groupClips = memoByRef((clips: Project['clips']) => {
   const map = new Map<ID, Clip[]>();
   for (const c of Object.values(clips)) {

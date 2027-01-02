@@ -22,7 +22,7 @@ export function listeningFor(p: Project): Listening {
         why: 'The music in this video goes down while somebody speaks, and Clear voice takes out the noise. The voices are listened to once for both, and then the export begins.',
       }
     : {
-        stage: 'Listening for noise',
+        stage: 'Listening to the noise',
         why: 'Clear voice is on in this video. The voices are listened to once to find out what their noise is like, and then the export begins.',
       };
 }

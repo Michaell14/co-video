@@ -117,6 +117,9 @@ export interface ExportProgress {
 /** Why a compound clip draws nothing, or not all that is in it. */
 export type CompoundFault = 'missing' | 'loop' | 'deep' | 'many';
 
+/** Why a clip with Clear voice still has its noise, or some of it, although its sound is all there. */
+export type NoiseFault = 'noise' | 'no-pause';
+
 /**
  * A clip whose media could not be rendered as it should be, or a compound clip that shows nothing,
  * or nothing in some part of it. An export does not stop for it: the clip is left out (or shown
@@ -147,8 +150,12 @@ export interface ExportWarning {
    * the contents it shows. `loop`: it lies inside itself. `deep`: it lies deeper than compound clips
    * are shown. `many`: more is nested in one frame than is drawn (`FRAME_LIMIT`), and some of what is
    * in it is left out. That is only met while rendering: the pre-flight does not look for it.
+   *
+   * Of a clip with Clear voice whose sound is there (see `leavesNoise`). `noise`: what its noise is like
+   * could not be found out, and all of it is still there. `no-pause`: nobody is ever quiet in the file,
+   * so its noise was guessed, and less of it is gone. Both are only known once it was listened to.
    */
-  reason: SourceFault | CompoundFault;
+  reason: SourceFault | CompoundFault | NoiseFault;
   /**
    * Project frame at which the problem starts. For a file that is missing or will not open, in a
    * pre-flight check and in an export alike: where the clip enters the range, or where a clip
@@ -172,6 +179,10 @@ export interface ExportWarning {
    */
   cause?: string;
 }
+
+/** Whether `w` is about noise that Clear voice has left: nothing is missing from the export for it. */
+export const leavesNoise = ({ reason }: ExportWarning): boolean =>
+  reason === 'noise' || reason === 'no-pause';
 
 export interface ExportResult {
   blob: Blob | null;
@@ -547,6 +558,10 @@ export function describeProblem(
       return `This browser cannot decode the ${p.part} in ${within}, so ${lost}.`;
     case 'timeout':
       return `${name} took too long to deliver a frame, so the export shows a neighbouring frame there.`;
+    case 'noise':
+      return `The noise in ${within} could not be listened to, so Clear voice has not taken it out.`;
+    case 'no-pause':
+      return `Nobody pauses in ${within}, so Clear voice has taken out less of its noise.`;
     default:
       if (p.cut)
         return p.part === 'audio'
@@ -711,13 +726,20 @@ interface Showing {
  * the outermost of those it is inside, at the frame where it first sounds in the range. Compound
  * clips that continue one another play their sequence once, and a clip that sounds on across the
  * cut between two of them is needed once: under the piece in whose frames it first sounds.
+ *
+ * `which` picks out the clips that are heard for which that is asked.
  */
-function soundUses(project: Project, from: number, to: number): Map<ID, Uses> {
+function soundUses(
+  project: Project,
+  from: number,
+  to: number,
+  which: (clip: Clip) => boolean = () => true,
+): Map<ID, Uses> {
   const plan = audioPlan(project);
   const uses = new Map<ID, Uses>();
   for (const voice of plan.voices) {
     const assetId = voice.clip.assetId;
-    if (!assetId || voice.from >= to || voice.to <= from) continue;
+    if (!assetId || voice.from >= to || voice.to <= from || !which(voice.clip)) continue;
     const at = Math.max(voice.from, from);
     // A voice of the main timeline has the id of its clip for a key. It is the clip of the project
     // that is told of, not the longer one that is played where two sounds cross.
@@ -1222,6 +1244,37 @@ export async function exportProject(
     }
   };
 
+  /**
+   * Of a clip that is heard and has its noise still, or some of it, although Clear voice is on for it, that
+   * is told at the end: of one that is silent altogether there is something else to say.
+   */
+  const tellOfNoise = () => {
+    if (!wantAudio) return;
+    const silent = new Set(
+      log.warnings
+        .filter((w) => w.part === 'audio' && (!w.lost || w.lost === 'all'))
+        .map((w) => `${w.clipId}|${w.assetId}`),
+    );
+    const left: MediaUse[] = [];
+    for (const uses of soundUses(
+      project,
+      startFrame,
+      endFrame,
+      (c) => c.clearVoice > 0 && !c.freeze,
+    ).values())
+      for (const use of uses.values()) if (!silent.has(`${use.clip.id}|${use.assetId}`)) left.push(use);
+    for (const { clip, assetId, at } of left.sort((a, b) => a.at - b.at)) {
+      const print = speech.knownPrint(assetId);
+      const reason =
+        !print || speech.whyNoiseUnheard(assetId)
+          ? 'noise'
+          : print.guessed && print.places.length
+            ? 'no-pause'
+            : null;
+      if (reason) log.add({ clipId: clip.id, assetId, part: 'audio', reason }, at);
+    }
+  };
+
   /** The project frame on screen at an output time. */
   const frameAt = (t: number): number =>
     startFrame + Math.min(endFrame - startFrame - 1, Math.floor(t * projFps + 1e-6));
@@ -1335,6 +1388,7 @@ export async function exportProject(
     }
     await pumpAudio(durationSec, true);
     check();
+    tellOfNoise();
     report('finalizing', totalFrames);
     const pictures = (await maker?.end()) ?? null;
     await output?.finalize();

@@ -1167,7 +1167,7 @@ test.describe('library', () => {
     await card('testsrc.mp4').click();
     await page.keyboard.press('Backspace');
     const ask = page.getByRole('dialog');
-    await expect(ask).toContainText('Remove testsrc.mp4 from the project?');
+    await expect(ask).toContainText('Remove “testsrc.mp4” from the project?');
     await ask.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(cards).toHaveCount(2);
     expect((await clips()).map((c) => c.name)).toEqual(['red.webm', 'green.png']);

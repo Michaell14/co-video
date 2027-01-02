@@ -10,29 +10,28 @@
  * `audio/clear-voice.ts`).
  */
 import {
+  calledTrack,
   isCompound,
   sourceSpan,
-  trackLabel,
   withLinked,
   type Clip,
   type Edit,
   type ID,
   type Project,
-  type ProjectStore,
 } from '@tandem/core';
-import { clearVoiceWords, noiseFound, type NoisePrint } from '@tandem/engine';
+import { clearVoiceWords, noiseFound, type NoisePrint, type Unheard } from '@tandem/engine';
 import { listed } from '../ui/listed';
-import { mayEdit, refusalNotice, type Editing } from './access';
+import { mayEdit, refusalNotice } from './access';
 import { takesPartners, useUI } from './ui';
+import { unheardSaid, type FileHost } from './unheard';
 import { SOUND_FIRST } from './why';
 
 /** What is needed of the open project. A `Session` is one. */
-export interface VoiceHost {
-  store: ProjectStore;
-  getMeta(): Editing;
+export interface VoiceHost extends FileHost {
   speech: {
     knownPrint(id: ID): NoisePrint | null;
-    noiseUnheard(id: ID): boolean;
+    whyNoiseUnheard(id: ID): Unheard | null;
+    noiseLeft(id: ID): boolean;
     ready(ids: readonly ID[], signal?: AbortSignal, noisy?: readonly ID[]): Promise<void>;
     progress(): number;
     subscribe(fn: () => void): () => void;
@@ -51,12 +50,12 @@ export interface ClearVoice {
   pieces: ID[];
   /** What it does to them, in full sentences; null while their noise is not known. */
   says: string | null;
+  /** The files whose noise is not known yet, and whether somebody has given up on one of them. */
+  unknown: ID[];
+  left: boolean;
   /** Why it cannot be set, in a full sentence; null when it can. */
   refused: string | null;
 }
-
-const nameOf = (p: Project, trackId: ID): string =>
-  p.tracks[trackId].name || trackLabel(p, p.tracks[trackId]);
 
 /** Whether the clip plays the sound of a file, which is what has a noise. */
 const hasVoice = (c: Clip): boolean => c.type === 'audio' && !isCompound(c) && !!c.assetId;
@@ -74,7 +73,7 @@ function voicesOf(p: Project, ids: readonly ID[]): { open: Clip[]; locked: strin
   const isLocked = (c: Clip): boolean => p.tracks[c.trackId].locked;
   return {
     open: sounds.filter((c) => !isLocked(c)),
-    locked: [...new Set(sounds.filter(isLocked).map((c) => nameOf(p, c.trackId)))],
+    locked: [...new Set(sounds.filter(isLocked).map((c) => calledTrack(p, p.tracks[c.trackId])))],
   };
 }
 
@@ -94,16 +93,21 @@ function whyNot(p: Project, ids: readonly ID[], locked: readonly string[]): stri
   return SOUND_FIRST;
 }
 
+const UNHEARD = {
+  lacks: 'its noise is not known',
+  comes: 'Its noise is listened to as soon as the file is here.',
+};
+
 /** What Clear voice does to the clips; null while the noise of one of them is not known. */
 function wordsFor(s: VoiceHost, p: Project, clips: readonly Clip[]): string | null {
   const all = new Set<string>();
   for (const c of clips) {
     const id = c.assetId!;
+    const why = s.speech.whyNoiseUnheard(id);
     const print = s.speech.knownPrint(id);
-    if (!print) {
-      if (!s.speech.noiseUnheard(id)) return null;
-      all.add(`“${p.assets[id]?.name ?? c.name}” cannot be listened to, so its noise is not known.`);
-    } else if (!print.places.length) all.add('There is no noise to take out of this clip.');
+    if (why) all.add(unheardSaid(s, id, why, UNHEARD));
+    else if (!print) return null;
+    else if (!print.places.length) all.add('There is no noise to take out of this clip.');
     else {
       const span = sourceSpan(c, p);
       all.add(clearVoiceWords(noiseFound(print, span.in, span.out)));
@@ -118,8 +122,19 @@ export function clearVoiceAt(s: VoiceHost, ids: readonly ID[]): ClearVoice {
   const p = s.store.get();
   const { open, locked } = voicesOf(p, ids);
   if (!open.length)
-    return { clips: [], strength: null, pieces: [], says: null, refused: whyNot(p, ids, locked) };
+    return {
+      clips: [],
+      strength: null,
+      pieces: [],
+      says: null,
+      unknown: [],
+      left: false,
+      refused: whyNot(p, ids, locked),
+    };
   const strength = open.every((c) => c.clearVoice === open[0].clearVoice) ? open[0].clearVoice : null;
+  const unknown = [...new Set(open.map((c) => c.assetId!))].filter(
+    (id) => !s.speech.knownPrint(id) && !s.speech.whyNoiseUnheard(id),
+  );
   return {
     clips: open.map((c) => c.id),
     strength,
@@ -127,6 +142,8 @@ export function clearVoiceAt(s: VoiceHost, ids: readonly ID[]): ClearVoice {
       .filter((c) => c.clearVoice !== strength)
       .map((c) => c.id),
     says: wordsFor(s, p, open),
+    unknown,
+    left: unknown.some((id) => s.speech.noiseLeft(id)),
     refused: null,
   };
 }

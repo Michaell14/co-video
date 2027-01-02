@@ -172,7 +172,7 @@ export function DragLayer() {
       style={{ transform: `translate(${x + 12}px, ${y + 14}px)` }}
     >
       {refused ? <Ban /> : <GripVertical />}
-      {label}
+      <bdi>{label}</bdi>
     </div>
   );
 }

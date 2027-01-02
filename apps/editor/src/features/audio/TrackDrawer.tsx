@@ -126,7 +126,16 @@ export function TrackDrawer({
   return (
     <MixerDrawer
       tag={label}
-      title={t.name ? `${t.name} · EQ, compressor & ducking` : 'EQ, compressor & ducking'}
+      title={
+        <>
+          {t.name && (
+            <>
+              <bdi>{t.name}</bdi> ·{' '}
+            </>
+          )}
+          EQ, compressor & ducking
+        </>
+      }
       name={`EQ, compressor and ducking for ${trackSays(label, t.name)}`}
       onClose={onClose}
     >
@@ -264,7 +273,8 @@ function Ducking({
                 <span className="mixer__tickbox">{other.speech && <Check />}</span>
                 <span className="th__tag mono">{trackLabel(project, other)}</span>
                 <span>
-                  {other.id !== t.id ? other.name : other.name ? `${other.name} (this track)` : 'this track'}
+                  <bdi>{other.name}</bdi>
+                  {other.id === t.id && (other.name ? ' (this track)' : 'this track')}
                 </span>
               </button>
             ))}

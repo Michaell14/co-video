@@ -2296,8 +2296,27 @@ test('what somebody has written ends where it is read to, from the right as well
   await page.getByRole('combobox').fill('marker');
   await ends('.palette__title', sun);
   await page.keyboard.press('Escape');
-  await page.evaluate(() => (window as any).tandem.cmd.openWorkspace('audio'));
+  // A name without quotes, in a sentence that says it is locked, and at the head of a panel.
+  const lock = (locked: boolean) =>
+    page.evaluate(
+      ([locked, sun, take]) => {
+        const { session, cmd } = (window as any).tandem;
+        const clip: any = Object.values(session.store.get().clips).find((c: any) => c.name === sun);
+        session.store.commit([{ op: 'updateTrack', id: clip.trackId, patch: { locked, name: take } }]);
+        cmd.openWorkspace(locked ? 'color' : 'audio');
+      },
+      [locked, sun, take] as const,
+    );
+  await lock(true);
+  await ends('.color__called', sun);
+  await ends('.color__locked', take);
+  await lock(false);
   await ends('.strip__of', take);
+  await page
+    .getByRole('button', { name: /^EQ, compressor and ducking, A\d/ })
+    .first()
+    .click();
+  await ends('.mixer__fxhead h3', take);
   await page.getByRole('tab', { name: 'Comments' }).click();
   await page.getByRole('textbox', { name: 'Comment at the playhead' }).fill(`${sun}\n${take}`);
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
@@ -2315,6 +2334,10 @@ test('what somebody has written ends where it is read to, from the right as well
     .first()
     .click();
   await menuEntry(page, /^Delete/).click();
+  // Among the deleted ones, and in the question before one of them is gone for good.
+  await page.getByRole('button', { name: /^Deleted projects/ }).click();
+  await ends('.bin__name', sun);
+  await page.getByRole('button', { name: 'Delete for good…' }).click();
   await ends('.dialog__title', sun);
 });
 

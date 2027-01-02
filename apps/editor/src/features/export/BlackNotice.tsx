@@ -7,7 +7,7 @@
  */
 import { Info } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { formatTimecode, trackLabel, type Edit, type MarkedRange, type Project } from '@tandem/core';
+import { calledTrack, formatTimecode, type Edit, type MarkedRange, type Project } from '@tandem/core';
 import { useSession, useSessionMeta } from '../../session/hooks';
 import { mayEdit } from '../../state/access';
 import { cmd } from '../../state/commands';
@@ -148,7 +148,7 @@ export function BlackNotice({
       );
     if (cause.kind === 'hidden' && editable) {
       const track = project.tracks[cause.trackId];
-      const name = track.name || trackLabel(project, track);
+      const name = calledTrack(project, track);
       return (
         <>
           {button('Show track', 'Show what is on this track again', () =>

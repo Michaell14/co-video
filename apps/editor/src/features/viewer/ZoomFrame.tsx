@@ -23,7 +23,7 @@ import {
 } from '../../state/zoomFrame';
 import { Button, Kbd, Labelled, LabelText, NumberField, Switch, tip } from '../../ui/core';
 import { bringFocus } from '../../ui/focus';
-import { layerOpen, spendKeys } from '../../ui/layers';
+import { layerOpen, spendKeys, useKeepClear } from '../../ui/layers';
 import { isShortcut, keepKey } from '../inspector/sliderKeys';
 import { useCanEdit } from '../timeline/access';
 import './zoom.css';
@@ -233,10 +233,12 @@ export function ZoomBar() {
   const pieces = useZoomFrame((z) => z.pieces);
   const id = open?.clip?.id;
   const cuts = useProject((p) => (id ? piecesAfter(p, id).length : 0));
+  const line = useRef<HTMLDivElement>(null);
+  useKeepClear(line, !!open?.clip);
   if (!open?.clip) return null;
   const why = open.here ? null : NOT_ON_IT;
   return (
-    <div className="zoombar" role="group" aria-label="Zoom in">
+    <div className="zoombar" role="group" aria-label="Zoom in" ref={line}>
       <p className="zoombar__lead" role="status">
         {why ?? 'Drag the frame onto what you want to see larger.'}
       </p>

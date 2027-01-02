@@ -72,6 +72,7 @@ function listener(heard: Record<ID, Spans>) {
     talk: of,
     said: of,
     unheard: () => false,
+    whyUnheard: () => null,
     leave: () => {},
     progress: () => 1,
     subscribe: () => () => {},

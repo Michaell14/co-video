@@ -155,7 +155,7 @@ export function removalNotice(p: Project, ids: readonly ID[]): string | null {
     else elsewhere.push(timelineName(p, s.id));
   }
   if (!elsewhere.length) return null;
-  const files = gone.length === 1 ? p.assets[gone[0]].name : `${gone.length} files`;
+  const files = gone.length === 1 ? `“${p.assets[gone[0]].name}”` : `${gone.length} files`;
   const also = here ? ', also' : '';
   const names = namesTold(elsewhere);
   return clips

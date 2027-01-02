@@ -264,7 +264,8 @@ test.describe('a finger on the timeline', () => {
     const finger = await fingers(page);
     const whole = await film(page);
     const back = async () => {
-      await page.getByRole('button', { name: 'Undo', exact: true }).tap();
+      // A notice of something that went with it has an `Undo` of its own.
+      await page.getByRole('button', { name: 'Undo', exact: true }).first().tap();
       await expect.poll(() => film(page)).toEqual(whole);
     };
     const at = async (name: string) => (await film(page)).find((c) => c.startsWith(name))!.split(' ')[1];
@@ -286,6 +287,15 @@ test.describe('a finger on the timeline', () => {
     await finger.up();
     await expect(page.locator('.lanes')).not.toHaveAttribute('data-held');
     await expect.poll(() => at('aurora')).toMatch(/^3\d\d\+120$/);
+    await back();
+
+    // Over another clip it says what becomes of that one, and names no key to somebody who has none.
+    await finger.down(await on(page, 'aurora.mp4'));
+    await expect(page.locator('.lanes')).toHaveAttribute('data-held', '');
+    for (let i = 1; i <= 10; i++) await finger.move([x - 6 * i, y]);
+    await expect(page.locator('.drop-mode')).toHaveText('Overwrite');
+    await expect(page.locator('.drop-mode')).not.toHaveAttribute('data-or');
+    await finger.up();
     await back();
 
     // By its end it gets shorter.
@@ -517,6 +527,16 @@ async function selectsSeveral(page: Page): Promise<void> {
   await menuEntry(page, /^Delete/).tap();
   await expect.poll(async () => (await starts()).some((at) => at !== undefined)).toBe(false);
   await expect(line).toHaveCount(0);
+
+  // So does an undo, or somebody else, that takes the clips away: there is nothing left to add to.
+  await tandem(page, (t) => t.cmd.undo());
+  await holds('v1');
+  await menuEntry(page, 'Select several').tap();
+  await expect(line).toHaveText('2 clips selectedDone');
+  await tandem(page, (t) => t.session.store.commit(['v1', 's1'].map((id) => ({ op: 'removeClip', id }))));
+  await expect(line).toHaveCount(0);
+  await finger.tap(await middle('v2'));
+  await expect.poll(ids).toEqual(['s2', 'v2']);
 }
 
 test.describe('several clips on a phone', () => {
@@ -551,9 +571,18 @@ test.describe('a finger that rests', () => {
     const finger = await fingers(page);
     const menu = page.getByRole('menu');
     await expect(menu).toHaveCount(0);
-    // It waits until it stands still: the panels of another workspace slide to their place.
     await at.scrollIntoViewIfNeeded();
-    const { x, y, width, height } = (await at.boundingBox())!;
+    // A panel glides to its width as a workspace opens, and the finger would come down beside what it is for.
+    let box = await at.boundingBox();
+    await expect
+      .poll(async () => {
+        const before = box;
+        await page.waitForTimeout(150);
+        box = await at.boundingBox();
+        return box !== null && box.x === before?.x && box.y === before.y;
+      })
+      .toBe(true);
+    const { x, y, width, height } = box!;
     await finger.down(place ? [x + place[0], y + place[1]] : [x + width / 2, y + height / 2]);
     await expect(menu).toHaveCount(1);
     await finger.up();
@@ -633,6 +662,24 @@ test.describe('a finger that rests', () => {
       await away(page);
       await expect(page).toHaveURL(/\/$/);
       expect(faults(errors)).toEqual([]);
+    });
+
+    test('opens no longer menu of a clip than a mouse does', async ({ page }) => {
+      await interview(page, quietFile().file);
+      // The longest there is: a picture linked to its sound, with music under it whose beats are known.
+      await tandem(page, (t) => {
+        const { store } = t.session;
+        const song = Object.values(store.get().assets).find((a: any) => a.name === 'Song.wav') as any;
+        const beats = { at: [200, 700, 1200, 1700], ones: [0] };
+        store.commit([{ op: 'updateAsset', id: song.id, patch: { beats } }]);
+      });
+      const menu = await holds(page, page.locator('[data-clip="v1"]'));
+      const rows = await menu.getByRole('menuitem').or(menu.getByRole('menuitemcheckbox')).allInnerTexts();
+      expect(rows[0]).toBe('Select several');
+      expect(rows.some((row) => row.startsWith('Cut to the beat'))).toBe(true);
+      // As many as `menus.spec.ts` allows.
+      expect(rows.length).toBeLessThan(20);
+      expect(await menu.getByRole('separator').count()).toBeLessThanOrEqual(4);
     });
   });
 

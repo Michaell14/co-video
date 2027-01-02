@@ -2,7 +2,16 @@
  * Which clips the Colour panel changes, and which one of them it shows. Pure functions of the
  * project: they go by the rule by which a look is put on clips (`lookTargets`).
  */
-import { clipEnd, lookOf, pictureFrame, trackLabel, type Clip, type ID, type Project } from '@tandem/core';
+import {
+  calledTrack,
+  clipEnd,
+  closedOff,
+  lookOf,
+  pictureFrame,
+  type Clip,
+  type ID,
+  type Project,
+} from '@tandem/core';
 import { hasPicture, isFilm, lookName, lookTargets, meantAt } from '../../state/looks';
 
 export interface Graded {
@@ -80,7 +89,7 @@ export function heldGraded(p: Project, held: Graded): Graded | null {
 
 /** What the panel calls what it changes: `Shot 4`, `Shot 4 and 2 more`. */
 export const calledGraded = (name: string, clips: number): string =>
-  clips > 1 ? `${name} and ${clips - 1} more` : name;
+  clips > 1 ? `${closedOff(name)} and ${clips - 1} more` : name;
 
 /** Why what is changed is not to be seen, and what a click does about it. */
 export function awayNotice(p: Project, { shown, away }: Graded): string {
@@ -88,7 +97,7 @@ export function awayNotice(p: Project, { shown, away }: Graded): string {
   if (away === 'time') return 'Not in the picture: go to it';
   if (away === 'off') return 'Not in the picture: the clip is disabled';
   const track = p.tracks[shown.trackId];
-  return `Not in the picture: ${track.name || trackLabel(p, track)} is hidden`;
+  return `Not in the picture: ${calledTrack(p, track)} is hidden`;
 }
 
 /** What is said when some of the selected clips cannot be changed. */

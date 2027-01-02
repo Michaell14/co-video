@@ -10,6 +10,7 @@ import {
   addCompoundToTimeline,
   addGenerator,
   addTrack,
+  calledTrack,
   clipAt,
   clipEnd,
   clipLabel,
@@ -71,7 +72,6 @@ import {
   timelineStart,
   toSrt,
   toEdl,
-  trackLabel,
   tracksOf,
   unlinkClips,
   whyNotRead,
@@ -80,6 +80,15 @@ import {
   framesToSeconds,
   decodeSubtitles,
   DEFAULT_TEXT,
+  LoudnessMeter,
+  normalizationGain,
+  sourcePerFrame,
+  sourceSpan,
+  clamp,
+  deepEqual,
+  RAMP_MAX,
+  RAMP_MIN,
+  RAMP_POINTS,
   type AddAssetOptions,
   type Asset,
   type Clip,
@@ -97,16 +106,7 @@ import {
   type StepOutcome,
   type Stretches,
   type TextProps,
-  LoudnessMeter,
-  normalizationGain,
   type LoudnessResult,
-  sourcePerFrame,
-  sourceSpan,
-  clamp,
-  deepEqual,
-  RAMP_MAX,
-  RAMP_MIN,
-  RAMP_POINTS,
 } from '@tandem/core';
 import {
   captionEdge,
@@ -117,6 +117,7 @@ import {
   Sound,
   soundEnd,
   streamBuffer,
+  unlessAborted,
   VoiceRecorder,
   type Player,
 } from '@tandem/engine';
@@ -247,6 +248,7 @@ import {
 } from './sequences';
 import { frameOf } from './shape';
 import { noMarkers } from './why';
+import { work } from './working';
 
 const ui = () => useUI.getState();
 
@@ -814,11 +816,19 @@ function withUploads(project: Project, onServer: (asset: Asset) => boolean): Pro
 
 /**
  * Integrated loudness of the stretch of source audio a clip plays, as it is heard: a file with one
- * channel comes out of both loudspeakers, which is 3 dB more than one of them alone.
+ * channel comes out of both loudspeakers, which is 3 dB more than one of them alone. `tell` is told
+ * how far it is, and `signal` gives it up.
  */
-async function measureClip(s: Session, clip: Clip, p: Project): Promise<LoudnessResult | null> {
+async function measureClip(
+  s: Session,
+  clip: Clip,
+  p: Project,
+  signal: AbortSignal,
+  tell: (part: number) => void,
+): Promise<LoudnessResult | null> {
   if (!clip.assetId) return null;
   const media = await s.thumbs.library.get(clip.assetId);
+  signal.throwIfAborted();
   if (!media?.audio || !media.audioDecodable) return null;
   let start = media.audioStart + clip.sourceIn;
   let end = start + Math.max(clip.duration * sourcePerFrame(clip, p), 0.05);
@@ -832,7 +842,12 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
   // without the stretches that will not decode, so that what is measured is what plays.
   const file = new Sound(clip.assetId, media.audio, undefined, soundEnd(media));
   // With Clear voice it is the voice without its noise that is heard, and that is to be so loud.
-  if (clip.clearVoice > 0) await s.speech.ready([], undefined, [clip.assetId]);
+  if (clip.clearVoice > 0) {
+    await s.speech.ready([], signal, [clip.assetId]).catch((err: unknown) => {
+      s.speech.leave([clip.assetId!]);
+      throw err;
+    });
+  }
   const print = clip.clearVoice > 0 ? s.speech.knownPrint(clip.assetId) : null;
   const sound = print?.places.length
     ? new Cleaned(file, media.audioStart, print, clip.clearVoice, streamBuffer)
@@ -840,6 +855,7 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
   let meter: LoudnessMeter | null = null;
   let lastYield = performance.now();
   for await (const { buffer, timestamp } of sound.buffers(start, end, () => {})) {
+    signal.throwIfAborted();
     meter ??= new LoudnessMeter(buffer.sampleRate, Math.max(2, buffer.numberOfChannels));
     const from = Math.max(0, Math.round((start - timestamp) * buffer.sampleRate));
     const to = Math.min(buffer.length, Math.round((end - timestamp) * buffer.sampleRate));
@@ -850,6 +866,7 @@ async function measureClip(s: Session, clip: Clip, p: Project): Promise<Loudness
     if (planes.length === 1) planes.push(planes[0]);
     meter.push(planes);
     if (performance.now() - lastYield > 12) {
+      tell((timestamp - start) / (end - start));
       await new Promise((r) => setTimeout(r, 0));
       lastYield = performance.now();
     }
@@ -3110,23 +3127,34 @@ export const cmd = {
       else toast(askedOfCompounds(p) ? NO_FILE_OF_ITS_OWN : 'Select one or more audio clips to normalise.');
       return;
     }
-    toast(`Measuring ${clips.length === 1 ? 'the clip' : `${clips.length} clips`}…`);
+    const name = `Measuring ${clips.length === 1 ? 'the clip' : `${clips.length} clips`}…`;
     const edits: Edit[] = [];
     let skipped = 0;
-    for (const clip of clips) {
-      const measured = await measureClip(s, clip, p).catch(() => null);
-      const gain = measured ? normalizationGain(measured, target) : null;
-      // A clip with a volume envelope already has a deliberate shape; leave it alone.
-      if (gain === null || clip.keyframes.volume?.length) {
-        skipped++;
-        continue;
+    const measured = await work(s, name, async (signal, tell) => {
+      const all = clips.reduce((sum, { duration }) => sum + duration, 0);
+      let before = 0;
+      for (const clip of clips) {
+        const told = (part: number): void => tell((before + part * clip.duration) / all);
+        // A server that does not answer is not waited for once "Stop" was pressed.
+        const loud = await unlessAborted(measureClip(s, clip, p, signal, told), signal).catch(() => null);
+        signal.throwIfAborted();
+        before += clip.duration;
+        const gain = loud ? normalizationGain(loud, target) : null;
+        // A clip with a volume envelope already has a deliberate shape; leave it alone.
+        if (gain === null || clip.keyframes.volume?.length) {
+          skipped++;
+          continue;
+        }
+        edits.push({
+          op: 'updateClip',
+          id: clip.id,
+          patch: { volume: clamp(Math.round(gain * 10) / 10, -48, 24) },
+        });
       }
-      edits.push({
-        op: 'updateClip',
-        id: clip.id,
-        patch: { volume: clamp(Math.round(gain * 10) / 10, -48, 24) },
-      });
-    }
+      return true;
+    });
+    // It was given up, or something else is being done.
+    if (!measured) return;
     // The measurement was asynchronous: only touch clips that still exist, on whichever timeline
     // they are. The person may have gone into a compound clip or out of one since.
     const now = s.store.get();
@@ -3448,8 +3476,7 @@ export const cmd = {
     }
     const leftOut = srtNotice(p);
     const { clips, from, tracks } = captionClips(p, ui().selection, trackId);
-    const where =
-      tracks.length === 1 ? tracks[0].name || trackLabel(p, tracks[0]) : `${tracks.length} caption tracks`;
+    const where = tracks.length === 1 ? calledTrack(p, tracks[0]) : `${tracks.length} caption tracks`;
     if (!clips.length) {
       toast(
         said(

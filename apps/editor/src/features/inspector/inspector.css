@@ -85,8 +85,17 @@
   font-size: var(--text-sm);
   line-height: 1.45;
 }
+.insp__wait {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.insp__wait .btn {
+  flex: none;
+}
 /* Where some rows have a keyframe diamond, it begins where the labels do (`.row__label` in editor.css). */
-.section__body:has(.kf) .insp__line {
+.section__body:has(.kf) :is(.insp__line, .working) {
   padding-left: 16px;
 }
 /* What is the matter with the clip's file, under its name. */

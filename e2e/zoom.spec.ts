@@ -255,6 +255,25 @@ test('it goes on over the cuts of a recording, or ends with the piece', async ({
   await expect.poll(pieces).toEqual([[1, 2], []]);
 });
 
+test('no notice lies on its line in the smallest window', async ({ page }) => {
+  await start(page);
+  await zoom(page).click();
+  await page.setViewportSize({ width: 640, height: 400 });
+  await expect(line(page)).toBeVisible();
+  const covered = async (): Promise<number> => {
+    await inPage(page, (t) => t.cmd.copy());
+    await expect(page.locator('.toast', { hasText: 'Copied' }).last()).toBeVisible();
+    return page.evaluate(() => {
+      const line = document.querySelector('.zoombar')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.toast')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((n) => n.height && n.left < line.right && n.right > line.left)
+        .filter((n) => n.top < line.bottom && n.bottom > line.top).length;
+    });
+  };
+  await expect.poll(covered).toBe(0);
+});
+
 test('the menu of a clip leads to it, for the clip that was asked', async ({ page }) => {
   await start(page);
   const picture = async () => {

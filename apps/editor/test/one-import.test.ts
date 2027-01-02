@@ -365,7 +365,8 @@ describe('files dropped on the timeline', () => {
       const done = cmd.importFiles([srt, ...files('a.png')], at);
       await vi.waitFor(() => expect(now()).toEqual([wide, 0.05, []]));
       expect(await setFrame(session as unknown as Session, { width: 1080, height: 1920 })).toMatchObject({
-        titles: 1,
+        titles: 0,
+        captions: 1,
       });
       await read('a.png');
       await done;
@@ -512,7 +513,7 @@ describe('replacing a file', () => {
     expect(atStake()).toEqual([]);
     expect((session as unknown as { importing: Set<unknown> }).importing.size).toBe(0);
     expect(pool()).toEqual(['new.png']);
-    expect(said()).toEqual(['Replaced "old.png" with "new.png".']);
+    expect(said()).toEqual(['Replaced “old.png” with “new.png”.']);
   });
 
   it('says so when something is hidden in it: the area was placed on the other one', async () => {
@@ -523,7 +524,7 @@ describe('replacing a file', () => {
     store.commit(hideArea(store.get(), 'pic', 500).edits);
     await read('new.png');
     const now = (await replaced)!;
-    expect(said()).toEqual(['Replaced "old.png" with "new.png".', PLACED_ON_OTHER]);
+    expect(said()).toEqual(['Replaced “old.png” with “new.png”.', PLACED_ON_OTHER]);
     // The same for one clip alone that gets another file from the pool, and not when it is the one it has.
     vi.mocked(toast).mockClear();
     store.commit([{ op: 'addAsset', asset: { ...now, id: 'third', name: 'third.png' } }]);

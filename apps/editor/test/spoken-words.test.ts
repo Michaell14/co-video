@@ -49,7 +49,7 @@ describe('words that are shown as they are spoken', () => {
       done: true,
       ids: ['one', 'two'],
       said:
-        'Each word lights up as it is said, in 2 titles. ' +
+        'Each word lights up as it is said, in 2 captions. ' +
         'The words are timed by their length, not by the voice. ' +
         '1 more is on a locked track and stays as it is.',
     });
@@ -61,7 +61,7 @@ describe('words that are shown as they are spoken', () => {
     // Asked for once more there is nothing to do, and nothing to say.
     expect(showWordsIn(s, ['one', 'two'], { style: 'light' })).toEqual({ done: false, ids: [], said: '' });
     expect(showWordsIn(s, ['one'], { style: 'together' }).said).toBe(
-      'The words are shown all together in 1 title.',
+      'The words are shown all together in 1 caption.',
     );
   });
 
@@ -75,7 +75,7 @@ describe('words that are shown as they are spoken', () => {
     showWordsIn(s, ['one', 'two'], { style: 'one' });
     expect(s.p.clips.one.text!.spoken.color).toBe('#ffd60a');
     const r = showWordsIn(s, ['one'], { color: '#00ff88' });
-    expect(r.said).toBe('The colour of the word is changed in 1 title.');
+    expect(r.said).toBe('The colour of the word is changed in 1 caption.');
     showWordsIn(s, ['one'], { style: 'box' });
     expect(s.p.clips.one.text!.spoken).toEqual({ style: 'box', color: '#00ff88' });
     expect(wordColor('light', '#ffdd00')).not.toBe('#ffd60a');
@@ -97,7 +97,9 @@ describe('words that are shown as they are spoken', () => {
 
   it('are timed by whoever knows better, for as many words as there are', () => {
     const s = film();
-    expect(timeWordsIn(s, 'one', [2, 10, 20]).said).toBe('These are times for 3 words, and the title has 4.');
+    expect(timeWordsIn(s, 'one', [2, 10, 20]).said).toBe(
+      'These are times for 3 words, and the caption has 4.',
+    );
     expect(timeWordsIn(s, 'one', [2, 10, 20, 24]).said).toBe('Every word has its time.');
     expect(s.p.clips.one.text!.words).toEqual([
       [2, 'Good'],
@@ -106,11 +108,11 @@ describe('words that are shown as they are spoken', () => {
       [24, 'you'],
     ]);
     expect(showWordsIn(s, ['one', 'two'], { style: 'one' }).said).toBe(
-      'The words come one by one as they are said, in 2 titles. ' +
+      'The words come one by one as they are said, in 2 captions. ' +
         'In 1 of them the words are timed by their length, not by the voice.',
     );
     expect(showWordsIn(s, ['one'], { style: 'box' }).said).toBe(
-      'Each word gets a box as it is said, in 1 title.',
+      'Each word gets a box as it is said, in 1 caption.',
     );
     expect(sharedWords(s.p, ['one']).timed).toBe(true);
     expect(timeWordsIn(s, 'one', null).said).toBe('The words are timed by their length again.');

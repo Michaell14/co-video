@@ -39,6 +39,12 @@
   .capt__line[aria-current]::before {
     background: Highlight;
   }
+  /* A drawing is in the colour of the text, so its ground has to be that of the page, which is light or dark. */
+  .way__screen {
+    background: Canvas;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
   /* These show a colour, which is what they are for. */
   .words__sample {
     forced-color-adjust: none;

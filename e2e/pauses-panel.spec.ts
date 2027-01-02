@@ -364,6 +364,79 @@ test('listening can be stopped and begun again, and closing the panel ends it', 
   await expect(found(page)).toHaveText(/^\d+ pauses/);
 });
 
+test('a file that somebody is still sending is waited for, and listened to when it is here', async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const ada = await owner(browser);
+  // Nothing leaves Ada's device until `send` is called.
+  let send = (): void => {};
+  const sent = new Promise<void>((go) => (send = go));
+  await ada.page.route('**/media/**', async (route) => {
+    if (route.request().method() === 'PUT') await sent;
+    await route.continue();
+  });
+  await importFixtures(ada.page, ['testsrc-long.mp4']);
+  await layInterview(ada.page);
+  const bo = await joins(browser, ada.page, 'Bo');
+  await select(bo.page, ['s1']);
+  await inPage(bo.page, (t) => t.cmd.setClearVoice(50, ['s1']));
+  const noise = bo.page.locator('.insp__line', { hasText: 'noise' });
+  await expect(noise).toHaveText(
+    /^Ada is uploading “Interview\.wav”, \d+%\. Its noise is listened to as soon as the file is here\.$/,
+  );
+  await inPage(bo.page, (t) => t.cmd.removePauses());
+  await expect(found(bo.page)).toHaveText(
+    /^Ada is uploading “Interview\.wav”, \d+%\. Its pauses are looked for as soon as the file is here\.$/,
+  );
+  await expect(remove(bo.page)).toHaveAccessibleDescription(/^Ada is uploading “Interview\.wav”/);
+  send();
+  await expect(found(bo.page)).toHaveText(/^\d+ pauses/, { timeout: 30_000 });
+  await bo.page.keyboard.press('Escape');
+  await expect(noise).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
+  for (const one of [ada, bo]) {
+    expect(one.errors).toEqual([]);
+    await one.leave();
+  }
+});
+
+test('of a file that cannot be read it is not said that nobody speaks in it', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const ada = await owner(browser);
+  await importFixtures(ada.page, ['testsrc-long.mp4']);
+  await layInterview(ada.page);
+  const voice: string = await inPage(ada.page, (t) => t.session.store.get().clips.s1.assetId);
+  await expect
+    .poll(() => inPage(ada.page, (t, id) => !!t.session.store.get().assets[id].uploaded, voice), {
+      timeout: 30_000,
+    })
+    .toBe(true);
+  const link: string = await inPage(ada.page, (t) => t.session.inviteLink('editor'));
+  const context = await browser.newContext();
+  // What Bo gets of it is nothing but rubbish.
+  await context.route(`**/*${voice}*`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'audio/wav', body: Buffer.alloc(4000, 7) })
+      : route.continue(),
+  );
+  const bo = await context.newPage();
+  await bo.goto(link);
+  await bo.waitForFunction(() => {
+    const { session } = (window as any).tandem ?? {};
+    return session?.player && session.getMeta().synced;
+  });
+  await select(bo, ['s1']);
+  await inPage(bo, (t) => t.cmd.removePauses());
+  await expect(found(bo)).toHaveText('“Interview.wav” cannot be read, so its pauses are not known.');
+  await bo.keyboard.press('Escape');
+  await inPage(bo, (t) => t.cmd.setClearVoice(50, ['s1']));
+  await expect(bo.locator('.insp__line', { hasText: 'noise' })).toHaveText(
+    '“Interview.wav” cannot be read, so its noise is not known.',
+  );
+  await context.close();
+  await ada.leave();
+});
+
 test('stays open while others edit, and goes by what is there', async ({ browser }) => {
   test.setTimeout(90_000);
   const ada = await owner(browser);

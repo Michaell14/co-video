@@ -2906,7 +2906,7 @@ export class Session {
     try {
       const probe = await probeFile(file);
       if (probe.asset.kind !== old.kind) {
-        toast(`"${file.name}" is ${probe.asset.kind}, but "${old.name}" is ${old.kind}.`, 'error');
+        toast(`“${file.name}” is ${probe.asset.kind}, but “${old.name}” is ${old.kind}.`, 'error');
         return null;
       }
       const thumb = await fitPoster(probe.asset.thumb);
@@ -2939,7 +2939,7 @@ export class Session {
         flawed: [{ asset, undecodable: probe.undecodable }],
         replacing: old.name,
       });
-      if (!told) sayDone(this, `Replaced "${old.name}" with "${asset.name}".`, 'info');
+      if (!told) sayDone(this, `Replaced “${old.name}” with “${asset.name}”.`, 'info');
       if (hiddenInFile(this.store.get(), asset.id)) sayDone(this, PLACED_ON_OTHER, 'info');
       if (old.duration > 0 && asset.duration > 0 && asset.duration < old.duration - 0.05) {
         sayDone(

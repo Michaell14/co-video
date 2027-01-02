@@ -29,6 +29,7 @@ import {
   not,
   sentences,
   some,
+  textsSaid,
   TOOK_NOTHING,
   type Worked,
   type WorkHost,
@@ -148,7 +149,7 @@ export function showWordsIn(
     done: true,
     ids: edits.map((e) => (e as { id: ID }).id),
     said: sentences(
-      style ? shown(style, free.length) : `The colour of the word is changed in ${captions(free.length)}.`,
+      style ? shown(style, counted(p, free)) : `The colour of the word is changed in ${counted(p, free)}.`,
       !!style &&
         style !== 'together' &&
         guessed > 0 &&
@@ -160,13 +161,17 @@ export function showWordsIn(
   };
 }
 
-const captions = (n: number): string => some(n, 'title', 'titles');
+/** What they are is what their tracks say. */
+const counted = (p: Project, clips: readonly Clip[]): string => {
+  const captions = clips.filter((c) => isCaptionTrack(p.tracks[c.trackId])).length;
+  return textsSaid({ captions, titles: clips.length - captions });
+};
 
-function shown(style: SpokenStyle, n: number): string {
-  if (style === 'together') return `The words are shown all together in ${captions(n)}.`;
-  if (style === 'light') return `Each word lights up as it is said, in ${captions(n)}.`;
-  if (style === 'box') return `Each word gets a box as it is said, in ${captions(n)}.`;
-  return `The words come one by one as they are said, in ${captions(n)}.`;
+function shown(style: SpokenStyle, where: string): string {
+  if (style === 'together') return `The words are shown all together in ${where}.`;
+  if (style === 'light') return `Each word lights up as it is said, in ${where}.`;
+  if (style === 'box') return `Each word gets a box as it is said, in ${where}.`;
+  return `The words come one by one as they are said, in ${where}.`;
 }
 
 /**
@@ -184,7 +189,8 @@ export function timeWordsIn(s: WorkHost, id: ID, at: readonly number[] | null): 
   const words = at && timedWords(clip.text.content, at);
   if (at && !words) {
     const n = wordsOf(clip.text.content).length;
-    return not(`These are times for ${some(at.length, 'word', 'words')}, and the title has ${n}.`);
+    const what = isCaptionTrack(p.tracks[clip.trackId]) ? 'caption' : 'title';
+    return not(`These are times for ${some(at.length, 'word', 'words')}, and the ${what} has ${n}.`);
   }
   if (!made(s, [{ op: 'updateClip', id, patch: { text: { ...clip.text, words } } }]))
     return not(TOOK_NOTHING);

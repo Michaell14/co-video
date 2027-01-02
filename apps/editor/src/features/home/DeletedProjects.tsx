@@ -193,7 +193,7 @@ function DeletedProject({
     <li ref={row} className="bin__row" aria-busy={busy}>
       <div className="bin__thumb">{p.thumb ? <img src={p.thumb} alt="" draggable={false} /> : <Film />}</div>
       <div className="bin__words">
-        <div className="bin__name" id={name}>
+        <div className="bin__name" id={name} dir="auto">
           {p.name}
         </div>
         <div className="bin__when">

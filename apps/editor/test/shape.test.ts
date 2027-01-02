@@ -100,7 +100,7 @@ describe('the titles of a project whose frame gets another shape', () => {
     const p = project(titled());
     const { edits, fitted } = titleEdits(p, TALL);
     const after = places(applyEdits(p, edits));
-    expect(fitted).toBe(3);
+    expect(fitted).toHaveLength(3);
     expect(after.long[0]).toBeLessThan(0.06);
     expect(after.name[1]).toBeGreaterThan(-0.3);
     expect(after.short).toEqual([0.05, 0, 0]);
@@ -137,13 +137,13 @@ describe('the titles of a project whose frame gets another shape', () => {
     for (const between of [WIDE, SQUARE, SCOPE]) {
       const p = project(made, TALL);
       const there = titleEdits(p, between);
-      expect(there.fitted).toBe(0);
+      expect(there.fitted).toEqual([]);
       const other = applyEdits(p, [{ op: 'settings', patch: between }, ...there.edits]);
       expect(other.clips.broad.text!.size).toBe(0.054);
       // Only those are written to that the way back would have changed.
       expect(there.edits.map((e) => 'id' in e && e.id)).not.toContain('short');
       const back = titleEdits(other, TALL);
-      expect(back.fitted).toBe(0);
+      expect(back.fitted).toEqual([]);
       expect(applyEdits(other, back.edits).clips).toEqual(p.clips);
     }
   });
@@ -208,6 +208,7 @@ describe('the titles of a project whose frame gets another shape', () => {
     expect(frameEdits(p, { width: 3840, height: 2160 })).toEqual({
       edits: [{ op: 'settings', patch: { width: 3840, height: 2160 } }],
       titles: 0,
+      captions: 0,
     });
   });
 
@@ -331,12 +332,16 @@ describe('filling the frame', () => {
   });
 
   it('is told in one and in many', () => {
-    expect(shapeNotice({ bars: [], titles: 0 })).toBeNull();
-    expect(shapeNotice({ bars: ['a'], titles: 0 })).toBe('1 clip does not fill the new frame.');
-    expect(shapeNotice({ bars: ['a', 'b'], titles: 1 })).toBe(
+    expect(shapeNotice({ bars: [], titles: 0, captions: 0 })).toBeNull();
+    expect(shapeNotice({ bars: ['a'], titles: 0, captions: 0 })).toBe('1 clip does not fill the new frame.');
+    expect(shapeNotice({ bars: ['a', 'b'], titles: 1, captions: 0 })).toBe(
       '2 clips do not fill the new frame. 1 title was made to fit.',
     );
-    expect(shapeNotice({ bars: [], titles: 3 })).toBe('3 titles were made to fit.');
+    expect(shapeNotice({ bars: [], titles: 3, captions: 0 })).toBe('3 titles were made to fit.');
+    expect(shapeNotice({ bars: [], titles: 0, captions: 1 })).toBe('1 caption was made to fit.');
+    expect(shapeNotice({ bars: [], titles: 1, captions: 40 })).toBe(
+      '40 captions and 1 title were made to fit.',
+    );
     expect(filledNotice('cover', 1, 0)).toBe('1 clip now fills the frame.');
     expect(filledNotice('blur', 2, 1)).toBe(
       '2 clips are now on blurred copies of themselves. 1 more is on a locked track and stays as it is.',
@@ -426,7 +431,7 @@ describe('changing the frame', () => {
   it('is one step, and answers with what there is to tell', async () => {
     const session = sessionOf([shot('one'), ...titled()]);
     const news = await setFrame(session, TALL);
-    expect(news).toEqual({ bars: ['one'], titles: 3 });
+    expect(news).toEqual({ bars: ['one'], titles: 3, captions: 0 });
     expect(session.store.root().settings).toMatchObject(TALL);
     expect(await setFrame(session, TALL)).toBeNull();
     expect(await setFrame(session, { width: 2160, height: 3840 })).toBeNull();
@@ -451,7 +456,11 @@ describe('changing the frame', () => {
     store.beginGesture();
     for (const height of [1400, 1700, 1920])
       store.commit([{ op: 'settings', patch: { width: 1080, height } }], { merge: true });
-    expect(await setFrame(session, TALL, { merge: true, from: WIDE })).toEqual({ bars: ['one'], titles: 3 });
+    expect(await setFrame(session, TALL, { merge: true, from: WIDE })).toEqual({
+      bars: ['one'],
+      titles: 3,
+      captions: 0,
+    });
     expect(places(store.root()).long[0]).toBeLessThan(0.06);
     store.undo();
     expect(store.root().settings).toMatchObject(WIDE);
@@ -469,7 +478,7 @@ describe('changing the frame', () => {
     // What somebody does during the wait is kept, and is no part of the step.
     store.commit([{ op: 'updateClip', id: 'short', patch: { y: 0.2 } }]);
     for (const now of arrive) now();
-    expect(await second).toEqual({ bars: [], titles: 3 });
+    expect(await second).toEqual({ bars: [], titles: 3, captions: 0 });
     expect(store.root().settings).toMatchObject(TALL);
     store.undo();
     expect(store.root().settings).toMatchObject(WIDE);

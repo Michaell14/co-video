@@ -136,6 +136,18 @@ test('every menu stands whole in a small window, and so does every one it leads 
   await commit(page, [{ op: 'updateTrack', id: words, patch: { name: 'Captions' } }]);
   expect(await labels(await menuOf(page, 'title'))).toContain('Captions');
   await lookThrough(page, 'a caption');
+  // With cameras that can be lined up, and over another one, as when two people have placed them at one moment.
+  await commit(page, [
+    { op: 'updateClip', id: 'solid', patch: { start: 20 } },
+    { op: 'updateClip', id: 'tone', patch: { start: 0 } },
+  ]);
+  await select(page, Object.keys((await root(page)).clips));
+  expect(await labels(await menuOf(page, 'title'))).toContain('Move to a free track');
+  await lookThrough(page, 'a caption with all the rest');
+  await commit(page, [
+    { op: 'updateClip', id: 'solid', patch: { start: 60 } },
+    { op: 'updateClip', id: 'tone', patch: { start: 80 } },
+  ]);
   await commit(page, [{ op: 'updateTrack', id: words, patch: { name } }]);
 
   // With music under a picture, whose beats are known, there is one entry more, and one that leads on for the music.
@@ -239,7 +251,6 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
     'Enabled',
     'Unlink',
     'Find and mark',
-    'Label',
   ]);
   // The speed the clip has is the marked one of a few.
   const speed = await submenu(page, 'Speed');
@@ -292,7 +303,7 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
   expect((await root(page)).clips.film.fit).toBe('stretch');
   await expect(page.locator('.toast', { hasText: '1 clip is now stretched to the frame.' })).toBeVisible();
   await menuOf(page, 'film');
-  await (await submenu(page, 'Label')).getByRole('menuitemradio', { name: 'Teal' }).click();
+  await (await submenu(page, 'Find and mark')).getByRole('menuitemradio', { name: 'Teal' }).click();
   expect((await root(page)).clips.film.label).toBeTruthy();
 });
 
@@ -347,14 +358,16 @@ test('a submenu is gone into and out of with the keyboard, one step at a time', 
 
   // The colours are a row: left goes along it, and from its first one out of it.
   await page.keyboard.press('Shift+F10');
-  await page.keyboard.type('lab');
+  await page.keyboard.type('find');
   await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('menuitem', { name: /^Match frame/ })).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitemradio').first()).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('menuitemradio').nth(1)).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
-  await expect(page.getByRole('menuitem', { name: 'Label', exact: true })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Find and mark', exact: true })).toBeFocused();
 });
 
 test('a submenu opens under a pointer that rests, and stays while the pointer is on its way', async ({
@@ -469,13 +482,14 @@ test('whoever may only look reads the whole menu, and why most of it is off', as
   await clipOf(other.page, 'title').click({ button: 'right', position: { x: 8, y: 20 } });
   const menu = other.page.getByRole('menu');
   const why = 'You have view-only access to this project.';
-  for (const name of [/^Cut/, /^Paste/, /^Delete/, /^Edit text/, 'Attributes', 'Label'])
+  for (const name of [/^Cut/, /^Paste/, /^Delete/, /^Edit text/, 'Attributes', 'Words'])
     await expect(menuEntry(other.page, name)).toHaveAttribute('aria-description', why);
   // One that leads on stays shut, and what changes nothing can be chosen.
-  await menuEntry(other.page, 'Label').click({ force: true });
+  await menuEntry(other.page, 'Words').click({ force: true });
   await expect(menu).toHaveCount(1);
   await expect(menuEntry(other.page, /^Copy/)).toBeEnabled();
   await expect(await submenu(other.page, 'Find and mark')).toBeVisible();
+  await expect(menuEntry(other.page, 'Label')).toHaveAttribute('aria-description', why);
   await close(other.page);
   await other.page.getByRole('button', { name: 'Menu', exact: true }).click();
   await expect(menuEntry(other.page, /^Import media/)).toHaveAttribute('aria-description', why);

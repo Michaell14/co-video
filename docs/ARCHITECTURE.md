@@ -1284,7 +1284,9 @@ copy, and the frame or the piece of sound is made again (`letGo`). An export is 
 main timeline, whichever is open, so a file used inside a compound clip is told of under the clip of
 the main timeline that shows it. A compound clip that draws nothing is a problem of the same kind
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
-rendering.
+rendering. A clip with Clear voice that still has its noise, because nobody could listen to it or
+because nobody ever pauses, is told of at the end: nothing is missing for it, so the dialog does not
+speak of gaps (`leavesNoise`).
 
 What the export dialog says beforehand is three lists, made in `apps/editor/src/features/export`.
 `checkExportMedia` has the first. `knownLosses` (`plan.ts`) adds what `missingParts` knows of files
@@ -1599,7 +1601,8 @@ read: after a seek, in every chunk of an export, on both sides of a cut and in a
 (`e2e/engine-clear-voice.spec.ts`). Until the print is there a preview plays the file as it is, and
 `AudioGraph.listened` has the player start its sound again when it is. A file that was not there yet
 when it was to be listened to (`noiseUnheard`) plays as it is as well, and is asked for again while it
-plays. An export and `measureMix` wait for the print. The waveforms and the listening for speech go by the file as it was recorded. A
+plays. Where the listening for speech came to nothing there is no print either: the voice itself
+would be taken for the noise. An export and `measureMix` wait for the print. The waveforms and the listening for speech go by the file as it was recorded. A
 strength is part of the `structuralKey`, so while something plays a change of it starts the sound
 again. A project with a strength in it has layout 5. What a screen calls is `state/clearVoice.ts` of
 the editor: which sound clips a selection comes to, and what is done to them in words (`noiseFound`,
@@ -1699,7 +1702,9 @@ give them, so one could take the place of the line-up later. `state/textCaptions
 one step of each of these, on a track of its own, and says what was left out and what is uncertain. The times
 of the words go into the document with the caption (`saidWords`, `TextProps.words`), and one that is moved
 gets new ones. Captions of a file have none, and their own times are right: when one of them is moved or
-tapped, those behind it stay.
+tapped, those behind it stay. An hour of speech takes seconds to go through, so all of this is written as
+steps (`Steps`), which `inPieces` of the editor does ten milliseconds at a time. What the project was asked
+for at the beginning is asked for again at the end, and if it is another by then the steps begin anew.
 
 What is in doubt is known to nobody but the browser that made the captions. `state/captionBar.ts` keeps every
 step with the captions that it put, moved and doubts, and adds up those that are not undone, so Undo brings a
@@ -2109,7 +2114,8 @@ the device still is not there when the recording runs, the picture does not wait
   at a time, and ends when the project is left. A panel that shows it itself says so by `useWorkHere`. Else
   it is in the bar over the timeline (`WorkInBar.tsx`), which gives it up after the slider of the zoom
   when it gets narrow (`ui/bar.ts`), and tells `holdInBar` whether it has it on the screen. Only when neither has
-  it is there a notice, so it is never in two places.
+  it is there a notice, so it is never in two places. What is mostly done within a tenth of a second and only
+  takes long in a long film (`soon`, `state/pieces.ts`) is work from then on, and not before.
 - **A drop is decided in one place.** `features/timeline/landing.ts` takes the project and what is
   dropped (clips, copies of them, a file, a compound clip, a title) and returns the edits, the clips
   they replace, the words for beside the pointer or the reason why nothing can be dropped there. The

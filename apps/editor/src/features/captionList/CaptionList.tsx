@@ -6,7 +6,7 @@
 import { ArrowLeft, Lock, MoreHorizontal } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { clipAt, clipEnd, formatClock, fpsOf, trackLabel, type Clip, type ID } from '@tandem/core';
+import { clipAt, clipEnd, closedOff, formatClock, fpsOf, trackLabel, type Clip, type ID } from '@tandem/core';
 import { typed } from '@tandem/engine';
 import { usePlayer, useProject, useSession } from '../../session/hooks';
 import { captionsOf, captionTracks, useCaptionList } from '../../state/captionList';
@@ -319,7 +319,7 @@ export function CaptionList({ onBack }: { onBack?: () => void }) {
             <Select
               ariaLabel="Track"
               value={track.id}
-              options={tracks.map((t, i) => ({ value: t.id, label: `${tags[i]} ${t.name}` }))}
+              options={tracks.map((t, i) => ({ value: t.id, label: `${tags[i]} ${closedOff(t.name)}` }))}
               onChange={(id) => useCaptionList.setState({ track: id })}
             />
           )}

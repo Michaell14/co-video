@@ -203,14 +203,19 @@ describe('lining clips up by their sound', () => {
 
   it('does not say what is heard in others that nobody could listen to', () => {
     const [cam, mic] = [
-      { id: 'cam.mp4', why: 'missing' as const, maybe: null },
+      { id: 'cam.mp4', why: 'unreadable' as const, maybe: null },
       { id: 'mic.wav', why: 'strange' as const, maybe: null },
     ];
     const s = seat();
     expect(lineUpIn(s, { clips: CLIPS, heard: heard([], [cam, mic]) })).toMatchObject({
       done: false,
-      said: '“cam.mp4” could not be read, so it has not moved. There is nothing else to line “mic.wav” up with.',
+      said: '“cam.mp4” cannot be read, so it has not moved. There is nothing else to line “mic.wav” up with.',
     });
+    // One that is still to come is worth another try.
+    expect(lineUpIn(s, { clips: CLIPS, heard: heard([], [{ ...cam, why: 'missing' }, mic]) }).said).toBe(
+      '“cam.mp4” is not here. It has not moved. Try again when the file is here. ' +
+        'There is nothing else to line “mic.wav” up with.',
+    );
   });
 
   it('takes one guess that goes by another, whichever of them it is told first', () => {

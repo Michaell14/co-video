@@ -10,6 +10,7 @@
 import type * as Y from 'yjs';
 import {
   calledIn,
+  closedOff,
   findClip,
   isCompound,
   isRefused,
@@ -184,7 +185,7 @@ export function watchTaken(host: TakenHost): () => void {
     for (const who of new Set(gone.map(doer))) {
       const theirs = gone.filter((loss) => doer(loss) === who);
       const own = who === host.self.id;
-      const name = own ? 'You' : (theirs[0].by?.user.name ?? 'Somebody');
+      const name = own ? 'You' : closedOff(theirs[0].by?.user.name ?? 'Somebody');
       const { text, action } = goneNotice(host, name, theirs[0].was, theirs);
       toast(own ? text.replace(/\.$/, ' in another tab.') : text, 'info', action);
     }

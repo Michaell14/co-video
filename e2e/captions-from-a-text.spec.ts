@@ -322,6 +322,73 @@ test('the picture is not zoomed while somebody taps along: Enter and Escape are 
   expect(problems(errors)).toEqual([]);
 });
 
+test('the captions of an hour are lined up while the page goes on, and that can be stopped', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  await lay(page);
+  // Somebody who speaks for an hour, as if it had been listened to.
+  const text: string = await inPage(page, (t) => {
+    const { store, speech } = t.session;
+    const { assetId } = store.get().clips.said;
+    store.commit([
+      { op: 'updateAsset', id: assetId, patch: { duration: 3600 } },
+      { op: 'updateClip', id: 'said', patch: { duration: 30 * 3600 } },
+    ]);
+    const said: [number, number][] = [];
+    for (let at = 1, i = 0; at < 3590; i++) {
+      said.push([at, at + 1.5 + ((i * 7) % 11) / 3]);
+      at = said[i][1] + 0.3 + ((i * 5) % 7) / 6;
+    }
+    Object.assign(speech, {
+      known: () => said,
+      said: () => said,
+      unheard: () => false,
+      ready: async () => {},
+    });
+    const words = 'then we went along the river and somebody told a long story about boats'.split(' ');
+    return Array.from({ length: 9000 }, (_, i) => words[(i * 5) % 14] + (i % 11 === 10 ? '.' : '')).join(' ');
+  });
+  const bar = page.locator('.tl__work');
+  await fromText(page, text);
+  await expect(bar).toContainText(/Making the captions….*[1-9]\d? %/s);
+  await expect(toast(page, /^Added \d+ captions/)).toBeVisible({ timeout: 60_000 });
+  const made = await captions(page);
+  expect(made.length).toBeGreaterThan(400);
+
+  // "It begins here" on an early one lines up all the others. Stopped, it has changed nothing.
+  await inPage(page, (t, id) => t.ui.getState().select([id]), made[4].id);
+  await seek(page, made[4].start + 30);
+  const before = await steps(page);
+  const here = check(page).getByRole('button', { name: 'It begins here' });
+  await here.click();
+  await expect(bar).toContainText(/Lining up the captions….*[1-9]\d? %/s);
+  await bar.getByRole('button', { name: 'Stop' }).click();
+  await expect(bar).toHaveCount(0);
+  expect(await captions(page)).toEqual(made);
+  await here.click();
+  await expect(toast(page, /^Moved the caption and lined up \d+ others anew\./)).toBeVisible({
+    timeout: 60_000,
+  });
+  expect((await captions(page))[4].start).toBe(made[4].start + 30);
+  expect(await steps(page)).toBe(before + 1);
+
+  // What was tapped is still there when the lining up after it was stopped.
+  await inPage(page, (t, id) => void t.cmd.tapCaptions(id), made[4].id);
+  await heard(page, made[4].start);
+  await page.keyboard.press('Space');
+  await expect(tapping(page)).toContainText(/1 of \d+/);
+  await page.keyboard.press('Enter');
+  await bar.getByRole('button', { name: 'Stop' }).click();
+  await expect(tapping(page)).toContainText(/1 of \d+/);
+  await page.keyboard.press('Enter');
+  await expect(toast(page, /^Put 1 caption where you tapped/)).toBeVisible({ timeout: 60_000 });
+  await expect(tapping(page)).toHaveCount(0);
+  expect(await steps(page)).toBe(before + 2);
+  expect(problems(errors)).toEqual([]);
+});
+
 test('a window that opens stops the film, and the line is there afterwards as it was', async ({ page }) => {
   const errors = trackErrors(page);
   await localProject(page);
@@ -364,6 +431,25 @@ test('a window that opens stops the film, and the line is there afterwards as it
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('combobox')).toBeFocused();
   await plays();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('combobox')).toHaveCount(0);
+
+  // The source monitor lies over the line: the keys are for the file then, and Escape puts it away.
+  await inPage(page, (t) => {
+    const { assets } = t.session.store.get();
+    t.cmd.openSource(Object.keys(assets).find((id) => assets[id].kind === 'video'));
+  });
+  const file = page.locator('.source__screen');
+  await expect(file).toBeVisible();
+  const button = (name: string) => page.locator('.transport').getByRole('button', { name, exact: true });
+  await expect(button('Pause')).toBeVisible();
+  const count = (await tapping(page).textContent())!;
+  await page.keyboard.press('Space');
+  await expect(button('Play')).toBeVisible();
+  expect(await playing(page)).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(file).toHaveCount(0);
+  await expect(tapping(page)).toHaveText(count);
   expect(problems(errors)).toEqual([]);
 });
 
@@ -591,16 +677,28 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'Make captions' }).tap();
     const line = check(page);
     await expect(line).toContainText(/1 of \d+ to check/);
+    // Upright, and on its side, where the line has half of the window.
     const fits = async (names: string[]): Promise<void> => {
-      for (const name of names) {
-        const box = (await page.locator('.capbar').getByRole('button', { name, exact: true }).boundingBox())!;
-        expect(box.height, name).toBeGreaterThanOrEqual(44);
-        expect(box.x, name).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width, name).toBeLessThanOrEqual(390);
+      for (const size of [
+        { width: 640, height: 360 },
+        { width: 390, height: 664 },
+      ]) {
+        await page.setViewportSize(size);
+        await expect(page.locator('.app')).toHaveAttribute('data-form', size.width > 500 ? 'beside' : 'one');
+        const line = (await page.locator('.capbar').boundingBox())!;
+        for (const name of names) {
+          const box = (await page
+            .locator('.capbar')
+            .getByRole('button', { name, exact: true })
+            .boundingBox())!;
+          expect(box.height, name).toBeGreaterThanOrEqual(44);
+          expect(box.x, name).toBeGreaterThanOrEqual(line.x);
+          expect(box.x + box.width, `${name}, ${size.width}`).toBeLessThanOrEqual(line.x + line.width);
+        }
+        // There is still a picture over it.
+        const box = (await page.locator('.viewer canvas').first().boundingBox())!;
+        expect(box.height).toBeGreaterThan(100);
       }
-      // There is still a picture over it.
-      const box = (await page.locator('.viewer canvas').first().boundingBox())!;
-      expect(box.height).toBeGreaterThan(100);
     };
     await fits(['Hear it', 'It begins here', 'It is right', 'Tap along', 'Close']);
     await line.getByRole('button', { name: 'Tap along' }).tap();

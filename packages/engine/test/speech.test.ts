@@ -21,7 +21,7 @@ interface File {
   start?: number;
   parts: { at: number; x: Float32Array; rate?: number }[];
 }
-let files: Record<string, File | 'missing' | 'unreadable' | 'undecodable' | 'silent'> = {};
+let files: Record<string, File | 'missing' | 'unreadable' | 'undecodable' | 'silent' | 'damaged'> = {};
 /** Every file that was read, in order. */
 let read: string[] = [];
 /** What a read waits for before it gives anything. */
@@ -32,9 +32,10 @@ beforeEach(() => {
   hold = null;
   files = {};
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (this: Sound) {
+  vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (this: Sound, _from, _to, report) {
     read.push(this.assetId);
     if (hold) await hold;
+    if (files[this.assetId] === 'damaged') return report({ lost: 'all', from: 0, cause: 'EncodingError' });
     const file = files[this.assetId] as File;
     for (const { at, x, rate = RATE } of file.parts)
       for (let i = 0; i < x.length; i += 1024) {
@@ -246,6 +247,23 @@ describe('listening for somebody who speaks', () => {
     expect(finder.of('gone')).toBeNull();
     await finder.ready(['gone']);
     expectSpans(finder.of('gone'), [[0.5, 1.5]]);
+  });
+
+  it('knows why nothing was heard in a file: it is still to come, it is broken, or nothing here plays it', async () => {
+    files = { mute: 'silent', odd: 'undecodable', torn: 'unreadable', bad: 'damaged' };
+    const finder = new SpeechFinder(library);
+    const all = ['mute', 'odd', 'torn', 'bad', 'gone'];
+    const why = (of = finder): unknown[] => all.map((id) => of.whyUnheard(id));
+    expect(why()).toEqual([null, null, null, null, null]);
+    await finder.ready(all);
+    expect(why()).toEqual([null, 'undecodable', 'unreadable', 'unreadable', 'away']);
+    expect(all.map((id) => finder.unheard(id))).toEqual([false, true, true, true, true]);
+    // One that goes by what this one has heard, as an export does, knows it as well.
+    expect(why(new SpeechFinder(library, finder))).toEqual(why());
+    files.gone = { parts: [{ at: 0, x: talk(2, [[0.5, 1.5]]) }] };
+    finder.forget('gone');
+    await finder.ready(['gone']);
+    expect(finder.whyUnheard('gone')).toBeNull();
   });
 
   it('looks again after a while for a file that was not there', async () => {

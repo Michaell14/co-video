@@ -523,7 +523,7 @@ describe('a compound clip that stops existing while it is open', () => {
     expect(host.player.frame).toBe(230);
     expect(host.player.range).toEqual({ in: 100, out: 400 });
     expect([ui().ppf, ui().scrollX]).toEqual([5, 700]);
-    expect(said()).toEqual(['Scene was removed. You are back on the main timeline.']);
+    expect(said()).toEqual(['“Scene” was removed. You are back on the main timeline.']);
     stop();
   });
 
@@ -543,7 +543,7 @@ describe('a compound clip that stops existing while it is open', () => {
     expect(store.looking()).toBe(MAIN);
     expect(ui().seqPath).toEqual([]);
     expect(host.player.frame).toBe(230);
-    expect(said()).toEqual(['Opening was removed. You are back on the main timeline.']);
+    expect(said()).toEqual(['“Opening” was removed. You are back on the main timeline.']);
     stop();
   });
 
@@ -563,7 +563,7 @@ describe('a compound clip that stops existing while it is open', () => {
     expect(store.looking()).toBe(MAIN);
     expect(ui().seqPath).toEqual([]);
     expect(host.player.frame).toBe(230);
-    expect(said()).toEqual(['Scene was removed. You are back on the main timeline.']);
+    expect(said()).toEqual(['“Scene” was removed. You are back on the main timeline.']);
     stop();
   });
 
@@ -577,7 +577,7 @@ describe('a compound clip that stops existing while it is open', () => {
     store.undo();
     expect(store.looking()).toBe(MAIN);
     expect(ui().seqPath).toEqual([]);
-    expect(said()).toEqual(['Detail was removed. You are back on the main timeline.']);
+    expect(said()).toEqual(['“Detail” was removed. You are back on the main timeline.']);
     stop();
   });
 
@@ -603,7 +603,7 @@ describe('a compound clip that stops existing while it is open', () => {
     expect(removedNotice(undefined)).toBe(
       'The compound clip was removed. You are back on the main timeline.',
     );
-    expect(removedNotice('Scene')).toBe('Scene was removed. You are back on the main timeline.');
+    expect(removedNotice('Scene')).toBe('“Scene” was removed. You are back on the main timeline.');
     expect(removedNotice('Scene', true, 'Ada')).toBe('Ada removed “Scene”.');
     expect(removedNotice(undefined, true, 'Ada')).toBe('Ada removed the compound clip.');
   });
@@ -689,7 +689,7 @@ describe('following someone through compound clips', () => {
     expect(store.looking()).toBe(aside);
     expect(path()).toEqual([aside]);
     expect(host.player.frame).toBe(130);
-    expect(said()).toEqual(['Outer was removed.']);
+    expect(said()).toEqual(['“Outer” was removed.']);
     vi.mocked(toast).mockClear();
 
     // They are on the main timeline by then, which is where the person goes as well.
@@ -697,7 +697,7 @@ describe('following someone through compound clips', () => {
     store.commit(deleteSequence(store.get(), aside));
     expect(store.looking()).toBe(MAIN);
     expect(host.player.frame).toBe(77);
-    expect(said()).toEqual(['Aside was removed.']);
+    expect(said()).toEqual(['“Aside” was removed.']);
     stop();
     ui().set({ following: null });
   });

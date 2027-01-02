@@ -5,6 +5,7 @@
  */
 import {
   clipLabel,
+  closedOff,
   pictureFrame,
   resolveFrame,
   type Asset,
@@ -101,7 +102,8 @@ export const pictureNotice = (
   missing: Pick<MissingPicture, 'name' | 'why'> & Partial<Pick<MissingPicture, 'within'>>,
   gap: DecoderGap | null = decoderGap('video'),
 ): string => {
-  const { name, why, within } = missing;
+  const { why, within } = missing;
+  const name = closedOff(missing.name);
   // How far a file has got comes last, after the compound clip it is in.
   if (typeof why === 'object') return arrivalNotice(why, `${name}${inside(within)}`);
   if (why === 'undecodable') return undecodable(name, 'video', gap);

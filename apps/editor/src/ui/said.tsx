@@ -1,12 +1,12 @@
 /**
  * What somebody has written, among the words of the editor. These are read from the left. A name in Arabic or
  * Hebrew is read from the right, and unless the browser is told where such a name begins and ends, its full stop
- * goes to the end that an English line has. A line that is nothing but a text of somebody has `dir="auto"`.
+ * goes to the end that an English line has. A name without quotes is closed off where the sentence is made (see
+ * `closedOff`), and a line that is nothing but a text of somebody has `dir="auto"`.
  */
 import { Fragment, type ReactNode } from 'react';
+import { FROM_RIGHT } from '@tandem/core';
 
-/** Any letter of a script that is read from the right, some of them by the half of a pair that they begin with. */
-const FROM_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\ud802\ud803\ud83a\ud83b]/;
 const LATIN = /\p{Script=Latin}/u;
 
 /** Words for the screen, in which each name in quotes is read from its own side. Others come back as they are. */

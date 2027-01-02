@@ -1,9 +1,12 @@
 /** Clear voice by hand, by keyboard, in the menus, on the phone and with others in the project. */
 import { expect, test, type Page } from '@playwright/test';
+import { voice } from '../packages/core/test/signals';
+import { add, noise } from '../packages/engine/test/recording';
 import { group, inPage, problems } from './compound-stage';
 import { dockTab, importFixtures, submenu, trackErrors } from './helpers';
 import { joins, owner } from './people';
-import { interview, intoClips, layInterview, onPhone } from './spoken-stage';
+import { wav } from './sound-stage';
+import { interview, intoClips, layInterview, onPhone, RATE } from './spoken-stage';
 
 const strengths = (page: Page): Promise<number[]> =>
   inPage(page, (t) => ['s1', 's2', 's3'].map((id) => t.session.store.get().clips[id].clearVoice));
@@ -23,6 +26,18 @@ const line = (page: Page) =>
 const lying = (page: Page, id: string) => page.locator(`[data-clip="${id}"]`);
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text });
 
+/** Nothing is heard on this page until its `hear` is called. */
+const hearsNothing = (page: Page): Promise<void> =>
+  inPage(page, (t) => {
+    const { speech } = t.session;
+    const listen = speech.listen.bind(speech);
+    const until = new Promise<void>((go) => ((window as any).hear = go));
+    speech.listen = async (id: string, stopped: () => boolean) => {
+      await until;
+      return stopped() ? null : listen(id, stopped);
+    };
+  });
+
 test('is switched on in the inspector, says what it does, and goes on all pieces of the take', async ({
   page,
 }) => {
@@ -36,9 +51,6 @@ test('is switched on in the inspector, says what it does, and goes on all pieces
   await toggle(page).click();
   await expect(toggle(page)).toBeChecked();
   expect(await strengths(page)).toEqual([50, 0, 0]);
-  await expect(line(page)).toHaveText(
-    /^(Listening to the noise… \d+ %|Takes out the 50 Hz hum and turns down the steady noise\.)$/,
-  );
   await expect(line(page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
 
   // The strength is set once, where the slider is let go of.
@@ -75,6 +87,70 @@ test('is switched on in the inspector, says what it does, and goes on all pieces
     '—',
   );
   expect(problems(errors)).toEqual([]);
+});
+
+test('the listening shows how far it is and can be stopped, and does not begin again by itself', async ({
+  page,
+}) => {
+  await interview(page);
+  await hearsNothing(page);
+  await select(page, ['s1']);
+  await toggle(page).click();
+  const inspector = page.locator('.insp');
+  const inBar = page.locator('.tl__toolbar').getByRole('progressbar');
+  await expect(inspector.getByRole('progressbar')).toBeVisible();
+  await expect(inBar).toHaveCount(0);
+  await expect(page.locator('.toast--working')).toHaveCount(0);
+  // It goes on while somebody works elsewhere, and the bar over the timeline has it then.
+  await select(page, []);
+  await expect(inBar).toBeVisible();
+  await select(page, ['s1']);
+  await expect(inBar).toHaveCount(0);
+  await inspector.getByRole('button', { name: 'Stop' }).click();
+  await expect(inspector.getByRole('progressbar')).toHaveCount(0);
+  await expect(line(page)).toContainText('The noise is not taken out yet.');
+  // What plays the clip would want to know the noise. It goes without.
+  await inPage(page, (t) => t.cmd.togglePlay());
+  await expect.poll(() => inPage(page, (t) => t.session.player.getFrame())).toBeGreaterThan(10);
+  await inPage(page, (t) => t.cmd.togglePlay());
+  expect(await inPage(page, (t) => t.session.speech.waiting.size)).toBe(0);
+  await expect(page.locator('.working')).toHaveCount(0);
+
+  // Switched off, there is nothing left to listen for.
+  await inspector.getByRole('button', { name: 'Listen to it' }).click();
+  await expect(inspector.getByRole('progressbar')).toBeVisible();
+  await toggle(page).click();
+  await expect(page.locator('.working')).toHaveCount(0);
+  await toggle(page).click();
+  await expect(inspector.getByRole('progressbar')).toBeVisible();
+  await page.evaluate(() => (window as any).hear());
+  await expect(line(page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
+});
+
+test('an export says where some of the noise is still there, and does not call that a gap', async ({
+  page,
+}) => {
+  // Somebody who talks beside a fan for fourteen seconds and never stops.
+  const sound = add(voice(14, [[0, 14]], RATE), noise(14 * RATE, 3, 0.01));
+  await interview(page, wav(sound, RATE));
+  await inPage(page, (t) => {
+    const without = ['v2', 'v3', 's2', 's3'];
+    t.session.store.commit(without.map((id) => ({ op: 'removeClip', id })));
+    t.cmd.setClearVoice(50, ['s1']);
+  });
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Audio only').click();
+  await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Export complete' })).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toContainText('Everything is in the file, and some noise is still there.');
+  await expect(dialog).toContainText(
+    'Nobody pauses in “Interview.wav”, so Clear voice has taken out less of its noise.',
+  );
+  // It leads to the clip.
+  await dialog.locator('.exp__place').click();
+  await expect(dialog).toHaveCount(0);
+  expect(await inPage(page, (t) => t.ui.getState().selection)).toContain('s1');
 });
 
 test('is found and set with the keyboard alone', async ({ page }) => {
@@ -155,7 +231,13 @@ test('is seen by the others, who set it as well, and only read by somebody who m
   const bo = await joins(browser, ada.page, 'Bo');
   const cy = await joins(browser, ada.page, 'Cy', 'viewer');
   for (const { page } of [ada, bo, cy]) await select(page, ['s1']);
+  await hearsNothing(cy.page);
   await toggle(ada.page).click();
+  // Somebody who may look has the noise listened to as well. The bar over the timeline has the "Stop".
+  await expect(line(cy.page)).toHaveText('Listening to the noise…');
+  await expect(cy.page.locator('.tl__toolbar').getByRole('progressbar')).toBeVisible();
+  await cy.page.evaluate(() => (window as any).hear());
+  await expect(line(cy.page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
   await expect(toggle(bo.page)).toBeChecked();
   await expect(line(bo.page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.', {
     timeout: 20_000,

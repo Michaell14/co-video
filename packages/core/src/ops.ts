@@ -47,7 +47,7 @@ import {
   sourcePerFrame,
   sourceSpan,
   sourceTimeAt,
-  trackLabel,
+  calledTrack,
   tracksOf,
 } from './query';
 import { mediaToStream, rampTable, shiftRamp, streamToMedia, tidyRamp } from './ramp';
@@ -1322,8 +1322,6 @@ type Shifts = Map<ID, number>;
 /** Works out the shifts of a ripple given which tracks take part, or says why it cannot be done. */
 type RipplePlan = (follows: (t: Track) => boolean) => Shifts | string;
 
-const trackName = (p: Project, t: Track): string => t.name || trackLabel(p, t);
-
 /** Two linked clips that `shifts` would move by different amounts, if there are any. */
 function partedPair(p: Project, shifts: Shifts): [Clip, Clip] | null {
   const seen = new Map<ID, Clip>();
@@ -1375,12 +1373,12 @@ function settle(p: Project, edited: ReadonlySet<ID>, plan: RipplePlan): Shifts |
     if (typeof outcome === 'string') return outcome;
     if (outcome instanceof Map) {
       if (!unlock) return outcome;
-      return `Unlock ${trackName(p, unlock)} to ripple: a linked clip on it has to move too.`;
+      return `Unlock ${calledTrack(p, unlock)} to ripple: a linked clip on it has to move too.`;
     }
     const track = p.tracks[outcome.trackId];
     if (!track) return 'Cannot ripple here: a linked clip would fall out of sync.';
     if (!track.locked || freed.has(track.id)) {
-      return `Cannot ripple here: a linked clip on ${trackName(p, track)} would fall out of sync.`;
+      return `Cannot ripple here: a linked clip on ${calledTrack(p, track)} would fall out of sync.`;
     }
     freed.add(track.id);
     unlock ??= track;
@@ -1520,7 +1518,7 @@ export function rippleCloseStretch(p: Project, from: number, to: number): Ripple
   if (behind[0]?.start !== to) return none;
   const refuse = (refused: string): RippleResult => ({ edits: [], refused });
   const locked = behind.map((c) => p.tracks[c.trackId]).find((t) => t.locked);
-  if (locked) return refuse(`Unlock ${trackName(p, locked)} to close this gap.`);
+  if (locked) return refuse(`Unlock ${calledTrack(p, locked)} to close this gap.`);
   const edited = new Set(behind.map((c) => c.trackId));
   const shifts = settle(p, edited, (follows) => closeHoles(p, [[from, to]], follows));
   if (typeof shifts === 'string') return refuse(shifts);
@@ -1530,7 +1528,7 @@ export function rippleCloseStretch(p: Project, from: number, to: number): Ripple
   const { trackId } = stays;
   const inTheWay = clipsOnTrack(p, trackId).find((c) => c.start < to && clipEnd(c) > from);
   const name = (inTheWay?.seqId != null && sequenceOf(p, inTheWay.seqId)?.name) || inTheWay?.name;
-  return refuse(`${name ? `“${name}”` : 'A clip'} on ${trackName(p, p.tracks[trackId])} lies in the way.`);
+  return refuse(`${name ? `“${name}”` : 'A clip'} on ${calledTrack(p, p.tracks[trackId])} lies in the way.`);
 }
 
 /** Close the empty gap under `frame` on a track; the other tracks follow where they can. */
@@ -1620,7 +1618,7 @@ function planRippleTrim(p: Project, ids: ID[], edge: Edge, d: number): TrimPlan 
       if (clear) {
         for (const c of list) if (moves(c)) shifts.set(c.id, by);
       } else if (own) {
-        return `Cannot ripple here: there is no room on ${trackName(p, track)}.`;
+        return `Cannot ripple here: there is no room on ${calledTrack(p, track)}.`;
       }
     }
     return shifts;

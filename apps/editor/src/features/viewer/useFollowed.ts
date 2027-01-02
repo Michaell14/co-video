@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { closedOff } from '@tandem/core';
 import { usePeers, useSessionMeta } from '../../session/hooks';
 import type { RemotePeer } from '../../session/presence';
 import { useUI } from '../../state/ui';
@@ -42,7 +43,7 @@ export function useFollowed(): Followed | null {
     if (!known || elsewhere !== undefined || offline) return;
     const timer = setTimeout(() => {
       go(null);
-      toast(`Stopped following ${known.user.name}, who has left.`);
+      toast(`Stopped following ${closedOff(known.user.name)}, who has left.`);
     }, FOLLOW_WAIT_MS);
     return () => clearTimeout(timer);
   }, [missing, known, elsewhere, offline]);

@@ -5,11 +5,11 @@
  */
 import {
   applyEdits,
+  calledTrack,
   clipEnd,
   deepEqual,
   isHiding,
   isOfMask,
-  trackLabel,
   type Clip,
   type Edit,
   type ID,
@@ -32,7 +32,7 @@ export interface Loss {
 export function whyLost(p: Project, held: readonly Clip[], cuts?: readonly Cut[] | null): Loss | null {
   if (held.some((c) => !p.clips[c.id])) return { say: null };
   const locked = held.map((c) => p.tracks[p.clips[c.id].trackId]).find((t) => t.locked);
-  if (locked) return { say: `${locked.name || trackLabel(p, locked)} is locked now.` };
+  if (locked) return { say: `${calledTrack(p, locked)} is locked now.` };
   if (cuts && !cuts.some((cut) => stands(p, cut))) return { say: 'That cut is no longer there.' };
   return null;
 }

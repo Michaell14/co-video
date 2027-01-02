@@ -29,21 +29,19 @@ import {
   type Clip,
   type ID,
   type Project,
-  type ProjectStore,
   type ReviewStore,
 } from '@tandem/core';
 import { findBeats, type MediaLibrary } from '@tandem/engine';
-import { mayEdit, refusalNotice, type Editing } from './access';
+import { mayEdit, refusalNotice } from './access';
 import { captionsGone } from './captionRipple';
 import { isCaptionTrack } from './edits';
 import { commitEdits, withMarkers } from './follow';
+import { unheardSaid, type FileHost } from './unheard';
 
 /** What is needed of the open project. A `Session` is one. */
-export interface BeatHost {
-  store: ProjectStore;
+export interface BeatHost extends FileHost {
   review: ReviewStore;
   player?: Parameters<typeof commitEdits>[0]['player'];
-  getMeta(): Editing;
   thumbs: { library: MediaLibrary };
 }
 
@@ -101,7 +99,13 @@ export async function markBeats(s: BeatHost, clipId: ID, options: MarkBeatsOptio
   const found = last ? { beats: last } : await findBeats(library, file.id, options);
   options.signal?.throwIfAborted();
   if (!found.beats) {
-    if (found.why === 'missing') return not(`“${file.name}” is not here yet. Try again when it has loaded.`);
+    if (found.why === 'missing' || found.why === 'unreadable')
+      return not(
+        unheardSaid(s, file.id, found.why === 'missing' ? 'away' : 'unreadable', {
+          lacks: 'its beats are not known',
+          comes: 'Try again when the file is here.',
+        }),
+      );
     if (found.why === 'silent') return not(`The sound of “${file.name}” cannot be played here.`);
     return not(`No steady beat was found in “${file.name}”.`);
   }

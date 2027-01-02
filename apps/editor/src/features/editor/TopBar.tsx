@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   canEdit,
+  closedOff,
   describeSettings,
   formatClock,
   framesToSeconds,
@@ -686,7 +687,7 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
       const at = formatClock(framesToSeconds(p.playhead, project.settings));
       const away = left.includes(p);
       return {
-        label: away ? p.user.name : `${p.user.name}${place}, at ${at}`,
+        label: away ? closedOff(p.user.name) : `${closedOff(p.user.name)}${place}, at ${at}`,
         dot: p.user.color,
         off: away && 'Not connected right now.',
         onSelect: () => cmd.visit(p.clientId),
@@ -696,12 +697,12 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
     ...row
       .filter((p) => !left.includes(p))
       .map((p): MenuEntry => ({
-        label: `Follow ${p.user.name}`,
+        label: `Follow ${closedOff(p.user.name)}`,
         checked: following === p.clientId,
         onSelect: () => cmd.follow(following === p.clientId ? null : p.clientId),
       })),
     'separator',
-    { label: `Your name: ${meta.user.name}…`, onSelect: () => set({ dialog: 'profile' }) },
+    { label: `Your name: ${closedOff(meta.user.name)}…`, onSelect: () => set({ dialog: 'profile' }) },
   ];
   const others = `Here now: ${row.length} ${row.length === 1 ? 'person' : 'people'}`;
   // On a phone all of them are one place to tap. By oneself there is only one's own profile behind it.
@@ -755,8 +756,8 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
             onClick={() => cmd.follow(following === p.clientId ? null : p.clientId)}
             {...tip(
               following === p.clientId
-                ? `Following ${p.user.name}${place} — click to stop`
-                : `${p.user.name}${place} · ${ACCESS[p.role]} · click to follow`,
+                ? `Following ${closedOff(p.user.name)}${place} — click to stop`
+                : `${closedOff(p.user.name)}${place} · ${ACCESS[p.role]} · click to follow`,
             )}
           >
             {initials(p.user.name)}
@@ -780,7 +781,7 @@ function Presence({ row, left }: ReturnType<typeof useProjectRow>) {
         style={{ background: meta.user.color }}
         aria-label={`Your profile, ${meta.user.name}`}
         onClick={() => set({ dialog: 'profile' })}
-        {...tip(`${meta.user.name} (you)`)}
+        {...tip(`${closedOff(meta.user.name)} (you)`)}
       >
         {initials(meta.user.name)}
       </button>
@@ -797,7 +798,7 @@ const Left = ({ user }: { user: PresenceUser }) => (
     aria-label={`${user.name} is not connected right now`}
     data-left
     style={{ background: user.color }}
-    {...tip(`${user.name} is not connected right now`)}
+    {...tip(`${closedOff(user.name)} is not connected right now`)}
   >
     {initials(user.name)}
   </span>

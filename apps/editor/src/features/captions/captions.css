@@ -189,12 +189,18 @@
   gap: 4px;
   width: 100%;
 }
+/* On a phone that lies on its side the line has half of the window. Two words stand one over the other
+   there before the last button is pushed out of the line. */
 [data-phone] .capbar__does .btn {
   flex: 1 1 auto;
+  min-width: min-content;
   min-height: 44px;
   padding: 0 6px;
+  line-height: 1.2;
+  white-space: normal;
 }
 [data-phone] .capbar__slow {
-  flex: none;
+  flex: 0 1 auto;
   padding: 0 4px;
+  line-height: 1.2;
 }

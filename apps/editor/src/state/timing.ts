@@ -4,6 +4,7 @@
  */
 import {
   applyEdits,
+  calledTrack,
   clipEnd,
   clipsOnTrack,
   deepEqual,
@@ -29,7 +30,6 @@ import {
   speedRefusal,
   streamSpeed,
   tidyRamp,
-  trackLabel,
   tracksWithKeys,
   trimClips,
   withLinked,
@@ -299,7 +299,7 @@ function toUnlock(p: Project, ids: ID[], change: string): string | null {
   for (const id of ids) {
     const track = p.tracks[p.clips[id].trackId];
     if (track?.locked)
-      return `Unlock ${track.name || trackLabel(p, track)} to ${change}: what is linked to it has to follow.`;
+      return `Unlock ${calledTrack(p, track)} to ${change}: what is linked to it has to follow.`;
   }
   return null;
 }

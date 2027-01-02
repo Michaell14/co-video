@@ -147,7 +147,12 @@ describe('marking the beats of a song', () => {
       return (await markBeats(s, 'music')).said;
     };
     expect(await said({ beats: null, why: 'none' })).toBe('No steady beat was found in “song.mp3”.');
-    expect(await said({ beats: null, why: 'missing' })).toMatch(/not here yet/);
+    expect(await said({ beats: null, why: 'missing' })).toBe(
+      '“song.mp3” is not here. Try again when the file is here.',
+    );
+    expect(await said({ beats: null, why: 'unreadable' })).toBe(
+      '“song.mp3” cannot be read, so its beats are not known.',
+    );
     expect(await said({ beats: null, why: 'silent' })).toMatch(/cannot be played/);
     expect((await markBeats(s, 'one')).said).toBe('Select a clip with music.');
     expect((await markBeats(seat('viewer', null), 'music')).said).toMatch(/view-only/);

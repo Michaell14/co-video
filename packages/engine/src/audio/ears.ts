@@ -24,7 +24,7 @@ import {
 import { Patiently, unlessAborted } from './graph';
 import { type EarAnswer, type EarAsk, type EarJob, Hands } from './hands';
 import type { Sounding } from './retimed';
-import { Sound, soundEnd } from './sound';
+import { Sound, soundEnd, type SoundTrouble } from './sound';
 
 // ─────────────────────────────────────────────────────────────── the worker ──
 
@@ -116,8 +116,24 @@ interface OpenEar extends Ear {
   id: ID;
 }
 
-/** Why a file cannot be lined up at all: it is not there, or there is no sound in it that can be played here. */
-export type NoEar = 'missing' | 'silent';
+/**
+ * Why a file cannot be lined up at all: it is not there, it cannot be read, or there is no sound in it that
+ * can be played here.
+ */
+export type NoEar = 'missing' | 'unreadable' | 'silent';
+
+const notHere = (media: string): NoEar => (media === 'unreadable' ? 'unreadable' : 'missing');
+
+/** A file opens, and nothing of its sound can be decoded: that is not silence. */
+class NothingDecoded extends Error {
+  constructor() {
+    super('Nothing of its sound could be decoded.');
+  }
+}
+
+/** Why listening to a file came to nothing, which failed with `err`. */
+const whyFailed = (media: OpenMedia, err: unknown): NoEar =>
+  media.local || err instanceof NothingDecoded ? 'unreadable' : 'missing';
 
 function soundOf(library: MediaLibrary, media: OpenMedia): Sounding {
   const own = new Sound(media.assetId, media.audio!, () => media.offPage, soundEnd(media));
@@ -185,7 +201,9 @@ async function listenTo(
     held.push(samples);
     length += samples.length;
   };
-  for await (const { buffer, timestamp } of sound.buffers(undefined, undefined, () => {})) {
+  let broken = false;
+  const report = ({ lost }: SoundTrouble): void => void (broken ||= lost === 'all');
+  for await (const { buffer, timestamp } of sound.buffers(undefined, undefined, report)) {
     signal?.throwIfAborted();
     const { sampleRate } = buffer;
     if (sampleRate !== rate) await hand();
@@ -209,6 +227,7 @@ async function listenTo(
     }
   }
   signal?.throwIfAborted();
+  if (broken) throw new NothingDecoded();
   await hand();
   await Promise.all(under);
   return works.do({ what });
@@ -293,7 +312,7 @@ async function alignedBy(
   for (const id of new Set(ids)) {
     const media = await library.open(id, true);
     signal?.throwIfAborted();
-    if (typeof media === 'string') unsure.push({ id, why: 'missing', maybe: null });
+    if (typeof media === 'string') unsure.push({ id, why: notHere(media), maybe: null });
     else if (!media.audio || !media.audioDecodable) unsure.push({ id, why: 'silent', maybe: null });
     else {
       const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
@@ -309,6 +328,7 @@ async function alignedBy(
   let before = 0;
   const ears: OpenEar[] = [];
   for (const file of files) {
+    let why: NoEar | null = null;
     const { id, media, sound, length } = file;
     if (news.includes(file)) {
       const onHeard = (at: number): void =>
@@ -321,11 +341,12 @@ async function alignedBy(
         if (err instanceof WorkerLost) throw err;
         console.warn(`[audio] ${id}: could not be listened to`, err);
         known.delete(id);
+        why = whyFailed(media, err);
       }
       before += length;
     }
     const print = known.get(id)?.print;
-    if (!print) unsure.push({ id, why: 'missing', maybe: null });
+    if (!print) unsure.push({ id, why: why ?? 'missing', maybe: null });
     // Nothing louder than nothing in all of it.
     else if (print.seconds > 0 && !print.levels.some((level) => level > 0))
       unsure.push({ id, why: 'silent', maybe: null });
@@ -412,7 +433,7 @@ export function findBeats(
   return withWorks(signal, async (works) => {
     const media = await library.open(id, true);
     signal?.throwIfAborted();
-    if (typeof media === 'string') return { beats: null, why: 'missing' };
+    if (typeof media === 'string') return { beats: null, why: notHere(media) };
     if (!media.audio || !media.audioDecodable) return { beats: null, why: 'silent' };
     const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
     const length = Math.max(1, ends - media.audioStart);
@@ -425,7 +446,7 @@ export function findBeats(
       signal?.throwIfAborted();
       if (err instanceof WorkerLost) throw err;
       console.warn(`[audio] ${id}: could not be listened to`, err);
-      return { beats: null, why: 'missing' };
+      return { beats: null, why: whyFailed(media, err) };
     }
     tell(1);
     return beats ? { beats } : { beats: null, why: 'none' };

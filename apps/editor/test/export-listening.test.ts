@@ -32,7 +32,7 @@ describe('what an export listens for', () => {
     expect(speech.stage).toBe('Listening for speech');
     expect(speech.why).toMatch(/^The music in this video goes down while somebody speaks\./);
     // No music goes down in a film where there is only a voice with the noise taken out.
-    expect(noise.stage).toBe('Listening for noise');
+    expect(noise.stage).toBe('Listening to the noise');
     expect(noise.why).not.toContain('music');
     expect(both.why).toContain('music');
     expect(both.why).toContain('Clear voice');
