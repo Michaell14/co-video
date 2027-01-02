@@ -250,6 +250,50 @@ test.describe('the curve between two keyframes', () => {
     expect(faults(errors)).toEqual([]);
   });
 
+  test('names a property once, and has its six curves in one stop of Tab', async ({ page }) => {
+    const { errors, id, other } = await moving(page);
+    await head(page).focus();
+    await page.keyboard.press('Enter');
+    const list = page.getByRole('button', { name: 'What the curve is for' });
+    const offered = async (): Promise<string[]> => {
+      await list.click();
+      const names = await page
+        .getByRole('listbox', { name: 'What the curve is for' })
+        .getByRole('option')
+        .allTextContents();
+      await page.keyboard.press('Escape');
+      return names;
+    };
+    expect(await offered()).toEqual(['Position X, Opacity', 'Position X', 'Opacity']);
+    // Where the position goes on by itself, it is what the curve is for already.
+    await seek(page, 50);
+    await expect(list).toContainText('Position X');
+    expect(await offered()).toEqual(['Position X', 'Opacity']);
+    // With one property chosen there is a way back to all of them, here as well.
+    await list.click();
+    await page.getByRole('option', { name: 'Position X', exact: true }).click();
+    expect(await offered()).toEqual(['All that starts together', 'Position X', 'Opacity']);
+
+    // Tab comes to the curve that is in use, and goes on to what follows the row.
+    await list.focus();
+    await page.keyboard.press('Tab');
+    await expect(ready(page, 'Ease in-out')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(ready(page, 'Overshoot')).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect((await curves(page, id)).x[1]).toEqual([0.34, 1.5, 0.64, 1]);
+    await page.keyboard.press('Tab');
+    await expect(number(page, 'First handle, time')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(ready(page, 'Overshoot')).toBeFocused();
+
+    await animate(page, other, { rotation: [MOVES.opacity[0], { t: 60, v: 20, e: 'linear' }] });
+    await select(page, [id, other]);
+    await page.getByRole('button', { name: 'Use for all' }).hover();
+    await expect(page.getByRole('tooltip')).toHaveText('Give every keyframe of the clips this curve');
+    expect(faults(errors)).toEqual([]);
+  });
+
   test('opens from a keyframe, in the timeline and beside a number', async ({ page }) => {
     const { errors, id, other } = await moving(page);
     const mark = (clip: string, t: number): Locator =>
