@@ -27,12 +27,14 @@ import { unlocked } from './edits';
 import {
   hasOthersForLook,
   hasPicture,
+  isAway,
   isFilm,
   lookEdits,
   lookForAll,
   lookForAllNotice,
   lookNotice,
   lookTargets,
+  NOT_HERE,
 } from './looks';
 import { ROWS, rowTargets, type RowName } from './rows';
 import { sayDone, whileDone } from './sayDone';
@@ -97,11 +99,17 @@ export function fillWith(s: Session, bars: readonly ID[], fit: Filling): string 
 /**
  * What to call the clip a look or an effect went on, where it may not be the one that was meant.
  * Nobody pointed at one that was found under the playhead. And a title that was just added is still
- * selected when somebody goes on to the looks and thinks of the film.
+ * selected when somebody goes on to the looks and thinks of the film. So is a shot that was worked on a
+ * while ago and is `away` from the playhead, when somebody thinks of the one in the picture.
  */
-export function doubtful(p: Project, [id, ...more]: readonly ID[], found: boolean): string | undefined {
+export function doubtful(
+  p: Project,
+  [id, ...more]: readonly ID[],
+  found: boolean,
+  away = false,
+): string | undefined {
   const c = p.clips[id];
-  return more.length === 0 && (found || !isFilm(c)) ? calledIn(p, c) : undefined;
+  return more.length === 0 && (found || away || !isFilm(c)) ? calledIn(p, c) : undefined;
 }
 
 /** The sentence for a look that has nothing to go on. */
@@ -112,7 +120,8 @@ export const NO_CLIP_FOR_EFFECT = 'Select a clip, or move the playhead onto one,
 /**
  * What is told once an effect was added to `ids`. One that changes nothing before a slider is moved
  * says so, and where the sliders are: the inspector has them for the one clip that is selected. One
- * clip that may not be the one that was meant is called by its name, `named`.
+ * clip that may not be the one that was meant is called by its name, `named`, and `away` says that it is
+ * not in the picture now.
  */
 export function effectNotice(
   p: Project,
@@ -120,8 +129,9 @@ export function effectNotice(
   ids: readonly ID[],
   selection: readonly ID[],
   named?: string,
+  away = false,
 ): string {
-  const added = named ? `${name} added to “${named}”` : `${name} added`;
+  const added = named ? `${name} added to “${named}”${away ? NOT_HERE : ''}` : `${name} added`;
   if (!neutral) return added;
   if (ids.length > 1)
     return `${name} added to ${ids.length} clips. Select one at a time and move its sliders to see a change.`;
@@ -335,10 +345,12 @@ export function pictureCommands(shared: Shared) {
         if (found) ui().select(clips);
         if (look !== null) ui().set({ revealEffects: [LOOK_ID] });
         const [clip] = clips;
+        // One that somebody has pointed at is known to lie elsewhere.
+        const away = !clipIds && isAway(p, clips, shared.frame());
         const more = look !== null && clips.length === 1 && hasOthersForLook(s.store.get(), clip);
         sayDone(
           s,
-          lookNotice(look, edits.length, doubtful(p, clips, found)),
+          lookNotice(look, edits.length, doubtful(p, clips, found, away), away),
           'success',
           more
             ? {
@@ -346,12 +358,13 @@ export function pictureCommands(shared: Shared) {
                 run: () => {
                   if (session() === s) this.lookForAll(clip);
                 },
-                // Undone, switched off, or another look is on it by now: there is nothing left to pass on.
+                // Undone, switched off, or another look is on it by now, or the others have it too: there is
+                // nothing left to pass on.
                 watch: (end) =>
                   s.store.subscribe(() => {
-                    const now = s.store.get().clips[clip];
-                    const has = now && lookOf(now);
-                    if (!has?.enabled || has.params.look !== look) end();
+                    const p = s.store.get();
+                    const has = p.clips[clip] && lookOf(p.clips[clip]);
+                    if (!has?.enabled || has.params.look !== look || !hasOthersForLook(p, clip)) end();
                   }),
               }
             : undefined,

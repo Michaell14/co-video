@@ -144,12 +144,22 @@ function patches(p: Project, ids: readonly ID[], patch: (clip: Clip) => Partial<
 /** What a look is called. One that came with a newer version of the editor has no name here. */
 export const lookName = (id: string): string => getLook(id)?.name ?? 'A newer look';
 
+/** Added to the name of a clip that was given something and is not in the picture now: nothing is seen to change. */
+export const NOT_HERE = ', which is not at the playhead';
+
+/** Whether none of the clips is in the picture with the playhead at `frame`. */
+export function isAway(p: Project, ids: readonly ID[], frame: number): boolean {
+  const at = pictureFrame(p, frame);
+  return !clipsAtFrame(p, at).some((c) => ids.includes(c.id));
+}
+
 /**
  * What is told once `clips` clips were given the look `look`, or were freed of theirs with null. The
- * one clip that may not be the one that was meant is called by its name, `named`.
+ * one clip that may not be the one that was meant is called by its name, `named`, and `away` says that it
+ * is not in the picture now.
  */
-export function lookNotice(look: string | null, clips: number, named?: string): string {
-  const which = clips > 1 ? `${clips} clips` : named && `“${named}”`;
+export function lookNotice(look: string | null, clips: number, named?: string, away = false): string {
+  const which = clips > 1 ? `${clips} clips` : named && `“${named}”${away ? NOT_HERE : ''}`;
   if (look === null) return which ? `Look removed from ${which}` : 'Look removed';
   return which ? `${lookName(look)} added to ${which}` : `${lookName(look)} added`;
 }

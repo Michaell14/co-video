@@ -442,6 +442,26 @@ describe('looks', () => {
     expect(said().at(-1)).toBe('Invert added to “The sea”');
   });
 
+  it('go on the shot that is selected, and say so when it is not the one in the picture', () => {
+    const store = film();
+    open(store, 70);
+    select('one');
+    cmd.applyLook('goldenHour');
+    expect(looks(store)).toEqual(['goldenHour 1', null, null, null]);
+    expect(said()).toEqual(['Golden Hour added to “beach.mp4”, which is not at the playhead']);
+    cmd.applyEffect('exposure');
+    expect(said().at(-1)).toBe(
+      'Exposure added to “beach.mp4”, which is not at the playhead. ' +
+        'Move its sliders in the inspector to see a change.',
+    );
+    // One that is dropped on is pointed at, and of several one is enough to be seen.
+    cmd.applyLook('vivid', ['one']);
+    expect(said().at(-1)).toBe('Vivid added');
+    select('one', 'two');
+    cmd.applyLook('silver');
+    expect(said().at(-1)).toBe('Silver added to 2 clips');
+  });
+
   it('offer to go on all clips after one has it, for as long as it has it', () => {
     const store = film();
     open(store);
@@ -458,6 +478,8 @@ describe('looks', () => {
     // The title is not part of the film, and a locked track keeps what it has.
     expect(looks(store)).toEqual(['winter 0.5', 'winter 0.5', null, null]);
     expect(said().at(-1)).toBe('Winter is now on 2 clips. 1 more is on a locked track and stays as it is.');
+    // There is nobody left to give it to, and the offer goes.
+    expect(end).toHaveBeenCalled();
     expect(offered().label).toBe('Undo');
     offered().run();
     expect(looks(store)).toEqual(['winter 0.5', null, null, null]);

@@ -186,7 +186,7 @@ import { commitEdits, keeperOf, withMarkers } from './follow';
 import { mark } from './keepMarks';
 import { gapBefore, gapsLeft, joinsRow } from './gaps';
 import { driftOf, syncEdits, type SyncHow } from './inSync';
-import { lookTargets } from './looks';
+import { isAway, lookTargets } from './looks';
 import { gaveWayNotice, makeWay, replacedNotice, silentAmong, type Lost } from './makeWay';
 import { endsPair, glanceAtPair, neighboursPair } from './pair';
 import { panelCommands } from './panelCommands';
@@ -2749,8 +2749,9 @@ export const cmd = {
       ui().set({ revealEffects: added.map(({ effect }) => effect.id) });
       // Dropped on a clip it is seen at once, unless there is nothing to see yet.
       if (!clipIds || def.neutral) {
-        const named = doubtful(p, ids, !!under);
-        sayDone(s, effectNotice(p, def, ids, ui().selection, named));
+        const away = !clipIds && isAway(p, ids, frame());
+        const named = doubtful(p, ids, !!under, away);
+        sayDone(s, effectNotice(p, def, ids, ui().selection, named, away));
       }
     });
   },
