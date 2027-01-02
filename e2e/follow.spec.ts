@@ -241,13 +241,16 @@ test('where it is lost it is said, and it is gone on with from there', async ({ 
   const params = { ...effects[0].params, x: faceAt(post)[0], y: 0.5, w: 0.2, h: 0.5 };
   await commit(page, [{ op: 'updateClip', id: 'face', patch: { effects: [{ ...effects[0], params }] } }]);
   await button(page, 'Hidden areas', 'Follow what it covers').click();
-  await expect(toast(page, /^It follows until 0:0\d\./)).toBeVisible({ timeout: 60_000 });
+  // Neither the end nor the beginning was followed, and it says so of both.
+  const said = toast(page, /^It follows from 0:0\d(\.\d)? until 0:0\d(\.\d)?\./);
+  await expect(said).toBeVisible({ timeout: 60_000 });
+  await expect(said).toContainText(/Before 0:0\d(\.\d)? it stays in one place\./);
   const places = doubtsOf(await clip(page, 'face'));
   expect(places.map(({ kind }) => kind)).toEqual(['lost', 'lost']);
   expect(places[0].from).toBe(0);
   expect(places[1].to).toBe(LONG);
   // What is there to do is after that, and the way from one place to the next goes round.
-  await toast(page, 'It follows until').getByRole('button', { name: 'Go there' }).click();
+  await said.getByRole('button', { name: 'Go there' }).click();
   expect((await where(page)).frame).toBe(places[1].from);
   await expect(check(page)).toContainText('Nothing was followed here: the area stays where it was.');
   await expect(check(page)).toContainText('2 of 2');
