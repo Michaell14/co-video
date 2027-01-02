@@ -764,6 +764,25 @@ describe('several clips on one screen', () => {
     expect(arrangementOf(later, ids)).toBeNull();
   });
 
+  it('goes from side by side into a corner with the other picture over the whole film again', () => {
+    const { p, v1, v2 } = fixture();
+    const a = addClip(p, v1.id, 0, 100);
+    const b = addClip(a.p, v2.id, 0, 100);
+    const ids = [a.clip.id, b.clip.id];
+    for (const how of ['beside', 'above', 'four'] as const) {
+      const q = applyEdits(b.p, arrange(b.p, ids, how).edits);
+      const r = arrange(q, ids, 'corner');
+      const after = applyEdits(q, r.edits);
+      expect(arrangementOf(after, ids)).toMatchObject({ how: 'corner' });
+      expect(arrangementOf(after, [ids[0]])).toMatchObject({ how: 'whole' });
+      expect(r.changed).toEqual([ids[1]]);
+    }
+    // One that somebody has made smaller by hand stays so: it is in no place of an arrangement.
+    const by = applyEdits(b.p, [{ op: 'updateClip', id: ids[0], patch: { scaleX: 0.8, scaleY: 0.8 } }]);
+    const r = applyEdits(by, arrange(by, ids, 'corner').edits);
+    expect(r.clips[ids[0]]).toEqual(by.clips[ids[0]]);
+  });
+
   it('counts a picture on a blurred copy of itself as whole, and nothing that has no picture', () => {
     const { p, id } = one({ fit: 'blur' });
     expect(arrangementOf(p, [id])).toMatchObject({ how: 'whole' });

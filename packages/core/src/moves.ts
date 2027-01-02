@@ -1256,7 +1256,8 @@ function besides(work: Work, c: Clip, start: number, end: number): ID {
  * the others, because it lies after them, begins with them from now on, with its sound, on a track
  * above, and a track is added where there is none with room. Each fills its place with the middle of
  * what is seen of it. In a corner it is shown whole, over whatever picture is there; with several
- * clips the first stays as large as it is and the others go into the corners over it.
+ * clips the first stays as large as it is and the others go into the corners over it. Only where it had
+ * a place of an arrangement itself it is whole again: a half of the film would stay black.
  */
 export function arrange(
   p: Project,
@@ -1337,6 +1338,11 @@ export function arrange(
   const cells = how === 'corner' || how === 'whole' ? [] : places(how, clips.length, W, H);
   const from = Math.max(0, CORNERS.indexOf(opts.corner ?? 'bottom-right'));
   const placed = how === 'corner' ? small : clips;
+  const under = now(clips[0]);
+  if (small.length && clips.length > 1 && hasPlace(p, under)) {
+    if (ARRANGED_PATHS.some((path) => under.keyframes[path]?.length)) result.replaced.push(under.id);
+    apply(work, { op: 'updateClip', id: under.id, patch: wholeAgain(p, under) });
+  }
   placed.forEach((c, i) => {
     const clip = now(c);
     const patch =
@@ -1361,6 +1367,14 @@ export function arrange(
   return result;
 }
 
+/** Whether a clip lies as `at` says, where nothing moves it. */
+const lies = (c: Clip, at: Partial<Clip>): boolean =>
+  ARRANGED_PATHS.every((path) => Math.abs(c[path] - (at[path] ?? c[path])) < LIES_WITHIN);
+
+/** Whether a clip lies in a corner or in a place beside others, as an arrangement puts it. */
+const hasPlace = (p: Project, c: Clip): boolean =>
+  !!placeFilled(p, c) || CORNERS.some((corner) => lies(c, inCorner(p, c, corner)));
+
 /** How pictures share the screen now. */
 export interface Arranged {
   how: Arrangement;
@@ -1384,8 +1398,6 @@ export function arrangementOf(p: Project, ids: readonly ID[]): Arranged | null {
     .sort((a, b) => lanes.indexOf(a.trackId) - lanes.indexOf(b.trackId) || a.start - b.start);
   if (!clips.length) return null;
   const moving = clips.some((c) => ARRANGED_PATHS.some((path) => c.keyframes[path]?.length));
-  const lies = (c: Clip, at: Partial<Clip>): boolean =>
-    ARRANGED_PATHS.every((path) => Math.abs(c[path] - (at[path] ?? c[path])) < LIES_WITHIN);
   if (clips.every((c) => lies(c, wholeAgain(p, c)))) return { how: 'whole', first: 0, moving };
   if (clips.length > 1 && !allMeet(clips)) return null;
   // On a blurred copy of itself a picture covers the whole film, however small it lies in it.
