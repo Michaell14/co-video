@@ -699,6 +699,36 @@ describe('a gap', () => {
     expect(lane(store, 'V1')).toEqual(holes);
   });
 
+  it('that a faster clip leaves is offered to be closed, with the transition into the next one whole again', () => {
+    for (const faster of [() => cmd.setSpeed(2), () => cmd.setRamp('rampUp')]) {
+      vi.mocked(toast).mockClear();
+      const store = empty();
+      open(store);
+      for (let i = 0; i < 3; i++) cmd.addAsset(MUTE);
+      const row = () => clipsOnTrack(store.get(), tracksOf(store.get()).video[0].id);
+      const [, middle, last] = row();
+      store.commit([
+        { op: 'updateClip', id: last.id, patch: { transIn: { type: 'dissolve', duration: 10, params: {} } } },
+      ]);
+      ui().select([middle.id]);
+      faster();
+      expect(clipEnd(row()[1])).toBeLessThan(120);
+      expect(row()[2].start).toBe(120);
+      expect(notices().map(([text, , action]) => [text, action?.label])).toEqual([
+        ['That left a gap in the picture.', 'Close gap'],
+      ]);
+      press();
+      expect(row()[2].start).toBe(clipEnd(row()[1]));
+      expect(row()[2].transIn?.duration).toBe(10);
+      // A slower one runs into the next clip, which has a notice of its own, and leaves no gap.
+      vi.mocked(toast).mockClear();
+      cmd.setRamp('none');
+      cmd.setSpeed(0.5);
+      expect(said().length).toBeGreaterThan(0);
+      for (const text of said()) expect(text).toMatch(/^The next clip is in the way/);
+    }
+  });
+
   it('that a deleted range leaves is offered, and the one before a first shot that is trimmed', () => {
     const store = empty();
     const player = open(store);

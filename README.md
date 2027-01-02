@@ -153,7 +153,7 @@ at the same time.
   linked to, until you select something else. The link stays
 - Cutting goes on along the take you are at: with a clip selected, `S` cuts it, or what lies at the playhead on the
   same tracks, and leaves the music whole. With nothing selected it cuts every track
-- A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
+- A click selects a gap between two clips and `Delete` closes it. A delete, a trim or a faster speed that leaves one
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered
 - **Paste attributes** (`Ctrl+Alt+C`, `Ctrl+Alt+V`) puts the look and the sound of a clip onto others:

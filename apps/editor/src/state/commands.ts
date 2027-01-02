@@ -694,7 +694,7 @@ function offerRoom(s: Session, short: CutShort[], held: Stretches): void {
 /**
  * Make a change of speed or of ramp to `ids` as one step. With ripple editing on, what follows
  * moves by as much as the clips grow or shrink; without, a clip stops at the next one, and when
- * that cuts it short the toast offers to make room. A change that would have to reach a clip on a
+ * that cuts it short the toast offers to make room, or to close the gap a shorter one has left. A change that would have to reach a clip on a
  * locked track is not made, and that is said. False when nothing was committed.
  */
 function retimeClips(s: Session, p: Project, ids: ID[], asked: Retime): boolean {
@@ -719,6 +719,8 @@ function retimeClips(s: Session, p: Project, ids: ID[], asked: Retime): boolean 
   s.store.commit(edits);
   keepStretches(s.store.get(), held);
   if (short.length) offerRoom(s, short, held);
+  // One that plays faster ends sooner, and the film is black from there to the next clip.
+  else cmd.offerToClose(p);
   return true;
 }
 

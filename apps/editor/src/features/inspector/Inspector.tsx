@@ -1035,6 +1035,8 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   const gesture = useRef<SpeedGesture | null>(null);
   // The clips and markers as the gesture under way found them: what each of its steps is planned on.
   const found = useRef<Pick<Project, 'clips' | 'markers'> | null>(null);
+  // The same for the first gesture of a run of keys, of which only the last one comes to say anything.
+  const began = useRef<Pick<Project, 'clips' | 'markers'> | null>(null);
   // The gesture whose outcome has been said, so that a second end of the same one says nothing.
   const told = useRef<SpeedGesture | null>(null);
   const offer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -1062,6 +1064,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     if (g !== gesture.current) {
       beginGesture();
       found.current = { clips: before.clips, markers: before.markers };
+      began.current ??= found.current;
     }
     commit(speedEdits(g, store.get(), step), true);
     gesture.current = speedStepped(g, store.get(), step);
@@ -1080,6 +1083,8 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
     if (after) keepStretches(after, stretches);
     const say = () => {
       const p = currentSession()?.store.get();
+      const first = began.current;
+      began.current = null;
       if (!p) return;
       // What there is to say is about the clips as the gesture left them. Something else may have
       // re-timed them since (the point removed, a preset, an undo): that has said its own.
@@ -1092,7 +1097,9 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
         return;
       }
       if (!g.ripple) {
-        cmd.offerSpeedRoom(speedGestureCutShort(g, p), stretches);
+        const short = speedGestureCutShort(g, p);
+        cmd.offerSpeedRoom(short, stretches);
+        if (!short.length && first) cmd.offerToClose({ ...p, ...first });
         return;
       }
       if (!found.current || told.current === g) return;
