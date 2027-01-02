@@ -343,6 +343,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       ? seconds * s.sampleRate * 4
       : (seconds * ((audioOnly ? 0 : videoBitrate) + draft.audioKbps * 1000)) / 8;
   const sounds = useMemo(() => hasAudibleAudio(project), [project]);
+  // A film may be silent. A file of its sound alone that is silent is a mistake, or soon taken for one.
+  const silent = useMemo(
+    () => audioOnly && !nothing && !hasAudibleAudio(project, { in: span.in, out: span.out }),
+    [project, audioOnly, nothing, span.in, span.out],
+  );
   const less = playsLess(
     {
       container: draft.container,
@@ -986,6 +991,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <div>
               There is nothing between the in and the out point: they are past the end of the timeline. Choose
               “Entire timeline”, or mark another part.
+            </div>
+          </div>
+        )}
+        {silent && (
+          <div className="callout callout--warn" role="status">
+            <TriangleAlert />
+            <div>
+              Nothing is heard in this {inOut && lessThanAll ? 'part' : 'film'}, so the file would be silent.
+              Look whether a track or a clip is muted.
             </div>
           </div>
         )}

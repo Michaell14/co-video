@@ -186,6 +186,50 @@ test.describe('the sound alone', () => {
     expect(streams.map((s) => s.codec_name)).toEqual(['opus']);
     expect(Math.abs(Number(whole.duration) - seconds)).toBeLessThan(0.1);
   });
+
+  test('is no file of silence without a word', async ({ page }) => {
+    await newProject(page);
+    const seconds = await tone(page);
+    const mute = (muted: boolean): Promise<void> =>
+      page.evaluate((muted) => {
+        const { store } = (window as any).tandem.session;
+        const { trackId } = (Object.values(store.get().clips) as any[]).find((c) => c.type === 'audio');
+        store.commit([{ op: 'updateTrack', id: trackId, patch: { muted } }]);
+      }, muted);
+    await mute(true);
+    await askFor(page, 'sound only', 'Export audio only…');
+    const said = dialog(page).getByText(/^Nothing is heard in this/);
+    await expect(said).toHaveText(
+      'Nothing is heard in this film, so the file would be silent. Look whether a track or a clip is muted.',
+    );
+    // It can be meant.
+    await expect(exportButton(page)).toBeEnabled();
+    // A film may be silent, and a GIF always is.
+    for (const other of ['Match project', 'GIF']) {
+      await card(page, other).click();
+      await expect(said).toHaveCount(0);
+    }
+    await card(page, 'Audio only').click();
+    await expect(said).toBeVisible();
+    await mute(false);
+    await expect(said).toHaveCount(0);
+
+    // A part of it in which there is none.
+    await page.keyboard.press('Escape');
+    await page.evaluate(
+      (from) => {
+        const { session, cmd } = (window as any).tandem;
+        session.player.seek(from);
+        cmd.addSolid('#204060');
+      },
+      Math.ceil(seconds * 30) + 30,
+    );
+    await markRange(page, { in: Math.ceil(seconds * 30) + 30, out: Math.ceil(seconds * 30) + 60 });
+    await askFor(page, 'sound only', 'Export audio only…');
+    await expect(said).toContainText('in this part');
+    await dialog(page).getByRole('button', { name: 'Entire timeline' }).click();
+    await expect(said).toHaveCount(0);
+  });
 });
 
 test.describe('a GIF', () => {

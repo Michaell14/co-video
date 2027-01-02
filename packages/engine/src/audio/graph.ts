@@ -2703,14 +2703,21 @@ export async function renderAudioChunk(
 /**
  * Does anything in the project make sound? A clip of the timeline that plays a file does, and a
  * compound clip that has such a clip in what it shows, however deep: whatever the project's plan
- * has a voice for.
+ * has a voice for. With a `span` it is asked of those frames alone, `out` exclusive.
  */
-export function hasAudibleAudio(project: Project): boolean {
-  if (audioPlan(project).voices.length > 0) return true;
+export function hasAudibleAudio(project: Project, span?: { in: number; out: number }): boolean {
+  const lies = (from: number, to: number): boolean => !span || (from < span.out && to > span.in);
+  if (audioPlan(project).voices.some((v) => lies(v.from, v.to))) return true;
   // An audio clip that has lost its file is silent, and yet counts: the export of a timeline that
   // has nothing else on its audio tracks has always had a (silent) sound track.
   const audible = audibleTracks(project);
   return Object.values(project.clips).some(
-    (c) => c.type === 'audio' && c.seqId == null && c.enabled && !c.audioMuted && audible.has(c.trackId),
+    (c) =>
+      c.type === 'audio' &&
+      c.seqId == null &&
+      c.enabled &&
+      !c.audioMuted &&
+      audible.has(c.trackId) &&
+      lies(c.start, c.start + c.duration),
   );
 }
