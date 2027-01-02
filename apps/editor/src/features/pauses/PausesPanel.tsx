@@ -224,7 +224,7 @@ function Stays({ p, plan }: { p: Project; plan: PausePlan }) {
   if (whole.length)
     lines.push(
       <div key="whole" className="pauses__line">
-        <span>{some(whole.length, 'picture without sound stays', 'pictures without sound stay')} whole.</span>
+        <span>{some(whole.length, 'other picture stays', 'other pictures stay')} whole.</span>
         <Button size="sm" onClick={() => usePauses.setState({ along: [...along, ...whole] })}>
           Cut {whole.length === 1 ? 'it' : 'them'} too
         </Button>
@@ -233,9 +233,7 @@ function Stays({ p, plan }: { p: Project; plan: PausePlan }) {
   else if (along.length)
     lines.push(
       <div key="along" className="pauses__line">
-        <span>
-          {some(along.length, 'picture without sound is', 'pictures without sound are')} cut as well.
-        </span>
+        <span>{some(along.length, 'other picture is', 'other pictures are')} cut as well.</span>
         <Button size="sm" onClick={() => usePauses.setState({ along: [] })}>
           Leave {along.length === 1 ? 'it' : 'them'} whole
         </Button>

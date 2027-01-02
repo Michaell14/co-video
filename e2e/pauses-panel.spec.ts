@@ -261,9 +261,9 @@ test('says what stays, what is locked, and that nobody speaks until a track is t
     [{ id: 'p', assetId: film, name: 'Picture', start: 0, duration: 800 }],
   );
   await inPage(page, (t) => t.cmd.removePauses());
-  await expect(said('1 picture without sound stays whole.')).toBeVisible();
+  await expect(said('1 other picture stays whole.')).toBeVisible();
   await button(page, 'Cut it too').click();
-  await expect(said('1 picture without sound is cut as well.')).toBeVisible();
+  await expect(said('1 other picture is cut as well.')).toBeVisible();
   await button(page, 'Leave it whole').click();
   await button(page, 'Cut it too').click();
   await remove(page).click();
