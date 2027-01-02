@@ -112,7 +112,15 @@ function frameAt(p: Project, clip: Clip, at: number): number {
   return clip.start + (clip.reverse ? clip.duration - 1 - u : u);
 }
 
-const clock = (p: Project, frame: number): string => formatClock(framesToSeconds(frame, p.settings));
+/**
+ * A time of the film as it is said, with its tenths where it has any: of a start that is lost after a few
+ * frames nobody is to read that it follows from 0:00 on. `up` is for a beginning, which is not said too early.
+ */
+function clock(p: Project, frame: number, up = false): string {
+  const tenths = framesToSeconds(frame, p.settings) * 10;
+  const whole = up ? Math.ceil(tenths - 1e-6) : Math.floor(tenths + 1e-6);
+  return formatClock((whole + 0.5) / 10, whole % 10 !== 0);
+}
 
 const LOST: Record<Lost['why'], string> = {
   gone: 'There it can no longer be seen.',
@@ -220,16 +228,19 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
     guessed,
     goOnAt: ends.after ? Math.max(plan.from, plan.to - 1) : null,
     said: sentences(
-      ends.after
-        ? `It follows until ${clock(now, plan.to)}. ${LOST[ends.after.why]}`
-        : ends.before
-          ? `It follows from ${clock(now, plan.from)} on.`
+      ends.before
+        ? `It follows from ${clock(now, plan.from, true)} ${ends.after ? `until ${clock(now, plan.to)}` : 'on'}.`
+        : ends.after
+          ? `It follows until ${clock(now, plan.to)}.`
           : 'It follows to the end of the clip.',
+      ends.after && LOST[ends.after.why],
       ends.after &&
         ends.after.why !== 'damaged' &&
         (goal.kind === 'clip'
           ? 'To go on, draw the box again after that.'
           : 'To go on, drag it onto the thing again after that.'),
+      // The beginning is the part nobody was watching when the box was drawn later in the film.
+      ends.before && `Before ${clock(now, plan.from, true)} it stays in one place.`,
       guessed.length > 0 && 'Where it was hidden, its way is guessed.',
       goal.kind === 'area' && 'Look the clip through before you export it.',
     ),

@@ -131,6 +131,28 @@ describe('having something follow', () => {
     expect(s.steps).toBe(2);
   });
 
+  it('says of the beginning too that nothing was followed there, be it ever so short', async () => {
+    const s = film();
+    const hid = hideArea(s.p, 'talk', 60, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+    s.store.commit(hid.edits);
+    const goal = { kind: 'area', id: 'talk', effectId: hid.effectId! } as const;
+    answer = (job) => seen(job, 10.3, job.to, { lost: { before: { at: 10.3, why: 'gone' }, after: null } });
+    const late = await followIn(s, { id: 'talk', goal, frame: 60 });
+    expect(late.follows).toEqual({ from: 9, to: 150 });
+    expect(late.said).toBe(
+      'It follows from 0:00.3 on. Before 0:00.3 it stays in one place. Look the clip through before you export it.',
+    );
+    s.store.undo();
+    const lost = { before: { at: 12, why: 'cut' }, after: { at: 13.25, why: 'gone' } } as const;
+    answer = (job) => seen(job, 12, 13.25, { lost });
+    const both = await followIn(s, { id: 'talk', goal, frame: 70 });
+    expect(both.said).toBe(
+      'It follows from 0:02 until 0:03.2. There it can no longer be seen. ' +
+        'To go on, drag it onto the thing again after that. Before 0:02 it stays in one place. ' +
+        'Look the clip through before you export it.',
+    );
+  });
+
   it('says it in the order of the film for a clip that plays backwards', async () => {
     const s = film();
     // Lost on the way back in the file, which is on in the film.
