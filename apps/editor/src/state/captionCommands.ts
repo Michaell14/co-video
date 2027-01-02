@@ -384,6 +384,8 @@ export function leaveTapping(): void {
   if (!n) return;
   const again = (): void => {
     if (currentSession() !== s || bar().track !== track) return;
+    // A frame that was laid over the picture meanwhile goes with the clip it is for.
+    ui().clearSelection();
     useCaptionBar.setState({ mode: 'tap', tapping });
     cmd.seek(before(s, tapping.presses[n - 1]));
   };

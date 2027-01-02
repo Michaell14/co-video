@@ -20,6 +20,7 @@ import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
 import { toast } from '../ui/core';
 import { handFocus } from '../ui/layers';
+import { whyTapping } from './captionBar';
 import { cmd, editing, frame } from './commands';
 import {
   FIRST_BOX,
@@ -109,7 +110,7 @@ export function whyNoFollow(p: Project, of: ID, at: number): string | null {
   if (isPhone()) return FOLLOW_NEEDS_ROOM;
   const c = p.clips[of];
   if (c && p.tracks[c.trackId]?.locked) return LOCKED;
-  return videoFor(p, { kind: 'clip', id: of }, at).why ?? whyNoWork();
+  return videoFor(p, { kind: 'clip', id: of }, at).why ?? whyTapping() ?? whyNoWork();
 }
 
 /** Lay the box over the picture, for the clip `of` to go along with what it is put round. */

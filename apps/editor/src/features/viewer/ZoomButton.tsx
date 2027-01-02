@@ -1,6 +1,7 @@
 /** The button over the picture that zooms in on a place, and back out where it is zoomed in. */
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import { useProject, useSessionMeta, useThrottledFrame } from '../../session/hooks';
+import { useTapping } from '../../state/captionBar';
 import { pressZoom } from '../../state/seeCommands';
 import type { Session } from '../../session/session';
 import { useUI } from '../../state/ui';
@@ -30,6 +31,8 @@ export function ZoomButton({ goes, words }: { goes: number; words: number }) {
   const who = useSessionMeta();
   const open = useZoomFrame((z) => z.open !== null);
   const project = useProject((p) => p);
+  // While captions are tapped the button says so.
+  useTapping();
   const { next, why } = zoomNow(project, selection, frame, who);
   const off = open ? null : why;
   const back = next === 'back' && !open;

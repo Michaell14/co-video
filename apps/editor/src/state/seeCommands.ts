@@ -54,7 +54,7 @@ export function startZoom(of?: ID): void {
   editing((s) => {
     if (isPhone()) return void toast(ZOOM_NEEDS_ROOM, 'info');
     const { id, why } = now(s, of);
-    if (!id) return void toast(why!, 'info');
+    if (!id || why) return void toast(why!, 'info');
     if (ui().sourceAsset !== null) cmd.closeSource();
     // Which clip moves is seen on the timeline.
     if (!ui().selection.includes(id)) ui().select([id]);
@@ -91,7 +91,7 @@ export function zoomHere(): void {
 export function zoomBack(of?: ID): void {
   editing((s) => {
     const { id, why } = now(s, of);
-    if (!id) return void toast(why!, 'info');
+    if (!id || why) return void toast(why!, 'info');
     const { seconds, pieces } = useZoomFrame.getState();
     leaveZoom();
     showZoom(s, frame(), zoomBackIn(s, id, frame(), { seconds, pieces }));

@@ -151,6 +151,16 @@ export const captionsOn = (p: Project, track: ID): Clip[] =>
 export const toCheck = (p: Project, { track, unsure }: Pick<CaptionBar, 'track' | 'unsure'>): Clip[] =>
   track ? captionsOn(p, track).filter((c) => unsure.has(c.id)) : [];
 
+const TAPPING = 'Captions are being tapped. Press Done or Cancel under the picture first.';
+
+/**
+ * Why no frame can be laid over the picture now. It would bring a line of its own under the picture, and
+ * Enter and Escape would be for both: what somebody has tapped for minutes would go with the frame.
+ */
+export const whyTapping = (): string | null => (useCaptionBar.getState().tapping ? TAPPING : null);
+/** The same for what is drawn. */
+export const useTapping = (): string | null => useCaptionBar((now) => (now.tapping ? TAPPING : null));
+
 const NONE: ReadonlySet<ID> = new Set();
 
 /** The captions that have a mark on their lane: only while somebody goes through them. */

@@ -6,6 +6,7 @@
 import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
 import type { Clip, FollowGoal } from '@tandem/core';
 import { useProject, useThrottledFrame } from '../../session/hooks';
+import { useTapping } from '../../state/captionBar';
 import {
   follow,
   leaveFollow,
@@ -46,6 +47,7 @@ export function FollowRow({ clip, goal }: { clip: Clip; goal: FollowGoal }) {
   const running = useFollowFrame((f) => f.running === keyOf(goal));
   const open = useFollowFrame((f) => kind === 'clip' && f.open?.id === goal.id);
   const cover = useFollowFrame((f) => f.cover);
+  const tapping = useTapping();
   // While something else is under way the button says so.
   useWork();
   const offered = kind === 'clip' ? isOffered(p, clip) : clip.type === 'video' || clip.type === 'adjustment';
@@ -63,7 +65,11 @@ export function FollowRow({ clip, goal }: { clip: Clip; goal: FollowGoal }) {
             size="sm"
             // It stays where it is while it works, and the keyboard with it.
             busy={running}
-            off={open || running ? null : (videoFor(p, goal, at).why ?? whyNoWork())}
+            off={
+              open || running
+                ? null
+                : (videoFor(p, goal, at).why ?? (kind === 'clip' ? tapping : null) ?? whyNoWork())
+            }
             aria-pressed={kind === 'clip' ? open : undefined}
             onClick={() =>
               open ? leaveFollow() : kind === 'clip' ? startFollow(goal.id) : void follow(goal)

@@ -27,6 +27,7 @@ import { ARRANGED_NAMES, picturesNow, waysFor, whyNotNow } from '../../state/arr
 import { partsInWords } from '../../state/attributes';
 import { isSong } from '../../state/beats';
 import { beatEntry, cutEntries, markEntry, mayCutToBeat, whyNoCutToBeat } from '../../state/beatCommands';
+import { whyTapping } from '../../state/captionBar';
 import { isCaption, whyNoCheck } from '../../state/captionCommands';
 import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd, frame, LOCKED_TRACK } from '../../state/commands';
@@ -205,10 +206,15 @@ function pictureIn(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
       onSelect: () => cmd.fitSelected(value),
     })),
     'separator',
-    { label: 'Zoom in…', wide: true, off: locked || elsewhere, onSelect: () => startZoom(c.id) },
+    {
+      label: 'Zoom in…',
+      wide: true,
+      off: locked || elsewhere || whyTapping(),
+      onSelect: () => startZoom(c.id),
+    },
     {
       label: 'Zoom back',
-      off: locked || elsewhere || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
+      off: locked || elsewhere || whyTapping() || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
       onSelect: () => zoomBack(c.id),
     },
     { label: 'Slow move…', onSelect: () => cmd.showRow('slow') },
