@@ -586,6 +586,10 @@ test.describe('a finger that rests', () => {
       await expect(menuEntry(page, 'Rename')).toBeVisible();
       await away(page);
       await holds(page, page.locator('.ruler'), [300, 14]);
+      // Why an entry is off is said without a key, of which a phone has none.
+      await expect(menuEntry(page, /^Copy as chapters/)).toHaveAccessibleDescription(
+        'There are no markers yet.',
+      );
       // In the menu there is none to ask for, and a row that is pressed slowly is pressed.
       const row = (await menuEntry(page, 'Add marker here').boundingBox())!;
       const finger = await fingers(page);

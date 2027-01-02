@@ -45,7 +45,8 @@ export const BOTTOM_ALREADY = 'It is at the bottom already.';
 export const lastTrack = (kind: 'video' | 'audio'): string => `The last ${kind} track stays.`;
 
 export const NO_RANGE = 'No in or out point is set.';
-export const NO_MARKERS = 'There are no markers yet. Press M to add one.';
+/** A finger has no key to press. Its menu has “Add marker here” above the entry that says this. */
+export const noMarkers = (): string => `There are no markers yet.${byFinger() ? '' : ' Press M to add one.'}`;
 export const NO_GAP = 'There is no gap here.';
 export const TOUCHES_NO_SOUND = 'This clip touches no other sound.';
 

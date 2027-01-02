@@ -13,7 +13,7 @@ import type { Command } from './shortcuts';
 import { rangeOfMain } from './sequences';
 import { cmd } from './commands';
 import { useUI } from './ui';
-import { NO_MARKERS } from './why';
+import { noMarkers } from './why';
 
 /** The chapters of all of the film: of a part that is marked they are copied where that is exported. */
 export function copyAllChapters(): void {
@@ -23,7 +23,8 @@ export function copyAllChapters(): void {
   const chapters = chaptersOf(project);
   const marked = rangeOfMain(useUI.getState().seqPath, session.player?.getState().range ?? null);
   if (chapters) void copyChapters(chapters, marked !== null);
-  else toast(Object.keys(project.markers).length ? 'The markers lie after the end of the film.' : NO_MARKERS);
+  else
+    toast(Object.keys(project.markers).length ? 'The markers lie after the end of the film.' : noMarkers());
 }
 
 export const MAKE_COMMANDS: Command[] = [
