@@ -94,7 +94,7 @@ import {
   type Retime,
   type SpeedGesture,
 } from '../../state/timing';
-import { useUI } from '../../state/ui';
+import { takesPartners, useUI } from '../../state/ui';
 import {
   FIRST_ALREADY,
   LAST_ALREADY,
@@ -999,7 +999,7 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   // reaches, is not said by the selected clips alone, so the section reads the project as it is
   // shown, and what linked selection makes of the selection.
   const project = useLiveSelect((p) => p);
-  const linked = useUI((s) => s.linkedSelection);
+  const linked = useUI((s) => takesPartners(s));
   const groups = rampGroups(project, effectiveSelection(project));
   // A track that has just been locked takes its clips out of the selection, a moment after the
   // panel is drawn with them: nothing is reached then, and the first clip stands for itself.
@@ -1049,8 +1049,8 @@ function SpeedSection({ clips, settings }: { clips: Clip[]; settings: ProjectSet
   const change = (asked: Retime) => {
     const store = currentSession()?.store;
     if (!store) return;
-    const { rippleMode, markersFollow, linkedSelection } = useUI.getState();
-    const step: Retime = 'ramps' in asked ? asked : { ...asked, linked: linkedSelection };
+    const { rippleMode, markersFollow } = useUI.getState();
+    const step: Retime = 'ramps' in asked ? asked : { ...asked, linked: takesPartners() };
     const before = store.get();
     const ids = effectiveSelection(before);
     const g = speedGesture(gesture.current, before, ids, {

@@ -41,7 +41,7 @@ import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import { lockedNotice } from '../../state/textCaptions';
-import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
+import { ATTRIBUTE_PARTS, takesPartners, useUI } from '../../state/ui';
 import {
   ATTRIBUTES_FIRST,
   NO_GAP,
@@ -233,7 +233,7 @@ function sound(p: Project, c: Clip, selection: readonly ID[], edit: Edit): MenuE
   const duck = music.map((track) => duckEntry(p, track, session?.speech));
   // Loudness is measured of the selected sounds, and those of a picture are only among them when
   // linked clips are selected together.
-  const measured = c.type === 'audio' ? !isCompound(c) : !isCompound(c) && useUI.getState().linkedSelection;
+  const measured = c.type === 'audio' ? !isCompound(c) : !isCompound(c) && takesPartners();
   return [
     edit({
       label: 'Remove pauses…',

@@ -149,6 +149,8 @@ at the same time.
   the film, and so does any picture that is added at the end of music that is longer than the film. A
   still, a logo for example, goes over the start. Music gets a track of its own, apart from the one with
   the sound of the film. A playhead at rest can also stand past the end, up to ten minutes, to leave a gap on purpose. The timeline stays fitted to the window until you zoom, and `Shift+Z` fits it again
+- A click takes a picture with the sound linked to it, and a click with `Alt` takes the one clip alone, whatever it is
+  linked to, until you select something else. The link stays
 - Cutting goes on along the take you are at: with a clip selected, `S` cuts it, or what lies at the playhead on the
   same tracks, and leaves the music whole. With nothing selected it cuts every track
 - A click selects a gap between two clips and `Delete` closes it. A delete or a trim that leaves one
@@ -943,7 +945,7 @@ Three ideas carry most of the weight:
 - A split edit (sound that starts before or after its picture) stays in step at any speed that is
   set on both of its clips. Reversing it parts the two, at one speed and on a ramp. With its linked
   sound on a locked track a picture keeps its speed and its direction, and the notice names the track
-  to unlock. To change the picture alone, switch linked selection off or unlink the two.
+  to unlock. To change the picture alone, take it with `Alt` and a click, switch linked selection off or unlink the two.
 - Of two people who change the speed or the ramp of one clip at the very same moment, one wins
   whole. A linked sound that starts before or after its picture can then be left where the other's
   change put it, out of step with the picture. A ramp set while someone else trims the head of the

@@ -144,6 +144,11 @@ export interface SeqLevel {
 
 export interface UIState {
   selection: ID[];
+  /**
+   * The selection that was taken without the clips linked to it, with `Alt`, or null. It counts for as long as
+   * it is the same array as `selection`, so whatever selects something else need not let go of it.
+   */
+  takenAlone: ID[] | null;
   selectedTransition: { clipId: ID; side: 'in' | 'out' } | null;
   /**
    * The gap that is selected on the open timeline, by the clip that comes after it on its track:
@@ -274,6 +279,8 @@ export interface UIState {
   typing: { clip: ID; at: { x: number; y: number } | null } | null;
 
   select: (ids: ID[], additive?: boolean) => void;
+  /** Select these and nothing that is linked to them, for whatever is done to them until something else is selected. */
+  selectAlone: (ids: ID[]) => void;
   toggleSelect: (id: ID) => void;
   clearSelection: () => void;
   set: (patch: Partial<UIState>) => void;
@@ -493,6 +500,7 @@ function whole(patch: Partial<UIState>): Partial<UIState> {
 
 export const useUI = create<UIState>((set, get) => ({
   selection: [],
+  takenAlone: null,
   selectedTransition: null,
   selectedGap: null,
   selectedPoint: null,
@@ -560,6 +568,10 @@ export const useUI = create<UIState>((set, get) => ({
       selectedGap: null,
       selectedPoint: null,
     })),
+  selectAlone: (ids) => {
+    get().select(ids);
+    set({ takenAlone: get().selection });
+  },
   toggleSelect: (id) => {
     const cur = get().selection;
     set({
@@ -576,6 +588,19 @@ export const useUI = create<UIState>((set, get) => ({
   },
   set: (patch) => set(whole(patch)),
 }));
+
+/**
+ * Whether what is done to `ids` is done to the clips linked to them as well: with linked selection on, and not
+ * to clips that were taken alone.
+ */
+export const takesPartners = (
+  {
+    linkedSelection,
+    selection,
+    takenAlone,
+  }: Pick<UIState, 'linkedSelection' | 'selection' | 'takenAlone'> = useUI.getState(),
+  ids: readonly ID[] = selection,
+): boolean => linkedSelection && !(takenAlone === selection && ids.every((id) => selection.includes(id)));
 
 // Persist a few layout preferences.
 let saveTimer: ReturnType<typeof setTimeout> | undefined;

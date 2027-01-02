@@ -228,7 +228,7 @@ import {
   type PlacingHow,
 } from './threePoints';
 import { heldPoint } from './trackPoints';
-import { ATTRIBUTE_PARTS, FIRST_TRANSITION, useUI, type AttributePart, type Tool } from './ui';
+import { ATTRIBUTE_PARTS, FIRST_TRANSITION, takesPartners, useUI, type AttributePart, type Tool } from './ui';
 import { fitView, getTimelineWidth, revealedScroll, setTimelineWidth, stillFits, zoomView } from './view';
 import {
   enterSequence,
@@ -282,7 +282,7 @@ export function effectiveSelection(p: Project, ids: ID[] = ui().selection): ID[]
 /** The same with the clips on locked tracks: what was meant, for whoever has to say why nothing is done. */
 function wholeSelection(p: Project, ids: ID[] = ui().selection): ID[] {
   const valid = ids.filter((id) => p.clips[id]);
-  return ui().linkedSelection ? withLinked(p, valid) : valid;
+  return takesPartners(ui(), valid) ? withLinked(p, valid) : valid;
 }
 
 /**
@@ -1605,7 +1605,9 @@ export const cmd = {
       const there = clipsUnderFrame(p, f);
       const worked = new Set(ui().selection.flatMap((id) => p.clips[id]?.trackId ?? []));
       const along = there.filter((id) => worked.has(p.clips[id].trackId));
-      const ids = sel.length ? sel : effectiveSelection(p, along.length ? along : there);
+      const more =
+        along.length && !takesPartners() ? along : effectiveSelection(p, along.length ? along : there);
+      const ids = sel.length ? sel : more;
       const r = splitClips(p, ids, f);
       if (r.edits.length) s.store.commit(r.edits);
       else if (!allLocked(p, Object.keys(p.clips).filter(under)))
@@ -1925,7 +1927,7 @@ export const cmd = {
     editing((s, p) => {
       const ids = effectiveSelection(p);
       if (!ids.some((id) => hasSpeed(p.clips[id]))) toast(lockedOr(p, SELECT_TO_RETIME, hasSpeed), 'info');
-      else retimeClips(s, p, ids, { speed, reverse, linked: ui().linkedSelection });
+      else retimeClips(s, p, ids, { speed, reverse, linked: takesPartners() });
     });
   },
   /**
@@ -2027,7 +2029,7 @@ export const cmd = {
     editing((s, p) => {
       const ids = effectiveSelection(p);
       const refused = ids.some((id) => hasSpeed(p.clips[id]))
-        ? reverseRefusal(p, ids, reverse, ui().linkedSelection)
+        ? reverseRefusal(p, ids, reverse, takesPartners())
         : lockedOr(p, SELECT_TO_RETIME, hasSpeed);
       if (refused) {
         toast(refused, 'info');

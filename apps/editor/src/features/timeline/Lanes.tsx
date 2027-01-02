@@ -291,9 +291,10 @@ type Drag =
       moved: boolean;
       /**
        * What the press does to the selection when it turns out to be a click: select this clip
-       * alone, or take it out of the selection. Until then the selection is what is being moved.
+       * alone, with what is linked to it or without, or take it out of the selection. Until then the
+       * selection is what is being moved.
        */
-      click: 'only' | 'remove' | null;
+      click: 'only' | 'alone' | 'remove' | null;
       /**
        * The track that dragging past the outermost lane opens. It is made once so its lane keeps
        * its identity, and is part of the plan only while the pointer is out there.
@@ -1338,13 +1339,18 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
       // Body: select and maybe move. A clip that is selected already is one of those that a drag
       // takes along, with Ctrl down too, which is how a drag asks for the other kind of drop. So
       // what a click does to the selection waits until the press has turned out to be one.
-      let click: 'only' | 'remove' | null = null;
+      // So it does with Alt, which takes the one clip without what is linked to it, and copies in a drag.
+      let click: 'only' | 'alone' | 'remove' | null = null;
       const several = e.shiftKey || e.metaKey || e.ctrlKey || isSelecting();
       if (ui().workspace === 'color' && !several && !e.altKey) toGrade.current = { id: clip.id, at: f };
       if (!selectedSet.has(clip.id)) ui().select(group, several);
       else if (!several) click = 'only';
       else if (editable) click = 'remove';
       else takeOut(group);
+      if (e.altKey && !several) {
+        if (editable) click = 'alone';
+        else ui().selectAlone([clip.id]);
+      }
       const ids = effectiveSelection(p, ui().selection).filter(
         (id) => !p.tracks[p.clips[id].trackId]?.locked,
       );
@@ -1728,6 +1734,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
           // A click on an already-selected clip narrows the selection to it, or takes it out.
           if (d.click === 'only' && !cancelled)
             ui().select(ui().linkedSelection ? withLinked(p, [d.anchor]) : [d.anchor]);
+          else if (d.click === 'alone' && !cancelled) ui().selectAlone([d.anchor]);
           else if (d.click === 'remove' && !cancelled) takeOut(effectiveSelection(p, [d.anchor]));
         } else if (!cancelled && e) {
           const plan = planMove(d, pointerOf(e));

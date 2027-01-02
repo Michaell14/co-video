@@ -64,6 +64,7 @@ const REST: ShortcutSection[] = [
     rows: byHand([
       ['Zoom timeline', 'Ctrl / ⌘ + scroll'],
       ['Scroll timeline', 'Shift + scroll'],
+      ['Take a clip without what is linked to it', 'Alt + click'],
       ['Ripple trim', 'Alt + drag edge'],
       ['Roll edit', 'Ctrl / ⌘ + drag cut'],
       ['Split edit', 'Linked selection off, Ctrl / ⌘ + drag cut'],
