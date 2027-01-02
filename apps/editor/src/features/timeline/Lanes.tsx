@@ -37,6 +37,7 @@ import {
   clipColor,
   clipEnd,
   clipsOnTrack,
+  doubtsOf,
   cutTransitionWindow,
   duckingOnTrack,
   fpsOf,
@@ -124,6 +125,7 @@ import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { hasPicture } from '../../state/looks';
 import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
 import { useUnsureCaptions } from '../../state/captionBar';
+import { doubtsTip } from '../../state/followFrame';
 import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
 import { isSelecting } from '../../state/selecting';
@@ -257,6 +259,7 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   silent: VolumeX,
   unheard: VolumeOff,
   lost: TriangleAlert,
+  check: TriangleAlert,
   empty: SquareDashed,
   freeze: Snowflake,
   speed: Gauge,
@@ -3088,6 +3091,7 @@ const ClipView = memo(function ClipView({
   const grip = Math.min(6, w * 0.3);
   const effects = otherEffects(clip).length;
   const covers = hides(clip);
+  const doubts = doubtsOf(clip);
   const look = lookOf(clip);
   const graded = !!clip.grade && clip.grade.enabled;
   // A page with no decoder at all is not said to lack the one this file needs.
@@ -3208,8 +3212,12 @@ const ClipView = memo(function ClipView({
               {pictureLost ? pictureLossChip(pictureLost) : soundLossChip(soundLost!)}
             </span>
           )}
-          {unsure && (
-            <span className="clip__chip clip__chip--warn clip__chip--tip" data-chip="check" {...tip(UNSURE)}>
+          {(unsure || doubts.length > 0) && (
+            <span
+              className="clip__chip clip__chip--warn clip__chip--tip"
+              data-chip="check"
+              {...tip(unsure ? UNSURE : doubtsTip(doubts.length))}
+            >
               {w >= CHECK_W ? 'Check' : '?'}
             </span>
           )}
@@ -3261,6 +3269,14 @@ const ClipView = memo(function ClipView({
           )}
         </div>
       )}
+      {!isMedia(clip) &&
+        doubts.map(({ path, from, to }) => (
+          <i
+            key={`${path} ${from}`}
+            className="clip__doubt"
+            style={{ left: from * ppf, width: (to - from) * ppf }}
+          />
+        ))}
       {heard && (
         <CrossfadeBar heard={heard} ppf={ppf} grip={grip} selected={transSel === 'in'} settings={settings} />
       )}

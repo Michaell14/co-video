@@ -1,0 +1,38 @@
+/* What follows something in the video (FollowRow.tsx), and the places that are to be looked at. */
+.follow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.row.follow__does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.follow__does .btn {
+  flex: 1 1 auto;
+}
+.follow__check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-3);
+}
+.follow__check .insp__trouble {
+  padding-left: 0;
+}
+.follow__steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.follow__steps > .mono {
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+}
+.follow__steps > .btn {
+  margin-left: auto;
+}

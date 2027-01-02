@@ -1358,6 +1358,17 @@ leaves the fewest keyframes from which no frame is off by more than about two pi
 what was guessed it goes straight from one sure place to the next. `state/following.ts` is what the editor
 calls. It plans on the project as it is once the looking is over, and makes one step.
 
+Where nobody has seen whether it is still right is written down with the keyframes (`doubts.ts`), as a path of
+its own beside them whose values are held: seen, guessed, lost. So a cut, a trim, another speed or a copy takes
+it along, and a clip that is pulled out later says that nothing followed in the new part. `worthALook` leaves
+out what is over in one frame. `doubtsOf` reads it for the screens: a band on the clip, painted by the canvas
+of the lane (`laneCanvas.ts`) and for a title by the clip itself, the sign “Check”, the places in the inspector
+(`features/inspector/FollowRow.tsx`) and those that the export names first. It moves nothing, has no diamonds
+and is not copied with attributes. “It is right here” (`withoutDoubt`) takes a stretch out.
+
+`state/followFrame.ts` decides in which video is looked and keeps the box that is drawn in the viewer
+(`features/viewer/FollowFrame.tsx`). `state/followCommands.ts` has the commands.
+
 **Steadying** (`media/steady.ts`, `packages/core/src/steady.ts`). How the picture moves from one frame to the
 next is measured on small pieces all over it, and the largest number of pieces that agree on one shift, turn
 and size is taken for the room (`motionBetween`). People who walk through are outvoted. From that each frame

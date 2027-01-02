@@ -19,6 +19,7 @@ import { handFocus } from '../ui/layers';
 import { isPhone } from '../features/share/device';
 import { picturesNow, useArranging, whyNotSo } from './arranging';
 import { cmd, editing, frame } from './commands';
+import { followSelected, leaveFollow, nextPlace } from './followCommands';
 import { hideHere, hidePlace } from './hideCommands';
 import { sayDone } from './sayDone';
 import type { Command } from './shortcuts';
@@ -57,6 +58,7 @@ export function startZoom(of?: ID): void {
     // Which clip moves is seen on the timeline.
     if (!ui().selection.includes(id)) ui().select([id]);
     if (ui().workspace !== 'edit') ui().set({ workspace: 'edit' });
+    leaveFollow();
     useZoomFrame.setState({ open: { id, place: FIRST_PLACE, fresh: true } });
   });
 }
@@ -187,6 +189,18 @@ export const SEE_COMMANDS: Command[] = [
     title: 'Hide a place over all clips, titles too',
     group: 'Picture',
     run: () => hidePlace(),
+  },
+  {
+    id: 'follow',
+    title: 'Follow something in the video',
+    group: 'Picture',
+    run: () => followSelected(),
+  },
+  {
+    id: 'follow-check',
+    title: 'Check the places where following was guessed',
+    group: 'Picture',
+    run: () => nextPlace(1),
   },
   { id: 'zoom-place', title: 'Zoom in on a place', group: 'Picture', run: () => startZoom() },
   { id: 'zoom-back', title: 'Zoom back out', group: 'Picture', run: () => zoomBack() },

@@ -37,6 +37,7 @@ import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
 import { useSeenPlayer } from '../../state/seen';
 import { useUI } from '../../state/ui';
+import { useFollowFrame } from '../../state/followFrame';
 import { useZoomFrame } from '../../state/zoomFrame';
 import { Kbd, cx, Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
@@ -48,6 +49,7 @@ import { usesIn, usesSentence } from '../timeline/compoundChips';
 import { TO_OUTSIDE } from '../timeline/crumbTrail';
 import { useAwake } from './awake';
 import { angleStep, wrapDegrees } from './geometry';
+import { FollowBar, FollowFrame } from './FollowFrame';
 import { HiddenHandles, useHiddenTaken } from './HiddenHandles';
 import { MaskHandles, useMasked } from './MaskHandles';
 import { boxOf, hides, shownAt, type Shown } from './picking';
@@ -112,8 +114,11 @@ export function Viewer() {
     room: { x: 0, y: 0 },
   });
   const paired = usePaired(player, stageRef);
-  // While a place to zoom in on is chosen, a press on the picture is for that and for nothing in it.
-  const zooming = useZoomFrame((z) => z.open !== null);
+  // While a place to zoom in on is chosen, or something to follow, a press on the picture is for that and for
+  // nothing in it.
+  const zooms = useZoomFrame((z) => z.open !== null);
+  const follows = useFollowFrame((f) => f.open !== null);
+  const zooming = zooms || follows;
   const phone = isPhone();
   const { playing } = usePlayerState(useSeenPlayer());
   useAwake(playing);
@@ -239,6 +244,7 @@ export function Viewer() {
               {!zooming && <HiddenHandles scale={size.scale} room={size.room} />}
               <TitleEditor scale={size.scale} />
               <ZoomFrame />
+              <FollowFrame />
             </>
           )}
           <PeerCursors />
@@ -253,6 +259,7 @@ export function Viewer() {
       <SourceMonitor />
       <CaptionBar />
       <ZoomBar />
+      <FollowBar />
       <Transport />
       {/* What is otherwise only to be seen, such as a mark that was set (see `say`). */}
       <div className="sr-only" role="status" ref={saidIn} />

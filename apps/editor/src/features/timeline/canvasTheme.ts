@@ -22,6 +22,9 @@ export interface CanvasTheme {
   lostShade: string;
   lostHatch: string;
   /** The same over a pause that will be taken out of what somebody says. */
+  /** Where something that follows was guessed or lost. */
+  doubtShade: string;
+  doubtHatch: string;
   pauseShade: string;
   pauseHatch: string;
   /** A beat of a song, and one with which a bar begins. */
@@ -53,6 +56,8 @@ const COLORS = {
   emptyHatch: '--tl-empty-hatch',
   lostShade: '--tl-lost-shade',
   lostHatch: '--tl-lost-hatch',
+  doubtShade: '--tl-doubt-shade',
+  doubtHatch: '--tl-doubt-hatch',
   pauseShade: '--tl-pause-shade',
   pauseHatch: '--tl-pause-hatch',
   beat: '--tl-beat',
@@ -111,6 +116,8 @@ export function canvasTheme(canvas: HTMLCanvasElement): CanvasTheme {
     emptyHatch: color(COLORS.emptyHatch),
     lostShade: color(COLORS.lostShade),
     lostHatch: color(COLORS.lostHatch),
+    doubtShade: color(COLORS.doubtShade),
+    doubtHatch: color(COLORS.doubtHatch),
     pauseShade: color(COLORS.pauseShade),
     pauseHatch: color(COLORS.pauseHatch),
     beat: color(COLORS.beat),

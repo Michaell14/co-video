@@ -139,6 +139,9 @@ const MASK = 'mask:';
 /** Keyframe path of a setting of the clip's mask. */
 export const maskPath = (key: MaskKey): string => MASK + key;
 
+/** Whether a path goes with the mask: one of its settings, or what is known of its way (`doubts.ts`). */
+export const isOfMask = (path: string): boolean => path.startsWith(MASK);
+
 /** The setting of the mask that a keyframe path belongs to, and null for every other path. */
 export function maskKeyOf(path: string): MaskKey | null {
   if (!path.startsWith(MASK)) return null;

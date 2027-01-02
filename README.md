@@ -277,6 +277,11 @@ at the same time.
   it, and one press hides it there too. “Hide a place over all clips” covers what lies over the film. The
   small pictures, the source monitor and the files of a shared project still show it: the editor says so
   where that matters, and asks you to look the film through before you export
+- **Follow something**: a title, a picture or a shape stays beside a face, a car or a sign. Select it, press
+  “Follow something…”, put the box round the thing and press `Enter`. A hidden area and a mask go along with
+  what lies under them with one press, and grow as it comes closer. Where the thing was hidden or lost, the
+  clip has a band on the timeline and says “Check”: one press leads to each of these places, and another says
+  that it is right there. “Let it stand still” takes the way off again. Nothing is sent anywhere for it
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
   linked. It is moved, cut, trimmed, graded, faded and given effects like any other clip, and what

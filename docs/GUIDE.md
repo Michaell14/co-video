@@ -166,10 +166,17 @@ and **Change places** makes the small one the large one. Up to four fit on one s
 edge soft, “Invert” shows all but the part. For a mask that moves, press the small diamond beside “Centre X”
 and “Centre Y”, go on in the film and drag the mask to its next place.
 
+**Let a name go along with somebody.** Put the title beside the person first. Right-click it in the timeline and
+choose **Follow something…**. A box lies over the picture: draw it round the face and press **Follow**. The
+title keeps its place beside it. Where the face was hidden for a moment, its way is guessed. The title says
+**Check** then, and the button **Go there** on the right leads to each of these places. If the title is off
+there, drag it to where it belongs.
+
 **Hide a face or a number plate.** Right-click the clip and choose **Picture**, **Hide an area**. Drag the
 area in the picture onto what nobody is to see, and pull its corners. Blocks or a blur will do for a face.
 For passwords and numbers take **Solid colour**: of blocks something can be guessed. If you have cut the
-recording, press **Hide it there too**. Then look the film through once before you export it.
+recording, press **Hide it there too**. If what you hide moves, press **Follow what it covers**, and the area
+goes along. Then look the film through once before you export it.
 
 It is hidden in the exported film. Whoever you share the project with has your videos whole, and can take the
 cover off.

@@ -18,6 +18,7 @@ import { patchClips } from '../../state/props';
 import { isPhone } from '../share/device';
 import { Segmented, Switch } from '../../ui/core';
 import { NumericRow, Row, Section } from './controls';
+import { FollowRow } from './FollowRow';
 import { NumberSetting, shared } from './several';
 
 const SHAPES = [
@@ -58,6 +59,7 @@ export function MaskSection({ clips }: { clips: Clip[] }) {
       {masked.length > 0 && (
         <>
           {clips.length === 1 && !isPhone() && <InView clip={clips[0].id} />}
+          {clips.length === 1 && <FollowRow clip={clips[0]} goal={{ kind: 'mask', id: clips[0].id }} />}
           {PLACE.map(({ key, label, max, most }) => (
             <NumericRow
               key={key}

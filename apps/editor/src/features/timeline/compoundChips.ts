@@ -5,6 +5,7 @@
  */
 import {
   clipLabel,
+  doubtsOf,
   everySequence,
   instanceState,
   instancesIn,
@@ -19,6 +20,7 @@ import {
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
+import { doubtsTip } from '../../state/followFrame';
 import { hides, otherEffects } from '../../state/hiding';
 import { arrivalNotice } from '../../state/media';
 import { faultChip, pictureLossChip, soundLossChip, undecodable } from '../library/fault';
@@ -115,6 +117,7 @@ export type ChipId =
   | 'silent'
   | 'unheard'
   | 'lost'
+  | 'check'
   | 'empty'
   | 'speed'
   | 'freeze'
@@ -253,6 +256,8 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
           : 'The sound of a clip inside stops decoding part-way and is silent from there; replace the file to hear it.',
       warn: true,
     });
+  const doubts = doubtsOf(clip).length;
+  if (doubts) chips.push({ id: 'check', texts: ['Check', ''], tip: doubtsTip(doubts), warn: true });
   if (facts.state === 'empty')
     chips.push({
       id: 'empty',

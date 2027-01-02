@@ -32,7 +32,6 @@ import {
   watch,
   WatchingStopped,
   type Followed,
-  type FollowStep,
   type Lost,
   type MediaLibrary,
 } from '@tandem/engine';
@@ -122,22 +121,6 @@ const LOST: Record<Lost['why'], string> = {
   damaged: 'From there on the file cannot be read.',
 };
 
-/** The stretches of the timeline whose frames show steps that were not sure. */
-function guessedIn(p: Project, clip: Clip, steps: readonly FollowStep[], over: Stretch): Stretch[] {
-  const out: Stretch[] = [];
-  let i = 0;
-  for (let f = over.from; f < over.to; f++) {
-    const t = sourceTimeAt(clip, f - clip.start, p) + 0.002;
-    while (i + 1 < steps.length && steps[i + 1].t <= t) i++;
-    while (i > 0 && steps[i].t > t) i--;
-    if (steps[i].sure) continue;
-    const last = out[out.length - 1];
-    if (last?.to === f) last.to++;
-    else out.push({ from: f, to: f + 1 });
-  }
-  return out;
-}
-
 /**
  * Have `goal` follow what lies in the box at `frame`, on to the end of the clip and back to its
  * beginning. One step, once it is all looked through. Called again at a later frame it goes on from
@@ -221,7 +204,7 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
   if (!made(s, edits)) return nothing(TOOK_NOTHING);
 
   const follows = { from: plan.from, to: plan.to };
-  const guessed = guessedIn(now, still, found.steps, follows);
+  const { guessed } = plan;
   // In a clip that plays backwards what was lost on the way back in the file is lost later in the film.
   const lost = still.reverse ? { before: found.lost.after, after: found.lost.before } : found.lost;
   const on = now.clips[goal.id];
@@ -242,7 +225,11 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
         : ends.before
           ? `It follows from ${clock(now, plan.from)} on.`
           : 'It follows to the end of the clip.',
-      ends.after && ends.after.why !== 'damaged' && 'To go on, draw the box again after that.',
+      ends.after &&
+        ends.after.why !== 'damaged' &&
+        (goal.kind === 'clip'
+          ? 'To go on, draw the box again after that.'
+          : 'To go on, drag it onto the thing again after that.'),
       guessed.length > 0 && 'Where it was hidden, its way is guessed.',
       goal.kind === 'area' && 'Look the clip through before you export it.',
     ),

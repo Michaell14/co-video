@@ -11,6 +11,7 @@
  * The path is written as keyframes, few enough to be taken hold of afterwards: a new one only where a
  * straight line from the last would be off by more than can be seen.
  */
+import { doubtPath, withSights, worthALook, type Sight } from './doubts';
 import { isHiding } from './effects';
 import { cutTransitionWindow } from './frame';
 import { intoLayer, intoPicture, outOfPicture, pictureShape } from './hide';
@@ -73,6 +74,8 @@ export interface FollowPlan {
   /** The first frame of the timeline at which it follows, and the one after the last. */
   from: number;
   to: number;
+  /** Stretches of the timeline in between in which its way is guessed: [from, to) each. They are marked on the clip. */
+  guessed: { from: number; to: number }[];
   /** How many keyframes that took. */
   keyframes: number;
 }
@@ -440,7 +443,9 @@ export function followPath(
   frame: number,
   opts: FollowPathOptions = {},
 ): FollowPlan {
-  const nothing = (why: NoFollow): FollowPlan => ({ edits: [], why, from: 0, to: 0, keyframes: 0 });
+  const nothing = (why: NoFollow): FollowPlan => ({
+    ...{ edits: [], why, from: 0, to: 0, guessed: [], keyframes: 0 },
+  });
   const no = mayFollow(p, id, goal);
   if (no) return nothing(no);
   const clip = p.clips[id];
@@ -525,11 +530,33 @@ export function followPath(
     const stay = (c.keyframes[key] ?? []).filter((q) => q.t < a || q.t > b);
     keyframes[key] = [...stay, ...kfs].sort((q, r) => q.t - r.t);
   });
+  // Which of these frames are to be looked at, and that nothing follows in the ones around them. What was
+  // moved there before, by hand or by following, is not touched and not doubted.
+  const found = new Array<Sight>(b - a + 1).fill(2);
+  for (const { frame: f, step } of at) found[f - c.start - a] = step.sure ? 0 : 1;
+  const sights = worthALook(found);
+  const guessed: FollowPlan['guessed'] = [];
+  for (let f = shown[0].frame; f <= shown[shown.length - 1].frame; f++) {
+    if (sights[f - c.start - a] !== 1) continue;
+    const before = guessed.at(-1);
+    if (before?.to === f) before.to++;
+    else guessed.push({ from: f, to: f + 1 });
+  }
+  const moved = (there: (t: number) => boolean): boolean =>
+    (c.keyframes[paths[0]] ?? []).filter((q) => there(q.t)).length > 1;
+  const [early, late] = c === clip ? [-Infinity, Infinity] : [first - c.start, last + 1 - c.start];
+  const doubts = withSights(c.keyframes[doubtPath(goal)], a, sights, {
+    from: moved((t) => t < a) ? a : early,
+    to: moved((t) => t > b) ? b + 1 : late,
+  });
+  if (doubts.some((k) => k.v > 0)) keyframes[doubtPath(goal)] = doubts;
+  else delete keyframes[doubtPath(goal)];
   return {
     edits: [{ op: 'updateClip', id: goal.id, patch: { keyframes } }],
     why: null,
     from: shown[0].frame,
     to: shown[shown.length - 1].frame + 1,
+    guessed,
     keyframes: knots.length,
   };
 }

@@ -109,7 +109,7 @@ describe('a box on a picture', () => {
   });
 
   it('can have bounds of its own', () => {
-    const corner = { x: 1, y: 1 };
+    const corner = { x: 1, y: 1 } as const;
     expect(pulledBy(PLAIN, BOX, corner, [9999, 9999], { sides: [0.01, 1] })).toMatchObject({ w: 1, h: 1 });
     expect(pulledBy(PLAIN, BOX, corner, [-9999, -9999], { sides: [0.01, 1] })).toMatchObject({
       w: expect.closeTo(0.01, 6),

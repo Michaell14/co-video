@@ -23,6 +23,7 @@ import {
   conformEasing,
   evalKeyframes,
   fxPath,
+  isOfMask,
   maskAt,
   maskKeyOf,
   remapKeyframes,
@@ -897,7 +898,7 @@ function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
   const hidden = new Set(was.effects.filter(isHiding).map((e) => e.id));
   const out = { ...now.keyframes };
   for (const [path, kfs] of Object.entries(was.keyframes))
-    if (maskKeyOf(path) || (path.startsWith('fx:') && hidden.has(path.split(':')[1])))
+    if (isOfMask(path) || (path.startsWith('fx:') && hidden.has(path.split(':')[1])))
       out[path] = carryKeyframes(p, was, now, kfs);
   return areasKept(p, was, { ...now, keyframes: out });
 }

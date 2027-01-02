@@ -13,6 +13,7 @@ import {
   type Project,
 } from '@tandem/core';
 import { hasCurve } from '../features/inspector/curve';
+import { goesAlong } from './followFrame';
 import { hiddenAreas } from './hiding';
 import { hasPicture, isFilm, lookTargets } from './looks';
 
@@ -53,6 +54,12 @@ export const ROWS = {
     section: 'transform',
     has: placed,
     without: 'Select a clip with a picture to move it in the frame.',
+  },
+  follow: {
+    section: 'transform',
+    has: goesAlong,
+    without: 'Select the title or the picture that is to go along.',
+    shared: true,
   },
   flip: { section: 'transform', has: placed, without: 'Select a clip with a picture to flip it.' },
   rotation: { section: 'transform', has: placed, without: 'Select a clip with a picture to rotate it.' },

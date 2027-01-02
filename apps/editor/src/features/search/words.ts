@@ -299,6 +299,9 @@ export const WORDS: Record<string, string> = {
     'cut out, shape, circle, ellipse, round picture, hide a part, show only a part, soft edge, spotlight, window, feather',
   'cmd:hide-area':
     'hide a face, blur face, blur a face, blur part of the video, pixelate, censor, number plate, licence plate, license plate, password, anonymous, black bar, cover, redact, mosaic, make unreadable',
+  'cmd:follow':
+    'motion tracking, track, tracker, tracking, attach, pin, stick to, follow a face, follow a person, move with, mosaic that moves',
+  'cmd:follow-check': 'lost track, check tracking, look through, unsure, next',
   'cmd:hide-place':
     'cover captions, hide text, hide a logo, censor, pixelate, blur, black bar, redact, mosaic, adjustment layer',
   'cmd:edit-opacity': 'transparent, transparency, see through, fade, blend, alpha',

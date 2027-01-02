@@ -5,6 +5,7 @@
 import { VenetianMask } from 'lucide-react';
 import { useMemo } from 'react';
 import { formatTimecode, type Project } from '@tandem/core';
+import { goalAt, placesToCheck } from '../../state/followFrame';
 import { hiddenPlaces } from '../../state/hiding';
 import { some } from '../../state/works';
 import { tip } from '../../ui/core';
@@ -27,31 +28,69 @@ export function HiddenNotice({
     () => hiddenPlaces(project).filter(({ from, to }) => to > span.in && from < span.out),
     [project, span.in, span.out],
   );
+  // Where the area went by guess, or no longer went along.
+  const unsure = useMemo(
+    () =>
+      placesToCheck(project)
+        .filter(({ id, from, to, doubt }) => {
+          const hides = goalAt(project.clips[id], doubt.path).kind === 'area';
+          return hides && to > span.in && from < span.out && places.some((place) => place.id === id);
+        })
+        .map(({ from }) => Math.max(from, span.in)),
+    [project, span.in, span.out, places],
+  );
   if (!places.length) return null;
   return (
     <div className="callout exp__hidden" role="group" aria-label="Hidden areas">
       <VenetianMask />
       <div>
         <b>Something is hidden in {some(places.length, 'clip', 'clips')}.</b>
+        {unsure.length > 0 && (
+          <>
+            <p>
+              <b>Look here first.</b> What is hidden was out of sight or lost there, and the area may lie
+              beside it.
+            </p>
+            <Places project={project} frames={[...new Set(unsure)]} onShow={onShow} />
+          </>
+        )}
         <p>
           Look {places.length === 1 ? 'it' : 'them'} through once before you export: a face can come out from
           under what covers it.
         </p>
-        <p className="exp__hiddenat">
-          {places.slice(0, MOST).map(({ id, from }) => (
-            <button
-              key={id}
-              type="button"
-              className="exp__place"
-              onClick={() => onShow(Math.max(from, span.in))}
-              {...tip('Go there on the timeline')}
-            >
-              <span className="mono">{formatTimecode(Math.max(from, span.in), project.settings)}</span>
-            </button>
-          ))}
-          {places.length > MOST && <span>and {places.length - MOST} more</span>}
-        </p>
+        <Places
+          project={project}
+          frames={places.map(({ from }) => Math.max(from, span.in))}
+          onShow={onShow}
+        />
       </div>
     </div>
+  );
+}
+
+function Places({
+  project,
+  frames,
+  onShow,
+}: {
+  project: Project;
+  frames: readonly number[];
+  onShow: (frame: number) => void;
+}) {
+  return (
+    <p className="exp__hiddenat">
+      {frames.slice(0, MOST).map((frame, i) => (
+        <button
+          key={i}
+          type="button"
+          className="exp__place"
+          onClick={() => onShow(frame)}
+          {...tip('Go there on the timeline')}
+        >
+          <span className="mono">{formatTimecode(frame, project.settings)}</span>
+        </button>
+      ))}
+      {frames.length > MOST && <span>and {frames.length - MOST} more</span>}
+    </p>
   );
 }

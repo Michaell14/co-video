@@ -1,0 +1,17 @@
+/* Having something follow a thing in a video: what is its own beside the frame of a zoom (zoom.css). */
+.follow__how {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.follow__how > span {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+}
+/* Where the line takes two rows, what it ends with stays on its right. */
+.followbar .zoombar__does {
+  margin-left: auto;
+}

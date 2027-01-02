@@ -1,5 +1,14 @@
 /** Canvas painting for a track lane: filmstrips for picture clips, waveforms for sound. */
-import { animated, clipColor, dbToGain, hexToRgb, type Clip, type Ducking, type Project } from '@tandem/core';
+import {
+  animated,
+  clipColor,
+  dbToGain,
+  doubtsOf,
+  hexToRgb,
+  type Clip,
+  type Ducking,
+  type Project,
+} from '@tandem/core';
 import { asHeard } from '../../state/crossfades';
 import type { PauseMarks } from '../../state/pausesPanel';
 import { drawBeats } from './beatMarks';
@@ -146,6 +155,15 @@ export function drawLane(
       drawHatched(ctx, empty, { x0, visL, visR, top, bodyH, ppf }, theme.emptyShade, theme.emptyHatch);
     for (const lost of lostStretches(clip, project, media))
       drawHatched(ctx, lost, { x0, visL, visR, top, bodyH, ppf }, theme.lostShade, theme.lostHatch);
+    for (const doubt of doubtsOf(clip))
+      drawHatched(
+        ctx,
+        doubt,
+        // A band, because what there is to be seen in the small pictures counts here.
+        { x0, visL, visR, top, bodyH: compact ? 4 : DOUBT_H, ppf },
+        theme.doubtShade,
+        theme.doubtHatch,
+      );
     const silent = pauses?.get(clip.id);
     if (silent) drawPauses(ctx, silent, { x0, visL, visR, top, bodyH, ppf }, theme);
     ctx.restore();
@@ -154,6 +172,8 @@ export function drawLane(
 }
 
 const NOTHING: readonly Stretch[] = [];
+/** How high the band is over a stretch where something that follows was guessed or lost, as in timeline.css. */
+const DOUBT_H = 9;
 
 /**
  * The stretches of a clip, counted from its start, that are known to have no picture, or no sound

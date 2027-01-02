@@ -28,6 +28,7 @@ import { Button, IconButton, Segmented, Switch } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { isPhone } from '../share/device';
 import { NumericRow, Row, Section } from './controls';
+import { FollowRow } from './FollowRow';
 import { ColorSetting, NumberSetting } from './several';
 
 const COVERS = [
@@ -217,6 +218,7 @@ function Settings({
   );
   return (
     <>
+      <FollowRow clip={clip} goal={{ kind: 'area', id: clip.id, effectId: fx.id }} />
       <Row label="Cover with" stack="auto" name="hidden">
         <Segmented block value={style} options={[...COVERS]} onChange={(v) => set('style', v)} />
       </Row>

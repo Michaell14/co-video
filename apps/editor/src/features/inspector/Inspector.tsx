@@ -36,6 +36,7 @@ import {
 import {
   clipEnd,
   clipLabel,
+  doubtPath,
   formatTimecode,
   fxPath,
   getEffectDef,
@@ -155,6 +156,7 @@ import { usePauses } from '../../state/pausesPanel';
 import { PausesButton } from '../pauses/PausesButton';
 import { PausesPanel } from '../pauses/PausesPanel';
 import { LookSection } from './LookSection';
+import { FollowRow } from './FollowRow';
 import { HiddenSection } from './HiddenSection';
 import { MaskSection } from './MaskSection';
 import { MoveSection } from './MoveSection';
@@ -771,7 +773,7 @@ function TransformSection({
       rotation: 0,
       anchorX: 0.5,
       anchorY: 0.5,
-      keyframes: stripKeys(c, ['x', 'y', 'scaleX', 'scaleY', 'rotation']),
+      keyframes: stripKeys(c, ['x', 'y', 'scaleX', 'scaleY', 'rotation', doubtPath({ kind: 'clip' })]),
     }));
   return (
     <Section
@@ -856,6 +858,7 @@ function TransformSection({
         // held to the half turn either way that the slider covers.
         numberRange={clips.some((c) => c.keyframes.rotation?.length) ? [-3600, 3600] : undefined}
       />
+      {clips.length === 1 && <FollowRow clip={first} goal={{ kind: 'clip', id: first.id }} />}
       {/* What a compound clip shows has the size of the frame: it fits in every way there is. */}
       {(first.type === 'video' || first.type === 'image') && !clips.some(isCompound) && (
         <Row label="Fit">

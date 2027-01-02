@@ -3,7 +3,16 @@
  * looked at as a whole is nearly all of these: two thousand clips are two thousand elements that show
  * nothing of themselves and cost all of their work with every step of a zoom.
  */
-import { animated, clipColor, dbToGain, hexToRgb, type Clip, type ID, type Project } from '@tandem/core';
+import {
+  animated,
+  clipColor,
+  dbToGain,
+  doubtsOf,
+  hexToRgb,
+  type Clip,
+  type ID,
+  type Project,
+} from '@tandem/core';
 import { driftOf } from '../../state/inSync';
 import type { CanvasTheme } from './canvasTheme';
 import { filesOf, lacksFile, soundColumns, tilePicture } from './compoundLook';
@@ -88,6 +97,7 @@ export function barFaults(
     else if (
       overlapping.has(c.id) ||
       unsure.has(c.id) ||
+      doubtsOf(c).length ||
       driftOf(p, c) ||
       media.soundLost(c, p).length ||
       media.pictureLost(c, p).length
