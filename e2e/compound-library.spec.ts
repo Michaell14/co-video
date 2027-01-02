@@ -402,7 +402,7 @@ test.describe('compound clips in the media pool', () => {
     };
     // The film is inside the compound clip and nowhere else.
     await removal('red.webm');
-    await expect(toast(page, 'Removed red.webm and its clips in Compound 1.')).toBeVisible();
+    await expect(toast(page, 'Removed “red.webm” and its clips in Compound 1.')).toBeVisible();
     await page.keyboard.press('ControlOrMeta+z');
     await expect(page.locator('.pool .asset')).toHaveCount(2);
 
@@ -421,7 +421,7 @@ test.describe('compound clips in the media pool', () => {
     await page.keyboard.press('Delete');
     await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
     await expect(
-      toast(page, 'Removed red.webm and its clips, also in Compound 1 and Compound 2.'),
+      toast(page, 'Removed “red.webm” and its clips, also in Compound 1 and Compound 2.'),
     ).toBeVisible();
     expect((await root(page)).assets[red]).toBeUndefined();
     await page.keyboard.press('ControlOrMeta+z');
@@ -432,7 +432,7 @@ test.describe('compound clips in the media pool', () => {
     await inPage(page, (t, seq) => t.cmd.openSequence(seq), second);
     await removal('red.webm');
     await expect(
-      toast(page, 'Removed red.webm and its clips, also in the main timeline and Compound 1.'),
+      toast(page, 'Removed “red.webm” and its clips, also in the main timeline and Compound 1.'),
     ).toBeVisible();
     // What only the open timeline loses is there to be seen.
     await inPage(page, (t) => t.cmd.backToParent());
