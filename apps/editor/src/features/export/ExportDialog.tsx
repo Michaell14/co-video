@@ -100,6 +100,7 @@ import {
   type Quality,
   type VideoCodec,
 } from './presets';
+import { listeningFor } from './listening';
 import { describeRange } from './range';
 import './export.css';
 
@@ -752,7 +753,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   if (phase.kind === 'running') {
     const p = phase.progress;
-    // Music that goes down for a voice waits until it is known where somebody speaks.
+    // Music that goes down for a voice waits until it is known where somebody speaks, and Clear voice for its noise.
     const listening = p.phase === 'preparing' && p.listening !== undefined;
     // And a GIF until the colours it is made of are chosen.
     const colours = p.phase === 'preparing' && p.colours !== undefined;
@@ -765,7 +766,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           : 0;
     const pct = Math.min(100, part * 100);
     const stage = listening
-      ? 'Listening for speech'
+      ? listeningFor(project).stage
       : colours
         ? 'Choosing the colours'
         : p.phase === 'preparing'
@@ -865,7 +866,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             {saving
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
               : listening
-                ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
+                ? listeningFor(project).why
                 : `${doing} ${
                     awake === false
                       ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
