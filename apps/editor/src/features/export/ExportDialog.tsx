@@ -763,6 +763,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               : audioOnly
                 ? 'Mixing audio'
                 : 'Rendering';
+    const doing = audioOnly
+      ? 'The sound is mixed on this machine.'
+      : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}.`;
     // What there is to do about gaps is to cancel, and that is said for as long as it can be
     // done: not while the file is being put in place, beside a Cancel that is withdrawn.
     const gapsAdvice = saving
@@ -819,6 +822,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   {p.speed.toFixed(1)} fps
                   {fps > 0 && p.speed > 0 ? ` · ${(p.speed / fps).toFixed(2)}× real time` : ''}
                 </dd>
+              </>
+            )}
+            {!listening && !colours && (
+              <>
                 <dt>Remaining</dt>
                 <dd>{p.speed > 0 ? formatClock(p.etaSeconds) : '—'}</dd>
               </>
@@ -845,7 +852,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
               : listening
                 ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
-                : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}. ${
+                : `${doing} ${
                     awake === false
                       ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
                       : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'

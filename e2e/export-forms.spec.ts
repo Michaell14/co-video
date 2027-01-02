@@ -187,6 +187,33 @@ test.describe('the sound alone', () => {
     expect(Math.abs(Number(whole.duration) - seconds)).toBeLessThan(0.1);
   });
 
+  test('of a long film says how long it still takes, and nothing of frames', async ({ page }) => {
+    await newProject(page);
+    await tone(page);
+    // An hour of it, in pieces.
+    await page.evaluate(() => {
+      const { store } = (window as any).tandem.session;
+      const [clip] = Object.values(store.get().clips) as any[];
+      const many = Math.ceil((3600 * 30) / clip.duration);
+      store.commit(
+        Array.from({ length: many - 1 }, (_, i) => ({
+          op: 'addClip',
+          clip: { ...clip, id: `again${i}`, start: (i + 1) * clip.duration },
+        })),
+      );
+    });
+    await askFor(page, 'sound only', 'Export audio only…');
+    // What takes long enough to be asked where it is to go is asked by the browser, which nobody answers here.
+    await page.evaluate(() => delete (window as any).showSaveFilePicker);
+    await exportButton(page).click();
+    const running = page.locator('.exp__run');
+    await expect(running).toContainText(/Mixing audio.*Remaining\d+:\d\d/s);
+    await expect(running).toContainText('The sound is mixed on this machine.');
+    await expect(running).not.toContainText(/frame/i);
+    await dialog(page).getByRole('button', { name: 'Cancel export' }).click();
+    await expect(exportButton(page)).toBeVisible();
+  });
+
   test('is no file of silence without a word', async ({ page }) => {
     await newProject(page);
     const seconds = await tone(page);
