@@ -23,6 +23,7 @@ import {
 import { clearVoiceWords, noiseFound, type NoisePrint } from '@tandem/engine';
 import { listed } from '../ui/listed';
 import { mayEdit, refusalNotice, type Editing } from './access';
+import { takesPartners, useUI } from './ui';
 import { SOUND_FIRST } from './why';
 
 /** What is needed of the open project. A `Session` is one. */
@@ -39,7 +40,7 @@ export interface VoiceHost {
 }
 
 export interface ClearVoice {
-  /** The sound clips it is set on: those that were asked for, and the sound linked to them. */
+  /** The sound clips it is set on: those that were asked for, and the sound linked to them if they were not taken alone. */
   clips: ID[];
   /** 0 to 100, and 0 is off. Null where not all of them have the same. */
   strength: number | null;
@@ -60,11 +61,16 @@ const nameOf = (p: Project, trackId: ID): string =>
 /** Whether the clip plays the sound of a file, which is what has a noise. */
 const hasVoice = (c: Clip): boolean => c.type === 'audio' && !isCompound(c) && !!c.assetId;
 
-/** The sound clips among `ids` and what is linked to them: those on unlocked tracks, and the names of the locked ones. */
+/**
+ * The sound clips among `ids` and what is linked to them: those on unlocked tracks, and the names of the locked
+ * ones. Sounds that were taken alone are meant alone: the recorder, and not the cameras it was lined up with.
+ * For a picture that was taken alone it is its sound all the same, since it has no other.
+ */
 function voicesOf(p: Project, ids: readonly ID[]): { open: Clip[]; locked: string[] } {
-  const sounds = withLinked(p, ids)
-    .map((id) => p.clips[id])
-    .filter(hasVoice);
+  const clips = (some: readonly ID[]): Clip[] =>
+    some.map((id) => p.clips[id]).filter((c) => c && hasVoice(c));
+  const own = takesPartners(useUI.getState(), ids) ? [] : clips(ids);
+  const sounds = own.length ? own : clips(withLinked(p, ids));
   const isLocked = (c: Clip): boolean => p.tracks[c.trackId].locked;
   return {
     open: sounds.filter((c) => !isLocked(c)),

@@ -12,6 +12,7 @@ import {
 import type { NoisePrint } from '@tandem/engine';
 import type { Session } from '../src/session/session';
 import { clearVoiceAt, hearNoise, setClearVoiceIn, type VoiceHost } from '../src/state/clearVoice';
+import { useUI } from '../src/state/ui';
 
 /** What a session has is what is asked for. */
 const ofSession: (s: Session) => VoiceHost = (s) => s;
@@ -131,6 +132,22 @@ describe('Clear voice on a clip', () => {
     expect(strengths(s)).toEqual({});
     expect(setClearVoiceIn(s, ['one'], 400).said).toBe('Clear voice is at 100.');
     expect(setClearVoiceIn(s, ['one'], -3).said).toBe('Clear voice is off.');
+  });
+
+  it('is set on a sound alone that was taken alone, and not on those it was lined up with', () => {
+    const s = seat();
+    s.store.commit([{ op: 'updateClip', id: 'song1', patch: { linkId: 'l' } }]);
+    const ui = useUI.getState();
+    ui.select(['shot', 'one', 'song1']);
+    expect(clearVoiceAt(s, ['shot', 'one', 'song1']).clips).toEqual(['one', 'song1']);
+    ui.selectAlone(['one']);
+    expect(clearVoiceAt(s, ['one']).clips).toEqual(['one']);
+    expect(setClearVoiceIn(s, ['one'], 60).said).toBe('Clear voice is at 60.');
+    expect(strengths(s)).toEqual({ one: 60 });
+    // A picture has no sound of its own, and those linked to it are all there is to set it on.
+    ui.selectAlone(['shot']);
+    expect(clearVoiceAt(s, ['shot']).clips).toEqual(['one', 'song1']);
+    ui.clearSelection();
   });
 
   it('goes to all the pieces of a take where that is asked for', () => {
