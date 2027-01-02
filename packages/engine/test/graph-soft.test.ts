@@ -5,7 +5,7 @@
  * written to the nodes is read off (see `fake-audio.ts`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyEdits, dbToGain, type Clip, type Project } from '@tandem/core';
+import { applyEdits, clipGainAt, dbToGain, type Clip, type Easing, type Project } from '@tandem/core';
 import { MEDIA, clip, make, put, stage } from '../../core/test/compound-helpers';
 import { AudioGraph, type AudioProblem } from '../src/audio/graph';
 import { Sound } from '../src/audio/sound';
@@ -386,6 +386,57 @@ describe('a voice that is cut', () => {
     m.graph.update(applyEdits(p, [{ op: 'removeClip', id: 'y' }]));
     expect(level()).toBeCloseTo(CUT / 2 / SOFT, 6);
     m.graph.dispose();
+  });
+});
+
+describe('a volume with keyframes', () => {
+  /** `y`, eleven seconds into the timeline and ten long, with a way of eight seconds from -30 dB to -6 dB. */
+  const moving = (e: Easing, init: Partial<Clip> = {}): Project =>
+    applyEdits(two(), [
+      {
+        op: 'updateClip',
+        id: 'y',
+        patch: {
+          keyframes: {
+            volume: [
+              { t: 30, v: -30, e },
+              { t: 270, v: -6, e: 'linear' },
+            ],
+          },
+          ...init,
+        },
+      },
+    ]);
+  /** What is heard of it, in decibels, these seconds after its beginning. */
+  const heard = async (p: Project, preview: boolean, sec: number, at: number[]): Promise<number[]> => {
+    const m = await new Mix(p, preview).play(sec);
+    const [, voice] = [...m.kept.entries()].find(([key]) => key.endsWith('y'))!;
+    const level = curveOf(voice.gain.gain);
+    m.graph.dispose();
+    return at.map((t) => 20 * Math.log10(level(11 + t - sec)));
+  };
+
+  it('waits where it is held, and jumps at the next keyframe', async () => {
+    const near = (values: number[]) => values.map((v) => expect.closeTo(v, 3));
+    for (const preview of [true, false])
+      for (const sec of [0, 12, 19.5])
+        expect(await heard(moving('hold'), preview, sec, [8.6, 8.9, 8.99, 9, 9.5])).toEqual(
+          near([-30, -30, -30, -6, -6]),
+        );
+    // With a fade that ends on the way, and where the next keyframe lies behind the end of the clip.
+    expect(await heard(moving('hold', { fadeIn: 60 }), true, 0, [2, 5, 8.99, 9])).toEqual(
+      near([-30, -30, -30, -6]),
+    );
+    expect(await heard(moving('hold', { duration: 200 }), true, 0, [3, 6.6])).toEqual(near([-30, -30]));
+  });
+
+  it('follows a curve that is steep', async () => {
+    const e: Easing = [0.8, 0, 0.2, 1];
+    const clip = moving(e).clips.y;
+    const at = Array.from({ length: 200 }, (_, i) => i / 20);
+    const level = await heard(moving(e), true, 0, at);
+    const off = level.map((v, i) => Math.abs(v - 20 * Math.log10(clipGainAt(clip, at[i] * 30))));
+    expect(Math.max(...off)).toBeLessThan(0.5);
   });
 });
 

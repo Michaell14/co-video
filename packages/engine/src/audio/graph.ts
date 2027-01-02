@@ -42,7 +42,6 @@ import {
   deepEqual,
   duckingOf,
   framesToSeconds,
-  gainBreakpoints,
   memoByRef,
   piecesOf,
   rampKey,
@@ -63,7 +62,7 @@ import {
 import { describeCause } from '../media/cause';
 import type { MediaFault, MediaLibrary } from '../media/library';
 import { ConnectionLost, type Patience } from '../media/patience';
-import { Ways, gainOf, keysOf } from './automation';
+import { Ways, gainOf, keysOf, levelFrames } from './automation';
 import { Cleaned, cleanAhead } from './clean';
 import { Master } from './master';
 import type { NoisePrint } from './noise';
@@ -1480,15 +1479,8 @@ export class AudioGraph {
       const tStart = this.ctxTime(startSec);
       if (tStart > from) g.setValueAtTime(level(0) * eased(0), tStart);
     }
-    // Breakpoints, with fades subdivided so the equal-power curve is followed closely.
-    const pts: number[] = [];
-    const bps = gainBreakpoints(clip);
-    for (let i = 0; i < bps.length - 1; i++) {
-      const a = bps[i];
-      const b = bps[i + 1];
-      const steps = b - a > 1 ? Math.min(12, Math.ceil(b - a)) : 1;
-      for (let k = 1; k <= steps; k++) pts.push(a + ((b - a) * k) / steps);
-    }
+    // Where it bends, with the ways of a fade or a curve subdivided so that it is followed closely.
+    const pts = levelFrames(clip, this.fps);
     // The envelope is a straight line from each point to the next. What happens at the ends of the clip
     // bends it there and leaves it as it is in between: no point goes, and at a bend the line is read off.
     const line = pts.map((f): [number, number] => [f, level(f)]);
