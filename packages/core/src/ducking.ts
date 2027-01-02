@@ -10,7 +10,8 @@
  * Whether somebody speaks in a file is decided by its pitch as well as by its level: a voice comes
  * round again a hundred times a second and more, while water, wind, traffic and clapping do not.
  * It takes a drum loop or a song for speech all the same. So it only says where in the sound of a
- * track that a person has marked somebody speaks, and never which track that is.
+ * track that a person has marked somebody speaks. Which track that is, it only says where nobody is
+ * heard on the one that was taken for it (`heardInstead`).
  */
 import { clipGainAt, gainBreakpoints } from './frame';
 import { RUNG_OUT } from './loudness';
@@ -23,7 +24,7 @@ import {
   canSound,
   piecesOf,
 } from './mixdown';
-import { clipsOnTrack, frameOfMedia, mediaAt, tracksOf } from './query';
+import { clipsOnTrack, frameOfMedia, mediaAt, sourceSpan, tracksOf } from './query';
 import { fpsOf } from './time';
 import { type Line, trackVolumeAt } from './trackLine';
 import type { Clip, ID, Project, Track, TrackDuck } from './types';
@@ -615,12 +616,62 @@ export const recordedHere = (p: Project, c: Clip): boolean =>
 export const soundTracks = (p: Project): Track[] =>
   tracksOf(p).audio.filter((t) => clipsOnTrack(p, t.id).some(canSound));
 
+/** What is known already of where somebody speaks in the files. Nobody is made to listen for it. */
+export interface KnownSpeech {
+  /** The spans of a file; null where it has not been listened to. */
+  known(assetId: ID): Spans | null;
+}
+
+/** On a track on which somebody is heard for no more than this share of its sound, nobody speaks. */
+const HARDLY = 0.02;
+/** One on which somebody is heard so much less than on another is not the one with the voice. */
+const MUCH_LESS = 0.25;
+
+/** The share of the sound on a track in which somebody is heard; null while not all of it has been listened to. */
+export function spokenShare(p: Project, trackId: ID, heard: KnownSpeech): number | null {
+  let sound = 0;
+  let spoken = 0;
+  for (const c of clipsOnTrack(p, trackId).filter(canSound)) {
+    const spans = c.assetId ? heard.known(c.assetId) : null;
+    if (!spans) return null;
+    const { in: a, out: b } = sourceSpan(c, p);
+    const [from, to] = [Math.min(a, b), Math.max(a, b)];
+    sound += to - from;
+    for (const [x, y] of spans) spoken += Math.max(0, Math.min(y, to) - Math.max(x, from));
+  }
+  return sound ? spoken / sound : 0;
+}
+
+/** Whether nobody is heard on any of these tracks, as far as is known. */
+export const nobodyOn = (p: Project, trackIds: readonly ID[], heard: KnownSpeech): boolean =>
+  trackIds.every((id) => {
+    const share = spokenShare(p, id, heard);
+    return share !== null && share <= HARDLY;
+  });
+
+/**
+ * The track somebody is heard on where nobody is on those that were taken for it, `taken`: beside shots
+ * with the sound of a street lies a voice that was recorded apart. A song is heard as a voice too, but from
+ * its beginning to its end, while whoever speaks stops for breath: of several it is the one with more rests.
+ */
+function heardInstead(p: Project, taken: readonly Track[], tracks: readonly Track[], heard: KnownSpeech) {
+  const ids = taken.map((t) => t.id);
+  if (!nobodyOn(p, ids, heard)) return [];
+  const others = tracks
+    .filter((t) => !ids.includes(t.id) && !t.duck?.enabled)
+    .map((t) => ({ t, share: spokenShare(p, t.id, heard) ?? 0 }));
+  const most = Math.max(HARDLY, ...others.map((o) => o.share));
+  const speaking = others.filter((o) => o.share > HARDLY && o.share >= most * MUCH_LESS);
+  return speaking.length ? [speaking.reduce((a, b) => (b.share < a.share ? b : a)).t] : [];
+}
+
 /**
  * Those of `tracks` somebody most likely speaks on: the ones that are marked, else the ones with a
  * recording made here, else the ones with the sound of a camera, which is linked to its picture.
- * Not found by listening, which takes a drum loop for speech.
+ * Listening alone takes a drum loop for speech, so what has been `heard` only counts where it says that
+ * nobody speaks on those: then it is the track somebody is heard on.
  */
-function likely(p: Project, tracks: readonly Track[]): Track[] {
+function likely(p: Project, tracks: readonly Track[], heard?: KnownSpeech): Track[] {
   const pictures = new Set<ID>();
   for (const c of Object.values(p.clips)) if (c.type !== 'audio' && c.linkId) pictures.add(c.linkId);
   const has = (t: Track, of: (c: Clip) => boolean): boolean =>
@@ -630,21 +681,23 @@ function likely(p: Project, tracks: readonly Track[]): Track[] {
     (t) => has(t, (c) => recordedHere(p, c)),
     (t) => has(t, (c) => !!c.linkId && pictures.has(c.linkId)),
   ];
-  for (const rule of rules) {
-    const found = tracks.filter(rule);
-    if (found.length) return found;
-  }
-  return [];
+  const marked = tracks.filter(rules[0]);
+  if (marked.length) return marked;
+  const taken = rules.map((rule) => tracks.filter(rule)).find((found) => found.length) ?? [];
+  const instead = heard && taken.length ? heardInstead(p, taken, tracks, heard) : [];
+  return instead.length ? instead : taken;
 }
 
 /**
  * The tracks for which `trackId` would go down: of the other audio tracks of its timeline those
- * that are marked, or while none is, the ones somebody most likely speaks on.
+ * that are marked, or while none is, the ones somebody most likely speaks on. `heard` is what has been
+ * listened to already.
  */
-export const speechGuess = (p: Project, trackId: ID): ID[] =>
+export const speechGuess = (p: Project, trackId: ID, heard?: KnownSpeech): ID[] =>
   likely(
     p,
     soundTracks(p).filter((t) => t.id !== trackId),
+    heard,
   ).map((t) => t.id);
 
 /** What the one press "Lower the music while somebody speaks" comes to on a track. */
@@ -667,16 +720,16 @@ export type DuckPress =
  * What the one press does on the track `trackId`. Pressed on the music, that goes down for those
  * who speak. Pressed on the track of the person who speaks, the others go down for that one.
  */
-export function duckPress(p: Project, trackId: ID): DuckPress {
+export function duckPress(p: Project, trackId: ID, heard?: KnownSpeech): DuckPress {
   const all = soundTracks(p);
   const others = all.filter((t) => t.id !== trackId);
   if (!others.length) return { refused: p.tracks[trackId]?.speech ? 'speaks' : 'alone' };
-  const speaking = likely(p, all);
+  const speaking = likely(p, all, heard);
   // The one that was pressed is the one that is meant, whoever else may speak on other tracks.
   if (speaking.some((t) => t.id === trackId)) {
     const music = others.filter((t) => !speaking.includes(t));
     if (music.length) return { duck: music.map((t) => t.id), speech: [trackId] };
   }
-  const speech = speechGuess(p, trackId);
+  const speech = speechGuess(p, trackId, heard);
   return speech.length ? { duck: [trackId], speech } : { refused: 'nobody' };
 }

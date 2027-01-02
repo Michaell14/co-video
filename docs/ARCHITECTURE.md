@@ -2142,7 +2142,11 @@ the device still is not there when the recording runs, the picture does not wait
 - **One press decides who speaks, or asks.** `duckSwitch` (`state/ducking.ts`) makes one step of what
   `duckPress` of the core knows: which tracks go down, and which are ticked for it. Where that cannot
   tell, nothing changes, and the drawer of the track opens at the question (`ui.mixerDrawer` with
-  `asks`); the tick that answers it is the step.
+  `asks`); the tick that answers it is the step. Who speaks is guessed by what a track holds and not by
+  listening, which takes a song for a voice. Listening has the last word where nobody is heard on what
+  was guessed, as on shots of a street with a voice recorded apart: `heardInstead` of the core then
+  takes the track somebody is heard on, at once where the files are known, else as soon as they are and
+  in the same step (`duckInstead`). Captions from a text go by it as well (`heardFirst`).
 - **The fader of a track with volume points moves without a render.** `useTrackVolume`
   (`features/audio/TrackVolume.tsx`) follows `player.onFrame` and moves the fader and its number by
   hand. A hand on the fader holds the frame it took hold on, so that it makes one point and no trail.

@@ -33,6 +33,7 @@ import {
   type Clip,
   type Edit,
   type ID,
+  type KnownSpeech,
   type OpenStep,
   type Project,
   type ProjectStore,
@@ -50,7 +51,7 @@ import { frameOf } from './shape';
 export interface TextCaptionHost {
   store: ProjectStore;
   getMeta(): Editing;
-  speech: PauseHost['speech'] & WordHearing;
+  speech: PauseHost['speech'] & WordHearing & KnownSpeech;
 }
 
 export interface CaptionRequest {
@@ -84,7 +85,7 @@ const SURE = 0.5;
 /** The tracks with sound, to choose the voice from. `likely` is where somebody most likely speaks. */
 export function voiceTracks(s: TextCaptionHost): { id: ID; name: string; likely: boolean }[] {
   const p = s.store.get();
-  const guess = speechGuess(p, '');
+  const guess = speechGuess(p, '', s.speech);
   return soundTracks(p).map((t) => ({
     id: t.id,
     name: t.name || trackLabel(p, t),

@@ -18,7 +18,7 @@ export function SpeechRow({ clips }: { clips: readonly Clip[] }) {
     p,
     clips.map((c) => c.id),
   );
-  const entries = tracks.map((id) => duckEntry(p, id));
+  const entries = tracks.map((id) => duckEntry(p, id, speech));
   if (!entries.length) return null;
   const on = entries.every((entry) => entry.on);
   const [first] = entries;

@@ -45,7 +45,7 @@ export function CaptionsDialog({ onClose }: { onClose: () => void }) {
   const make = (): void => {
     onClose();
     const part = marked && draft.between ? { from: marked.in, to: marked.out } : {};
-    void cmd.makeCaptions({ text: draft.text, tracks: chosen, ...part });
+    void cmd.makeCaptions({ text: draft.text, tracks: chosen, ...part }, draft.voices === null);
   };
   const tick = (id: ID): void =>
     set({ voices: chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id] });

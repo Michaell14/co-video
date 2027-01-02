@@ -6,6 +6,7 @@
 import {
   clipEnd,
   fpsOf,
+  nobodyOn,
   parseSubtitles,
   sequenceEnd,
   soundTracks,
@@ -29,6 +30,7 @@ import {
   type Tapping,
 } from './captionBar';
 import { cmd, editing, frame } from './commands';
+import { tracksSaid } from './ducking';
 import { isCaptionTrack } from './edits';
 import {
   captionsFromText,
@@ -61,24 +63,33 @@ const isHeard = (s: Session, tracks: readonly ID[]): boolean =>
 
 /**
  * Have the voice listened to where it is not known yet, and then do `then`. Null when it was given up or
- * something else is going on: nothing was done then.
+ * something else is going on: nothing was done then. Where the tracks were `guessed` and nobody is heard on
+ * them, the others are listened to as well, and `then` is given the one somebody is heard on.
  */
 async function heardFirst<T>(
   s: Session,
   name: string,
   tracks: readonly ID[],
-  then: () => T,
+  then: (tracks: readonly ID[]) => T,
+  guessed = false,
 ): Promise<T | null> {
   const files = talkFiles(s.store.get(), { tracks });
   let done: T | null = null;
   try {
     done = await work(s, name, async (signal, tell) => {
       await hearCaptions(s, { tracks }, { signal, onProgress: tell });
+      let voices = tracks;
+      if (guessed && nobodyOn(s.store.get(), tracks, s.speech)) {
+        const all = soundTracks(s.store.get()).map((t) => t.id);
+        await hearCaptions(s, { tracks: all }, { signal, onProgress: tell });
+        const likely = voiceTracks(s).filter((t) => t.likely);
+        if (likely.length) voices = likely.map(({ id }) => id);
+      }
       tell(null);
       // The page stands still for a second or two over a text of an hour: first it is to say why.
       await new Promise((go) => setTimeout(go, 50));
       signal.throwIfAborted();
-      return then();
+      return then(voices);
     });
   } catch (err) {
     console.error(err);
@@ -96,8 +107,11 @@ export const hasTimes = (text: string): boolean => text.includes('-->') && parse
 /** Ask for the text. Who may change nothing here is told so, and not asked. */
 export const askForText = (): void => editing(() => ui().set({ dialog: 'captions' }));
 
-/** Make captions of a text. What was put into the window is kept until something has come of it. */
-export async function makeCaptions(request: CaptionRequest): Promise<void> {
+/**
+ * Make captions of a text. What was put into the window is kept until something has come of it. `guessed`:
+ * nobody has said on which track it is said, `request.tracks` are where somebody most likely speaks.
+ */
+export async function makeCaptions(request: CaptionRequest, guessed = false): Promise<void> {
   const s = currentSession();
   if (!s) return;
   if (hasTimes(request.text)) {
@@ -106,8 +120,13 @@ export async function makeCaptions(request: CaptionRequest): Promise<void> {
     return;
   }
   const step = s.store.openStep();
-  const made = await heardFirst(s, 'Making the captions…', request.tracks, () =>
-    captionsFromText(s, request, step),
+  let voices = request.tracks;
+  const made = await heardFirst(
+    s,
+    'Making the captions…',
+    request.tracks,
+    (tracks) => captionsFromText(s, { ...request, tracks: (voices = tracks) }, step),
+    guessed,
   );
   if (!made || currentSession() !== s) return;
   if (!made.done) {
@@ -117,10 +136,14 @@ export async function makeCaptions(request: CaptionRequest): Promise<void> {
   keepDraft(s, null);
   const p = s.store.get();
   const [first] = made.clips;
-  sitWith(s, p.clips[first].trackId, request.tracks);
+  sitWith(s, p.clips[first].trackId, voices);
   keepStep(s, { step, put: [], clips: made.clips, unsure: made.unsure });
   cmd.closeSource();
-  cmd.sayWithUndo(made.said, 'success', CAPTIONS);
+  const by =
+    voices === request.tracks
+      ? ''
+      : ` Nobody is heard on ${tracksSaid(p, request.tracks)}, so they go by ${tracksSaid(p, voices)}.`;
+  cmd.sayWithUndo(made.said + by, 'success', CAPTIONS);
   if (made.unsure.length) lookAt(p.clips[made.unsure[0]]);
   else cmd.seek(p.clips[first].start);
 }

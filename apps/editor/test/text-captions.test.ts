@@ -89,6 +89,7 @@ function seat(talk: Spans = SAID, edits: Edit[] = []): Seat {
     store: new ProjectStore(),
     getMeta: () => ({ role: s.role }),
     speech: {
+      known: of,
       said: of,
       talk: of,
       unheard: (id) => s.lost.includes(id),

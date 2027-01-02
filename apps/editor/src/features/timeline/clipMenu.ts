@@ -230,7 +230,7 @@ function sound(p: Project, c: Clip, selection: readonly ID[], edit: Edit): MenuE
   const session = currentSession();
   const voice = session && clearVoiceAt(session, sounds);
   const music = soundTracksOf(p, [...soundsOf(p, [c.id]), ...selection]);
-  const duck = music.map((track) => duckEntry(p, track));
+  const duck = music.map((track) => duckEntry(p, track, session?.speech));
   // Loudness is measured of the selected sounds, and those of a picture are only among them when
   // linked clips are selected together.
   const measured = c.type === 'audio' ? !isCompound(c) : !isCompound(c) && useUI.getState().linkedSelection;

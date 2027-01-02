@@ -14,14 +14,17 @@ import {
   secondsToFrame,
   soundTracks,
   speechFiles,
+  talkFiles,
   withoutTrackKey,
   type ID,
+  type OpenStep,
+  type Project,
   type ProjectSettings,
 } from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import type { Session } from '../session/session';
 import { toast } from '../ui/core';
-import { refuseEdit } from './access';
+import { mayEdit, refuseEdit } from './access';
 import { cmd, editing, frame, LOCKED_TRACK } from './commands';
 import {
   crossfadeEdits,
@@ -34,6 +37,7 @@ import {
   withoutTransition,
 } from './crossfades';
 import {
+  duckInstead,
   ducks,
   duckSwitch,
   duckThis,
@@ -163,28 +167,43 @@ export function toggleDucking(ids?: readonly ID[]): void {
       selectedTransition && transitionThere(p, selectedTransition) ? [selectedTransition.clipId] : [];
     const picked = selection.length ? selection : crossed;
     const pointed = (ids ?? soundTracksOf(p, picked)).filter((id) => p.tracks[id]?.kind === 'audio');
-    const meant = pointed.length ? pointed : musicMeant(p);
+    const meant = pointed.length ? pointed : musicMeant(p, s.speech);
     if (!meant.length) {
       const any = soundTracks(p).length > 0;
       toast(any ? 'Select the music on the timeline first.' : 'There is no sound on the timeline yet.');
       return;
     }
-    const step = duckSwitch(p, meant);
+    const step = duckSwitch(p, meant, s.speech);
     if ('refused' in step) {
       if (step.refused === 'nobody') showDucking(step.trackId, true);
       toast(step.said);
       return;
     }
-    s.store.commit(step.edits);
+    const undo = s.store.openStep();
+    s.store.commit(step.edits, { into: undo });
     if (step.down.length) {
       const taken = takenForVoice(p, step.voices, picked);
-      sayGoesDown(s, taken ? { ...step, said: `${taken} ${step.said}` } : step);
+      // Who was marked before has been said to speak, and is not put right.
+      const guessed = step.voices.filter((id) => !p.tracks[id].speech);
+      sayGoesDown(s, taken ? { ...step, said: `${taken} ${step.said}` } : step, { guessed, undo });
     } else sayDone(s, step.said);
   });
 }
 
+interface GoesDown {
+  said: string;
+  down: ID[];
+  voices: ID[];
+}
+
+/** The tracks that were only taken for those somebody speaks on, and the step they were marked in. */
+interface Guess {
+  guessed: readonly ID[];
+  undo: OpenStep;
+}
+
 /** Say which tracks go down for whom from now on, with the way to where that is set. */
-function sayGoesDown(s: Session, step: { said: string; down: ID[]; voices: ID[] }): void {
+function sayGoesDown(s: Session, step: GoesDown, guess?: Guess): void {
   const [first] = step.down;
   sayDone(s, step.said, 'success', {
     label: 'Change',
@@ -195,26 +214,50 @@ function sayGoesDown(s: Session, step: { said: string; down: ID[]; voices: ID[] 
         if (!ducks(s.store.get().tracks[first])) end();
       }),
   });
-  void sayIfNobodySpeaks(s, step.down, step.voices);
+  void sayIfNobodySpeaks(s, step, guess);
 }
 
 /** Open the drawer in which it is set how far, how fast and for whom the track goes down. */
 export const showDucking = (trackId: ID, asks = false): void =>
   showMixer({ kind: 'track', id: trackId, at: 'ducking', ...(asks && { asks }) });
 
-/** Wait until the voices have been listened to, and say so where there was nobody in them. */
-async function sayIfNobodySpeaks(s: Session, music: readonly ID[], voices: readonly ID[]): Promise<void> {
+/**
+ * Wait until the voices have been listened to. Where there is nobody in them and it was only guessed that
+ * there is, the other tracks are listened to, and the music goes down for the one somebody is heard on: in the
+ * step of the press. Else it is said that there is nobody.
+ */
+async function sayIfNobodySpeaks(s: Session, { down, voices }: GoesDown, guess?: Guess): Promise<void> {
   await s.speech.ready(speechFiles(s.store.get()));
   if (currentSession() !== s) return;
-  const said = nobodyFound(s.store.get(), music, voices, s.speech);
-  if (said) toast(said);
+  const said = nobodyFound(s.store.get(), down, voices, s.speech);
+  if (!said) return;
+  if (guess?.guessed.length) {
+    await s.speech.ready(filesOnOthers(s.store.get(), down));
+    if (currentSession() !== s) return;
+    const instead = duckInstead(s.store.get(), down, guess.guessed, s.speech);
+    if (instead && mayEdit(s.getMeta())) {
+      if (s.store.takenBack(guess.undo)) return;
+      s.store.commit(instead.edits, { into: guess.undo });
+      sayGoesDown(s, instead);
+      return;
+    }
+  }
+  toast(said);
 }
+
+/** The files that are heard on the tracks that do not go down. */
+const filesOnOthers = (p: Project, down: readonly ID[]): ID[] =>
+  talkFiles(p, {
+    tracks: soundTracks(p)
+      .map((t) => t.id)
+      .filter((id) => !down.includes(id)),
+  });
 
 /** The switch for it in the drawer of a track. */
 export function setDucking(trackId: ID, on: boolean): void {
   editing((s, p) => {
     if (!p.tracks[trackId]) return;
-    const edits = duckThis(p, trackId, on);
+    const edits = duckThis(p, trackId, on, s.speech);
     if (edits) {
       s.store.commit(edits);
       return;

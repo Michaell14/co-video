@@ -3043,7 +3043,8 @@ export const cmd = {
   lineUp: (ids?: readonly ID[]): Promise<void> => hear.lineUp(ids),
   // Captions from a text are in `captionCommands.ts`.
   captionsFromText: (): void => captions.askForText(),
-  makeCaptions: (request: CaptionRequest): Promise<void> => captions.makeCaptions(request),
+  makeCaptions: (request: CaptionRequest, guessed?: boolean): Promise<void> =>
+    captions.makeCaptions(request, guessed),
   captionBegins: (id?: ID): Promise<void> => captions.captionBegins(id),
   checkCaption: (dir?: -1 | 1): void => captions.checkCaption(dir),
   tapCaptions: (id?: ID): Promise<void> => captions.tapCaptions(id),
