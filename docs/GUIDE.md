@@ -166,6 +166,14 @@ and **Change places** makes the small one the large one. Up to four fit on one s
 edge soft, “Invert” shows all but the part. For a mask that moves, press the small diamond beside “Centre X”
 and “Centre Y”, go on in the film and drag the mask to its next place.
 
+**Hide a face or a number plate.** Right-click the clip and choose **Picture**, **Hide an area**. Drag the
+area in the picture onto what nobody is to see, and pull its corners. Blocks or a blur will do for a face.
+For passwords and numbers take **Solid colour**: of blocks something can be guessed. If you have cut the
+recording, press **Hide it there too**. Then look the film through once before you export it.
+
+It is hidden in the exported film. Whoever you share the project with has your videos whole, and can take the
+cover off.
+
 ### Where the rest is
 
 The menu at the top left has **Guide**, a short version of this page, and **Keyboard shortcuts**.

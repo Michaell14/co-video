@@ -38,6 +38,7 @@ import { Button, Dialog, Segmented, TextField, toast } from '../../ui/core';
 import { focusables, handFocus } from '../../ui/layers';
 import { linkCopied, ROLE_COPY, roleLabel, type LinkRole } from '../collab/roles';
 import { toClipboard } from './copy';
+import { HiddenNote } from './HiddenNote';
 import { JoinDialog } from './JoinDialog';
 import { Asking, HowToAllow, NOT_YET, NotYet, OUT_OF_REACH, OutOfReach } from './parts';
 import { CommandLine, Steps } from './Steps';
@@ -417,6 +418,7 @@ function ShareThis({ onClose }: { onClose: () => void }) {
         Friends open this project from your computer. A copy of the project and its videos is kept there. Only
         people with a link can open it.
       </p>
+      <HiddenNote />
       {asks && (
         <label className="sharing__me">
           <span>Your name, as friends see it</span>
@@ -447,6 +449,7 @@ function Publish({ onClose }: { onClose: () => void }) {
         Publishing uploads the project and its media to your collaboration server so others can join. You stay
         the owner.
       </p>
+      <HiddenNote />
       <Button
         variant="primary"
         size="lg"
@@ -645,6 +648,7 @@ function Shared({ host }: { host: boolean }) {
               {link && copied ? 'Copy again' : stale ? 'Copy new link' : 'Copy link'}
             </Button>
           </div>
+          <HiddenNote />
           {link && onlyOnThisComputer(link) && <OnlyHere />}
           {onComputer && (
             <p className="form__hint" style={{ margin: 0 }}>

@@ -22,6 +22,7 @@ import {
   Type,
   Unlink2,
   VolumeOff,
+  VenetianMask,
   VolumeX,
 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -38,7 +39,6 @@ import {
   clipsOnTrack,
   cutTransitionWindow,
   duckingOnTrack,
-  effectsOf,
   fpsOf,
   isRefused,
   lookOf,
@@ -118,6 +118,7 @@ import { useSpeech } from '../../session/useSpeech';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import { hearPause, keepPause } from '../../state/hearCommands';
+import { hides, otherEffects } from '../../state/hiding';
 import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { hasPicture } from '../../state/looks';
@@ -261,6 +262,7 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   speed: Gauge,
   uses: Copy,
   linked: Link2,
+  hides: VenetianMask,
   effects: Sparkles,
   look: Aperture,
   graded: Blend,
@@ -3084,7 +3086,8 @@ const ClipView = memo(function ClipView({
   // The least a transition is drawn at, so it can be grabbed. On a short clip that would leave
   // nothing of the clip itself to take hold of, so there it gives way.
   const grip = Math.min(6, w * 0.3);
-  const effects = effectsOf(clip).length;
+  const effects = otherEffects(clip).length;
+  const covers = hides(clip);
   const look = lookOf(clip);
   const graded = !!clip.grade && clip.grade.enabled;
   // A page with no decoder at all is not said to lack the one this file needs.
@@ -3245,6 +3248,11 @@ const ClipView = memo(function ClipView({
           )}
           {graded && <Blend className="clip__flag" />}
           {look?.enabled && <Aperture className="clip__flag" />}
+          {covers && (
+            <span className="clip__chip clip__chip--tip clip__chip--sign" data-chip="hides" {...tip(HIDES)}>
+              <VenetianMask />
+            </span>
+          )}
           {effects > 0 && (
             <span className="clip__chip">
               <Sparkles />
@@ -3317,6 +3325,8 @@ const ClipView = memo(function ClipView({
 const DRIFT_W = 90;
 /** From this width on a word fits beside the name. */
 const CHECK_W = 120;
+/** What is drawn on a lane is made of the files as they are. */
+const HIDES = 'Something is hidden in this clip. The small pictures here still show it.';
 const UNSURE = 'This caption may be more than a second off.';
 
 /** What the chip of a clip that is out of sync means, and where it is put right. */

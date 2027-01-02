@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { EFFECTS, formatTimecode, LOOKS, rootOf, TRANSITIONS } from '@tandem/core';
+import { EFFECTS, formatTimecode, HIDE_AREA, LOOKS, rootOf, TRANSITIONS } from '@tandem/core';
 import { useProject } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { COMMANDS, type Command } from '../../state/shortcuts';
@@ -84,7 +84,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       ...base,
       ...mk,
       ...LOOKS.map((l) => thing(asLook(l), 'look', 'Looks', () => cmd.applyLook(l.id))),
-      ...EFFECTS.map((e) => thing(asEffect(e), 'effect', 'Effects', () => cmd.applyEffect(e.id))),
+      // To hide an area is a command of its own, under Commands.
+      ...EFFECTS.filter((e) => e.id !== HIDE_AREA).map((e) =>
+        thing(asEffect(e), 'effect', 'Effects', () => cmd.applyEffect(e.id)),
+      ),
       ...TRANSITIONS.map((t) =>
         thing(asTransition(t), 'transition', 'Transitions', () => cmd.applyTransition(t.id)),
       ),

@@ -9,7 +9,7 @@ import {
   useSession,
   useThrottledFrame,
 } from '../../session/hooks';
-import { useMaskInView } from '../../state/maskInView';
+import { useHiddenInView, useMaskInView } from '../../state/maskInView';
 import { beginGesture, setClipValues } from '../../state/props';
 import { useUI } from '../../state/ui';
 import { useCanEdit } from '../timeline/access';
@@ -24,12 +24,23 @@ import { layerOf } from './selectedLayers';
  * on one picture, and nobody knows which one a press is for.
  */
 export function useMasked(): ID | null {
-  const clip = useMaskInView((m) => m.clip);
-  // One on a locked track is not to be touched, and one that is typed into has its text there instead.
+  const masked = useMaskInView((m) => m.clip);
+  // An area that is hidden in the same clip has them instead where it was taken last.
+  const other = useHiddenInView((h) => h.first && h.clip !== null && h.clip === masked);
+  const clip = useTakeable(other ? null : masked);
   const has = useProject((p) => {
     const c = clip ? p.clips[clip] : undefined;
-    return !!c?.mask && !p.tracks[c.trackId]?.locked;
+    return !!c?.mask;
   });
+  return has ? clip : null;
+}
+
+/**
+ * `clip`, as long as something that lies on its picture can be taken by handles. One on a locked track is
+ * not to be touched, and one that is typed into has its text there instead.
+ */
+export function useTakeable(clip: ID | null): ID | null {
+  const free = useProject((p) => !!clip && !!p.clips[clip] && !p.tracks[p.clips[clip].trackId]?.locked);
   const there = useUI(
     (s) =>
       !!clip &&
@@ -40,7 +51,7 @@ export function useMasked(): ID | null {
   );
   const { playing } = usePlayerState();
   const editable = useCanEdit();
-  return has && there && editable && !playing ? clip : null;
+  return free && there && editable && !playing ? clip : null;
 }
 
 export function MaskHandles({ scale, room }: { scale: number; room: { x: number; y: number } }) {

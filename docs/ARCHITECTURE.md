@@ -1016,7 +1016,15 @@ Somebody relies on it, so a few things are different from other effects:
 
 It hides in what is drawn: the preview and the film. The file itself, its small pictures in the library
 and on the timeline, and the source monitor show it as it was filmed, and so does a project that is
-given to somebody with its media.
+given to somebody with its media. The editor says that where somebody would believe otherwise: in the section
+“Hidden areas” of the clip, on the clip in the timeline, in the source monitor and where a project is shared.
+Before an export it names the clips in which something is hidden (`hiddenPlaces`), to be looked through.
+
+On the screen the areas are not among the effects of a clip: `otherEffects` leaves them out, and
+`features/inspector/HiddenSection.tsx` has them. `HiddenHandles.tsx` gives the open one the same handles as a
+mask has. It lies in the picture of the file, before the clip is mirrored and before its shaking is taken
+out, so `areaOnPicture.ts` turns what is kept into what is seen and back. Of a mask and an area of one clip
+the one that was taken last has the handles (`state/maskInView.ts`).
 
 ### Titles and the shape of the frame
 

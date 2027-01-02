@@ -13,6 +13,7 @@ import {
   type Project,
 } from '@tandem/core';
 import { hasCurve } from '../features/inspector/curve';
+import { hiddenAreas } from './hiding';
 import { hasPicture, isFilm, lookTargets } from './looks';
 
 interface Row {
@@ -66,6 +67,12 @@ export const ROWS = {
     without: 'Select a clip with a picture to blend it with what is below.',
   },
   mask: { section: 'mask', has: hasPicture, without: 'Select a clip with a picture to mask it.' },
+  hidden: {
+    section: 'hidden',
+    has: (c) => hiddenAreas(c).length > 0,
+    without: 'Hide an area of a clip first.',
+    shared: true,
+  },
   'fx:look:amount': {
     section: 'look',
     has: (c) => !!lookOf(c),

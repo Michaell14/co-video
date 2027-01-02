@@ -108,6 +108,16 @@ describe('a box on a picture', () => {
     expect(sizedBy({ ...BOX, w: SMALLEST }, 0.5).w).toBeCloseTo(SMALLEST, 6);
   });
 
+  it('can have bounds of its own', () => {
+    const corner = { x: 1, y: 1 };
+    expect(pulledBy(PLAIN, BOX, corner, [9999, 9999], { sides: [0.01, 1] })).toMatchObject({ w: 1, h: 1 });
+    expect(pulledBy(PLAIN, BOX, corner, [-9999, -9999], { sides: [0.01, 1] })).toMatchObject({
+      w: expect.closeTo(0.01, 6),
+      h: expect.closeTo(0.01, 6),
+    });
+    expect(sizedBy({ ...BOX, w: 0.99 }, 1.1, [0.01, 1]).w).toBeCloseTo(1, 6);
+  });
+
   it('is turned by the angle the pointer goes round its middle, and says where it is', () => {
     expect(angleOf(PLAIN, BOX, [400, 0])).toBeCloseTo(-Math.PI / 2, 6);
     expect(boxInWords(BOX)).toBe('Middle 50 % from the left and 50 % from the top, 50 % wide and 50 % high');

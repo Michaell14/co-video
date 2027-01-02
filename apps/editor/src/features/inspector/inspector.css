@@ -287,3 +287,25 @@
     animation-name: fade-in;
   }
 }
+/* A hidden area (HiddenSection.tsx). With several of them a press on its name opens one. */
+.hidden__open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  text-align: left;
+}
+.hidden__open svg {
+  width: 13px;
+  height: 13px;
+  color: var(--fg-3);
+}
+/* Clips that still show it: said under the area for as long as there are any. */
+.hidden__else {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 0 8px 8px;
+}

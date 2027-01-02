@@ -32,6 +32,7 @@ import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd, frame, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
+import { hideHere } from '../../state/hideCommands';
 import { driftOf } from '../../state/inSync';
 import { mayLineUp, soundsOf, whyNoLineUp, whyNoPauses } from '../../state/hearCommands';
 import { canLineUp } from '../../state/lineUpSound';
@@ -211,6 +212,7 @@ function pictureIn(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
     },
     { label: 'Slow move…', onSelect: () => cmd.showRow('slow') },
     { label: 'Mask…', onSelect: () => cmd.showRow('mask') },
+    { label: 'Hide an area', wide: true, off: locked, onSelect: () => hideHere(c.id) },
     'separator',
     { heading: 'Arrange' },
     ...waysFor(pictures.ids.length).map((how) => ({

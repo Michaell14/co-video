@@ -36,7 +36,6 @@ import {
 import {
   clipEnd,
   clipLabel,
-  effectsOf,
   formatTimecode,
   fxPath,
   getEffectDef,
@@ -76,6 +75,7 @@ import { accessBadge } from '../../state/access';
 import { cmd, effectiveSelection } from '../../state/commands';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
+import { otherEffects } from '../../state/hiding';
 import { beginGesture, commit, patchClips, setScale, withParts, type Parts } from '../../state/props';
 import { transitionThere } from '../../state/selected';
 import { onlyCompound, usesOf } from '../../state/sequences';
@@ -155,6 +155,7 @@ import { usePauses } from '../../state/pausesPanel';
 import { PausesButton } from '../pauses/PausesButton';
 import { PausesPanel } from '../pauses/PausesPanel';
 import { LookSection } from './LookSection';
+import { HiddenSection } from './HiddenSection';
 import { MaskSection } from './MaskSection';
 import { MoveSection } from './MoveSection';
 import { ProjectSettingsForm } from './ProjectSettings';
@@ -380,6 +381,7 @@ function ClipInspector({ settings, clips }: { settings: ProjectSettings; clips: 
       )}
       {media.length > 0 && <CropSection clips={media} />}
       {visual.length > 0 && <MaskSection clips={visual} />}
+      {visual.length === 1 && <HiddenSection key={`hidden ${visual[0].id}`} clip={visual[0]} />}
       {timed.length > 0 && <SpeedSection clips={timed} settings={settings} />}
       {audio.length > 0 ? (
         <AudioSection clips={audio} settings={settings} />
@@ -1401,8 +1403,8 @@ function ColorSummary({ clips }: { clips: Clip[] }) {
 
 function EffectsSection({ clip }: { clip: Clip }) {
   const ids = [clip.id];
-  // The look of the clip is one of its effects as well, and has a section of its own.
-  const effects = effectsOf(clip);
+  // The look of the clip and the areas hidden in it are effects as well, and have sections of their own.
+  const effects = otherEffects(clip);
   // An effect slides into the list when it is added. Those the clip had when it was selected are
   // simply there: a press that starts a drag in the timeline selects, and nothing else may move.
   const [had] = useState(() => new Set(clip.effects.map((fx) => fx.id)));
@@ -1429,7 +1431,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
     patchClips(ids, (c) => {
       const list = c.effects.slice();
       // Past the next one that is listed: a look between the two is not to be seen here.
-      const seen = effectsOf(c);
+      const seen = otherEffects(c);
       const other = seen[seen.findIndex((fx) => fx.id === id) + dir];
       const i = list.findIndex((fx) => fx.id === id);
       const j = other ? list.indexOf(other) : -1;

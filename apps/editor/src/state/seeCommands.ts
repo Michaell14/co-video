@@ -19,6 +19,7 @@ import { handFocus } from '../ui/layers';
 import { isPhone } from '../features/share/device';
 import { picturesNow, useArranging, whyNotSo } from './arranging';
 import { cmd, editing, frame } from './commands';
+import { hideHere, hidePlace } from './hideCommands';
 import { sayDone } from './sayDone';
 import type { Command } from './shortcuts';
 import { useUI } from './ui';
@@ -180,6 +181,13 @@ export function moveSlowly(kind: SlowMove | null): void {
 }
 
 export const SEE_COMMANDS: Command[] = [
+  { id: 'hide-area', title: 'Hide an area of the picture', group: 'Picture', run: () => hideHere() },
+  {
+    id: 'hide-place',
+    title: 'Hide a place over all clips, titles too',
+    group: 'Picture',
+    run: () => hidePlace(),
+  },
   { id: 'zoom-place', title: 'Zoom in on a place', group: 'Picture', run: () => startZoom() },
   { id: 'zoom-back', title: 'Zoom back out', group: 'Picture', run: () => zoomBack() },
   {

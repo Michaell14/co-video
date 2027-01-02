@@ -20,6 +20,7 @@ import { faultSpoken, pictureLossSpoken, soundLossSpoken } from '../library/faul
 import { crossfadeOf, crossfadeSpoken, secondsSpoken } from '../../state/crossfades';
 import { ducks } from '../../state/ducking';
 import type { Gap } from '../../state/gaps';
+import { hides } from '../../state/hiding';
 import { driftOf, driftSpoken } from '../../state/inSync';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
 import type { PictureGap } from './pictureLoss';
@@ -125,6 +126,7 @@ export function describeClip(
   if (clip.ramp && !clip.freeze) parts.push(`speed ramp ${rampSpeeds(clip, settings)}`);
   if (sound.crossfade) parts.push(sound.crossfade);
   if (sound.ducked) parts.push('goes down while somebody speaks');
+  if (hides(clip)) parts.push('something is hidden in it');
   if (!clip.enabled) parts.push('disabled');
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
   if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);

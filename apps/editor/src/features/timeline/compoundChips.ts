@@ -5,7 +5,6 @@
  */
 import {
   clipLabel,
-  effectsOf,
   everySequence,
   instanceState,
   instancesIn,
@@ -20,6 +19,7 @@ import {
 } from '@tandem/core';
 import type { DecoderGap } from '@tandem/engine';
 import type { Arrival } from '../../session/arriving';
+import { hides, otherEffects } from '../../state/hiding';
 import { arrivalNotice } from '../../state/media';
 import { faultChip, pictureLossChip, soundLossChip, undecodable } from '../library/fault';
 import { atAnotherSpeed, faultInside, faultSentence, heardInside } from './compoundLook';
@@ -120,6 +120,7 @@ export type ChipId =
   | 'freeze'
   | 'uses'
   | 'linked'
+  | 'hides'
   | 'effects'
   | 'look'
   | 'graded';
@@ -278,7 +279,13 @@ export function chipsOf(clip: Clip, facts: CompoundFacts, more: ChipFacts): Chip
       texts: [''],
       tip: `Linked to its ${sound ? 'picture' : 'sound'}, so that both move together; unlink them to move one alone.`,
     });
-  const effects = effectsOf(clip).length;
+  if (hides(clip))
+    chips.push({
+      id: 'hides',
+      texts: [''],
+      tip: 'Something is hidden in this compound clip. The small pictures here still show it.',
+    });
+  const effects = otherEffects(clip).length;
   if (effects)
     chips.push({
       id: 'effects',
