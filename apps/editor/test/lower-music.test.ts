@@ -18,7 +18,7 @@ import {
   type Spans,
   type Track,
 } from '@tandem/core';
-import type { SpeechFinder } from '@tandem/engine';
+import type { SpeechFinder, Unheard } from '@tandem/engine';
 import { currentSession } from '../src/session/hooks';
 import { cmd } from '../src/state/commands';
 import { duckEntry, duckNow, duckNowSaid, musicMeant } from '../src/state/ducking';
@@ -80,6 +80,7 @@ function listener(heard: Record<ID, Spans>, part = 0.4) {
     version: 1,
     of: (id: ID) => heard[id] ?? null,
     known: (id: ID) => heard[id] ?? null,
+    whyUnheard: () => null,
     progress: () => part,
     subscribe: (fn: () => void) => {
       told.add(fn);
@@ -437,8 +438,10 @@ describe('what is said of a track that goes down', () => {
     expect(now(listener({ 'f-s1': TALK.slice(1) }))).toBe('Goes down twice');
     expect(now(listener({}))).toBe('Listening to the voices… 40 %');
     expect(now(listener({ 'f-s1': [] }))).toBe('No speech found');
-    const away = { ...listener({ 'f-s1': [] }), known: () => null } as unknown as SpeechFinder;
-    expect(now(away)).toBe('A file with a voice is not here yet');
+    const without = (why: Unheard): SpeechFinder =>
+      ({ ...listener({ 'f-s1': [] }), known: () => null, whyUnheard: () => why }) as unknown as SpeechFinder;
+    expect(now(without('away'))).toBe('A file with a voice is not here yet');
+    expect(now(without('unreadable'))).toBe('A file with a voice cannot be read');
     expect(now(listener({}), applyEdits(p, [mark('a1', { speech: false })]))).toBe(
       'Tick the tracks somebody speaks on',
     );

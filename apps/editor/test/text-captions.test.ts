@@ -92,6 +92,7 @@ function seat(talk: Spans = SAID, edits: Edit[] = []): Seat {
       said: of,
       talk: of,
       unheard: (id) => s.lost.includes(id),
+      whyUnheard: (id) => (s.lost.includes(id) ? 'away' : null),
       ready: async (ids, signal) => {
         signal?.throwIfAborted();
         s.asked.push([...ids]);
@@ -265,7 +266,7 @@ describe('captions from a text', () => {
     );
     expect(said(TEXT, ['v1'])).toBe('No sound is heard on this track. Choose the one with the voice.');
     s.lost = ['voice'];
-    expect(said(TEXT)).toBe('“voice.wav” cannot be listened to. Try again when it has loaded.');
+    expect(said(TEXT)).toBe('“voice.wav” is not here. Try again when the file is here.');
     s.lost = [];
     s.role = 'viewer';
     expect(said(TEXT)).toMatch(/view/i);

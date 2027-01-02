@@ -24,25 +24,25 @@ import {
   type PauseRequest,
   type PausesRemoved,
   type Project,
-  type ProjectStore,
   type ReviewStore,
   type TalkHearing,
 } from '@tandem/core';
+import type { Unheard } from '@tandem/engine';
 import { listed } from '../ui/listed';
-import { mayEdit, refusalNotice, type Editing } from './access';
+import { mayEdit, refusalNotice } from './access';
 import { CAPTION_SEEN, captionsGone, withCaptions } from './captionRipple';
 import { isCaptionTrack, markerEdits, rippledFrame, rippleFollower } from './edits';
 import { asRipple, commitEdits } from './follow';
 import { trackKeyEdits } from './trackKeys';
 import { useUI } from './ui';
+import { unheardSaid, type FileHost } from './unheard';
 
 /** What is needed of the open project. A `Session` is one. */
-export interface PauseHost {
-  store: ProjectStore;
+export interface PauseHost extends FileHost {
   review: ReviewStore;
   player?: Parameters<typeof commitEdits>[0]['player'];
-  getMeta(): Editing;
   speech: TalkHearing & {
+    whyUnheard?(id: ID): Unheard | null;
     ready(ids: readonly ID[], signal?: AbortSignal): Promise<void>;
     progress(): number;
     subscribe(fn: () => void): () => void;
@@ -88,6 +88,17 @@ export async function hearPauses(
 export const pausesIn = (s: PauseHost, request: PauseRequest): PausePlan | null =>
   planPauses(s.store.get(), request, s.speech);
 
+const UNHEARD = {
+  lacks: 'its pauses are not known',
+  comes: 'Its pauses are looked for as soon as the file is here.',
+};
+
+/** Why no pause can be taken out by this plan; null when one can. It changes as a file comes nearer. */
+export function whyNoPlan(s: PauseHost, { refused, unheard }: PausePlan): string | null {
+  const why = unheard && s.speech.whyUnheard?.(unheard);
+  return why ? unheardSaid(s, unheard, why, UNHEARD) : refused;
+}
+
 /** What came of it, for whoever asked. */
 export interface PausesTaken {
   /** They are gone, and the last step to be undone brings them back. */
@@ -106,7 +117,8 @@ export function removePausesIn(s: PauseHost, request: PauseRequest): PausesTaken
   const p = s.store.get();
   const plan = pausesIn(s, request);
   if (!plan) return not('The sound is still being listened to.');
-  if (plan.refused) return not(plan.refused);
+  const refused = whyNoPlan(s, plan);
+  if (refused) return not(refused);
   if (plan.pauses.length && !plan.frames) return not('All of the pauses stay.');
   if (!plan.frames) return not(noPause(plan));
   const removed = removePauses(p, plan, captionLanes(p));

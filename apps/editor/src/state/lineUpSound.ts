@@ -22,20 +22,18 @@ import {
   type ID,
   type Lined,
   type Project,
-  type ProjectStore,
   type ReviewStore,
 } from '@tandem/core';
 import { alignFiles, through, type Aligned, type MediaLibrary } from '@tandem/engine';
 import { listed } from '../ui/listed';
-import { mayEdit, refusalNotice, type Editing } from './access';
+import { mayEdit, refusalNotice } from './access';
 import { commitEdits, withMarkers } from './follow';
+import { unheardSaid, type FileHost } from './unheard';
 
 /** What is needed of the open project. A `Session` is one. */
-export interface LineUpHost {
-  store: ProjectStore;
+export interface LineUpHost extends FileHost {
   review: ReviewStore;
   player?: Parameters<typeof commitEdits>[0]['player'];
-  getMeta(): Editing;
   thumbs: { library: MediaLibrary };
 }
 
@@ -156,7 +154,7 @@ export function lineUpIn(s: LineUpHost, request: LineUpRequest): LinedUp {
     plan = planAlign(applyEdits(p, gap.edits), ask);
     edits = withMarkers(p, gap, plan.edits);
   }
-  const words = wordsFor(p, plan, request, room);
+  const words = wordsFor(s, p, plan, request, room);
   if (!plan.edits.length) return not(words);
   commitEdits(s, edits);
   if (s.store.get() === p) return not('The clips could not be lined up.');
@@ -182,10 +180,16 @@ function place(p: Project, frame: number): string {
 
 /** Whether a file that has no place could be listened to, and was held against the others. */
 const wasCompared = ({ why }: Aligned['unsure'][number]): boolean =>
-  why !== 'missing' && why !== 'silent' && why !== 'short';
+  why !== 'missing' && why !== 'unreadable' && why !== 'silent' && why !== 'short';
 
 /** What was done, and what was not. */
-function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpRequest, room: number): string {
+function wordsFor(
+  s: LineUpHost,
+  p: Project,
+  plan: AlignPlan,
+  { heard, accept = [] }: LineUpRequest,
+  room: number,
+): string {
   const file = (id: ID): string => `“${p.assets[id]?.name ?? 'A file that is gone'}”`;
   const clip = (id: ID): string => {
     const c = p.clips[id];
@@ -227,7 +231,13 @@ function wordsFor(p: Project, plan: AlignPlan, { heard, accept = [] }: LineUpReq
   for (const { id, why } of heard.unsure) {
     if (accept.includes(id)) continue;
     const name = file(id);
-    if (why === 'missing') said.push(`${name} could not be read, so it has not moved.`);
+    if (why === 'missing' || why === 'unreadable')
+      said.push(
+        unheardSaid(s, id, why === 'missing' ? 'away' : why, {
+          lacks: 'it has not moved',
+          comes: 'It has not moved. Try again when the file is here.',
+        }),
+      );
     else if (why === 'silent') said.push(`There is no sound in ${name} to line it up by.`);
     else if (why === 'short') said.push(`${name} is too short to be found by its sound.`);
     else if (why === 'strange') strange.push(id);

@@ -372,9 +372,10 @@ describe('planning pauses', () => {
   it('is null while a file is being listened to, and says so where one cannot be', () => {
     const p = put(stage(), camera());
     expect(planPauses(p, { clips: ['a'] }, hearing({}))).toBeNull();
-    expect(plan(p, { clips: ['a'] }, hearing({ asset1: [] }, ['asset1'])).refused).toBe(
-      '“take.mp4” cannot be listened to, so its pauses are not known.',
-    );
+    expect(plan(p, { clips: ['a'] }, hearing({ asset1: [] }, ['asset1']))).toMatchObject({
+      refused: '“take.mp4” cannot be listened to, so its pauses are not known.',
+      unheard: 'asset1',
+    });
   });
 
   it('says why it cannot be done', () => {

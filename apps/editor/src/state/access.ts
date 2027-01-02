@@ -36,6 +36,8 @@ export interface Editing {
   role: Role;
   /** The project is of a layout this version does not write. */
   newer?: boolean;
+  /** Who this is, where it is known. */
+  user?: { name: string };
 }
 
 /** Whether an edit asked for by `who` is made: see `Session.canEdit`, which goes by the same. */

@@ -276,6 +276,8 @@ export interface PausePlan {
   stay: ID[];
   /** Why nothing can be taken out, for whoever asked; null when it can. */
   refused: string | null;
+  /** The file for which that is, where it could not be listened to: whoever knows why says it in other words. */
+  unheard: ID | null;
 }
 
 /** The clips of the timeline a voice of the plan is heard through: itself, or the compound clips it is in. */
@@ -506,6 +508,7 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
     whole: [],
     stay: [],
     refused: null,
+    unheard: null,
   };
   const refuse = (refused: string): PausePlan => ({ ...plan, refused });
   const { asked, voices, beside } = speakersOf(p, request);
@@ -520,7 +523,10 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
   // Silence is not to be told from a file that is not here, and somebody may speak in it.
   const missing = voices.map(({ voice }) => voice.clip.assetId!).find((id) => hearing.unheard?.(id));
   if (missing)
-    return refuse(`“${p.assets[missing].name}” cannot be listened to, so its pauses are not known.`);
+    return {
+      ...refuse(`“${p.assets[missing].name}” cannot be listened to, so its pauses are not known.`),
+      unheard: missing,
+    };
   const fps = fpsOf(p.settings);
   const shortest = plan.shortest * fps;
   const room = plan.room * fps;

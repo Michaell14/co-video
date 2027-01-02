@@ -22,7 +22,7 @@ import { Patiently, unlessAborted } from './graph';
 import { type NoisePlace, type NoisePrint, type Quiet, quietOf } from './noise';
 import { PrintWorks } from './prints';
 import type { Sounding } from './retimed';
-import { Sound } from './sound';
+import { Sound, type SoundTrouble } from './sound';
 
 /** The page gets a turn after so many milliseconds of listening. */
 const SLICE_MS = 6;
@@ -38,6 +38,12 @@ const SPEECH_PART = 0.7;
 /** Prints that are worked out at the same time as the sound for the next one is read. */
 const PRINTS_AHEAD = 2;
 
+/**
+ * Why nothing is known of what is heard in a file: it was not to be had (`away`), which can be another matter
+ * the next time, it cannot be read at all, or no sound of it can be decoded here.
+ */
+export type Unheard = 'away' | 'unreadable' | 'undecodable';
+
 const NOTHING: Spans = [];
 /** The print of a file in which there is no noise to be found, and none is taken out. */
 const NO_NOISE: NoisePrint = { rate: 0, channels: 0, places: [], guessed: false };
@@ -49,7 +55,9 @@ interface Heard {
   talk: Spans;
   /** Where something is said, parted by the short pauses as well (`saidIn`). */
   said: Spans;
-  /** It could not be got at. When to try again (`performance.now()`), and until then nobody speaks in it. */
+  /** Nothing could be heard in it, and why. Nobody speaks in it then. */
+  trouble?: Unheard;
+  /** It was `away`. When to try again (`performance.now()`). */
   retryAt?: number;
 }
 
@@ -58,6 +66,12 @@ interface Printed {
   print: NoisePrint;
   retryAt?: number;
 }
+
+/** No noise is found in a file, for now (`again`) or for good. */
+const noPrint = (again: boolean): Printed => ({
+  print: NO_NOISE,
+  ...(again && { retryAt: performance.now() + RETRY_MS }),
+});
 
 /** Who knows where somebody speaks, and for Clear voice what the noise of a file is like. */
 export interface Listener extends Hearing {
@@ -131,9 +145,20 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     return this.heard.get(assetId)?.said ?? this.before?.said(assetId) ?? null;
   }
 
-  /** A file could not be got at when it was to be listened to: whether somebody speaks in it is not known. */
+  /** A file could not be listened to: whether somebody speaks in it is not known. */
   unheard(assetId: ID): boolean {
-    return this.heard.get(assetId)?.retryAt !== undefined;
+    return this.whyUnheard(assetId) !== null;
+  }
+
+  /** Why that is; null for a file that was listened to, or that nobody has asked for. */
+  whyUnheard(assetId: ID): Unheard | null {
+    const own = this.heard.get(assetId);
+    return own ? (own.trouble ?? null) : (this.before?.whyUnheard(assetId) ?? null);
+  }
+
+  /** The same of its noise, which can also be what alone could not be listened to. */
+  whyNoiseUnheard(assetId: ID): Unheard | null {
+    return this.whyUnheard(assetId) ?? (this.noiseUnheard(assetId) ? 'away' : null);
   }
 
   /** The print of a file's noise, if it has been found; null when not, and nobody is made to listen for it. */
@@ -272,7 +297,11 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         this.part = SPEECH_PART;
         this.version++;
         this.tell(true);
-        const print = await orGone(this.listenToNoise(id, spans, stopped));
+        // Where nobody could be heard, the voice itself would be taken for the noise.
+        const trouble = this.whyUnheard(id);
+        const print = trouble
+          ? noPrint(trouble === 'away')
+          : await orGone(this.listenToNoise(id, spans, stopped));
         if (this.disposed) break;
         if (!print) continue;
         this.prints.set(id, print);
@@ -293,13 +322,14 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     return this.waiting.values().next().value;
   }
 
-  /** The sound of a file, where it begins and how long it is; or whether there is any use in asking again. */
+  /** The sound of a file, where it begins and how long it is; or why there is none, and null for one without any. */
   private async open(
     assetId: ID,
-  ): Promise<{ sound: Sounding; start: number; length: number } | { again: boolean }> {
+  ): Promise<{ sound: Sounding; start: number; length: number } | { trouble: Unheard | null }> {
     const media = await this.library.open(assetId, true);
-    if (typeof media === 'string') return { again: media !== 'unreadable' };
-    if (!media.audio || !media.audioDecodable) return { again: false };
+    if (typeof media === 'string') return { trouble: media === 'unreadable' ? 'unreadable' : 'away' };
+    if (!media.audio) return { trouble: null };
+    if (!media.audioDecodable) return { trouble: 'undecodable' };
     const { patience } = this.library;
     const own = new Sound(assetId, media.audio);
     const ends = (await media.audio.computeDuration().catch(() => 0)) || 0;
@@ -313,14 +343,17 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
   /** Listen to one file; null when `stopped` says that it is no longer wanted. */
   private async listen(assetId: ID, stopped: () => boolean): Promise<Heard | null> {
     this.part = 0;
-    const nothing = (again: boolean): Heard =>
-      again
-        ? { spans: NOTHING, talk: NOTHING, said: NOTHING, retryAt: performance.now() + RETRY_MS }
-        : { spans: NOTHING, talk: NOTHING, said: NOTHING };
+    const nothing = (trouble: Unheard | null): Heard => ({
+      spans: NOTHING,
+      talk: NOTHING,
+      said: NOTHING,
+      ...(trouble && { trouble }),
+      ...(trouble === 'away' && { retryAt: performance.now() + RETRY_MS }),
+    });
     try {
       const file = await this.open(assetId);
       if (stopped()) return null;
-      if ('again' in file) return nothing(file.again);
+      if ('trouble' in file) return nothing(file.trouble);
       const { sound, start, length } = file;
       const share = this.noisy.has(assetId) ? SPEECH_PART : 1;
       /** What is being listened to: one stretch of the file, from its second `from` on, and where that has got to. */
@@ -344,7 +377,10 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         for (const [a, b] of speech) spans.push([from + a, from + b]);
       };
       let since = performance.now();
-      for await (const { buffer, timestamp } of sound.buffers(undefined, undefined, () => {})) {
+      // It opens, and nothing of its sound can be decoded: that is not silence.
+      let broken = false;
+      const report = ({ lost }: SoundTrouble): void => void (broken ||= lost === 'all');
+      for await (const { buffer, timestamp } of sound.buffers(undefined, undefined, report)) {
         if (stopped()) return null;
         const { sampleRate, numberOfChannels, length: samples } = buffer;
         // Seconds are counted as a clip counts them, from where the media of the file begins.
@@ -376,6 +412,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
         }
       }
       if (stopped()) return null;
+      if (broken) return nothing('unreadable');
       await close();
       if (stopped()) return null;
       return { spans, talk, said };
@@ -383,7 +420,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
       if (stopped()) return null;
       // The file went away, or its server did. The mixer meets the same and says so.
       console.warn(`[audio] ${assetId}: could not be listened to`, err);
-      return nothing(true);
+      return nothing('away');
     }
   }
 
@@ -392,13 +429,11 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
    * wanted. The stretches without speech are read here, and what they are like a worker works out.
    */
   private async listenToNoise(assetId: ID, spans: Spans, stopped: () => boolean): Promise<Printed | null> {
-    const nothing = (again: boolean): Printed =>
-      again ? { print: NO_NOISE, retryAt: performance.now() + RETRY_MS } : { print: NO_NOISE };
     const works = (this.works = new PrintWorks());
     try {
       const file = await this.open(assetId);
       if (stopped()) return null;
-      if ('again' in file) return nothing(file.again);
+      if ('trouble' in file) return noPrint(file.trouble === 'away');
       const { places, guessed } = quietOf(spans, 0, file.length);
       let format: { rate: number; channels: number } | null = null;
       const under: Promise<NoisePlace[]>[] = [];
@@ -434,7 +469,7 @@ export class SpeechFinder implements Listener, TalkHearing, WordHearing {
     } catch (err) {
       if (stopped()) return null;
       console.warn(`[audio] ${assetId}: its noise could not be listened to`, err);
-      return nothing(true);
+      return noPrint(true);
     } finally {
       works.close();
       if (this.works === works) this.works = null;

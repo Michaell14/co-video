@@ -26,7 +26,7 @@ import {
   type LineUpHeard,
   type LineUpRequest,
 } from './lineUpSound';
-import { noPause, removePausesIn, some } from './pauses';
+import { noPause, removePausesIn, some, whyNoPlan } from './pauses';
 import { closePauses, listenForPauses, openPauses, pausePlan, pausesAsked, usePauses } from './pausesPanel';
 import { sayDone } from './sayDone';
 import { useUI } from './ui';
@@ -105,7 +105,7 @@ export async function listen(s: Session): Promise<void> {
   const plan = pausePlan(s);
   if (!plan) return;
   const found = plan.pauses.length;
-  toast(plan.refused ?? (found ? `${some(found, 'pause', 'pauses')} found.` : noPause(plan)), 'info', {
+  toast(whyNoPlan(s, plan) ?? (found ? `${some(found, 'pause', 'pauses')} found.` : noPause(plan)), 'info', {
     label: 'Show',
     run: () => {
       if (currentSession() !== s || !usePauses.getState().place) return;

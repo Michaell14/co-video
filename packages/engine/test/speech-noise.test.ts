@@ -21,17 +21,21 @@ const din = (level: number): Float32Array =>
 let files: Record<string, { x: Float32Array; channels?: number } | 'missing' | 'undecodable'> = {};
 /** Every read of a file, in seconds; undefined for a read of all of it. */
 let read: [id: string, from: number | undefined, to: number | undefined][] = [];
+/** The files that break off when all of them is read. */
+const torn = new Set<string>();
 const START = 0.25;
 
 beforeEach(() => {
   files = {};
   read = [];
+  torn.clear();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(Sound.prototype, 'buffers').mockImplementation(async function* (this: Sound, from, to) {
     read.push([this.assetId, from, to]);
     const { x, channels = 1 } = files[this.assetId] as { x: Float32Array; channels?: number };
     for (let i = 0; i < x.length; i += 1024) {
       const timestamp = START + i / RATE;
+      if (from === undefined && torn.has(this.assetId) && timestamp > 5) throw new Error('the disk is gone');
       const block = x.subarray(i, i + 1024);
       if (timestamp + block.length / RATE <= (from ?? -Infinity)) continue;
       if (timestamp >= (to ?? Infinity)) return;
@@ -149,6 +153,34 @@ describe('listening to the noise of a file', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => now + 6000);
     await finder.ready([], undefined, ['gone']);
     await vi.waitFor(() => expect(finder.knownPrint('gone')?.places.length).toBeGreaterThan(0));
+  });
+
+  it('does not take the voice for the noise where it is not known when somebody speaks', async () => {
+    files.a = { x: din(0.01) };
+    torn.add('a');
+    const finder = new SpeechFinder(library);
+    await finder.ready([], undefined, ['a']);
+    expect(finder.knownPrint('a')).toBeNull();
+    expect([finder.noiseUnheard('a'), finder.whyNoiseUnheard('a')]).toEqual([true, 'away']);
+    expect(finder.print('a')!.places).toEqual([]);
+    // When it can be read again, the pauses are listened to and nothing else.
+    torn.clear();
+    const now = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => now + 6000);
+    await finder.ready([], undefined, ['a']);
+    await vi.waitFor(() => expect(finder.knownPrint('a')?.places.length).toBeGreaterThan(0));
+    expect(finder.whyNoiseUnheard('a')).toBeNull();
+  });
+
+  it('knows who speaks in a file also where its noise could not be worked out', async () => {
+    files.a = { x: din(0.01) };
+    vi.spyOn(noises, 'quietOf').mockImplementation(() => {
+      throw new Error('no');
+    });
+    const finder = new SpeechFinder(library);
+    await finder.ready(['a'], undefined, ['a']);
+    expect([finder.whyUnheard('a'), finder.unheard('a')]).toEqual([null, false]);
+    expect(finder.whyNoiseUnheard('a')).toBe('away');
   });
 
   it('starts anew with a file that has changed', async () => {

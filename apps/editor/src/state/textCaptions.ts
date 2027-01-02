@@ -35,21 +35,19 @@ import {
   type ID,
   type OpenStep,
   type Project,
-  type ProjectStore,
   type Span,
   type WordHearing,
 } from '@tandem/core';
 import { captionEdge, letterShare, type FrameShape } from '@tandem/engine';
 import { listed } from '../ui/listed';
-import { mayEdit, refusalNotice, type Editing } from './access';
+import { mayEdit, refusalNotice } from './access';
 import { CAPTION_TRACK } from './edits';
 import { hearPauses, type HearOptions, type PauseHost } from './pauses';
 import { frameOf } from './shape';
+import { unheardSaid, type FileHost } from './unheard';
 
 /** What is needed of the open project. A `Session` is one. */
-export interface TextCaptionHost {
-  store: ProjectStore;
-  getMeta(): Editing;
+export interface TextCaptionHost extends FileHost {
   speech: PauseHost['speech'] & WordHearing;
 }
 
@@ -151,8 +149,14 @@ function heardOn(
   if (!files.length) return 'No sound is heard on this track. Choose the one with the voice.';
   const all = talkOn(p, { tracks }, s.speech);
   if (!all) return 'The sound is still being listened to.';
-  const missing = files.find((id) => s.speech.unheard?.(id));
-  if (missing) return `“${p.assets[missing].name}” cannot be listened to. Try again when it has loaded.`;
+  for (const id of files) {
+    const why = s.speech.whyUnheard?.(id);
+    if (why)
+      return unheardSaid(s, id, why, {
+        lacks: 'it is not known when somebody speaks in it',
+        comes: 'Try again when the file is here.',
+      });
+  }
   return all.map(([a, b]): Span => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a);
 }
 

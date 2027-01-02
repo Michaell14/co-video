@@ -18,20 +18,18 @@ import {
   type Edit,
   type ID,
   type Project,
-  type ProjectStore,
 } from '@tandem/core';
-import { clearVoiceWords, noiseFound, type NoisePrint } from '@tandem/engine';
+import { clearVoiceWords, noiseFound, type NoisePrint, type Unheard } from '@tandem/engine';
 import { listed } from '../ui/listed';
-import { mayEdit, refusalNotice, type Editing } from './access';
+import { mayEdit, refusalNotice } from './access';
+import { unheardSaid, type FileHost } from './unheard';
 import { SOUND_FIRST } from './why';
 
 /** What is needed of the open project. A `Session` is one. */
-export interface VoiceHost {
-  store: ProjectStore;
-  getMeta(): Editing;
+export interface VoiceHost extends FileHost {
   speech: {
     knownPrint(id: ID): NoisePrint | null;
-    noiseUnheard(id: ID): boolean;
+    whyNoiseUnheard(id: ID): Unheard | null;
     ready(ids: readonly ID[], signal?: AbortSignal, noisy?: readonly ID[]): Promise<void>;
     progress(): number;
     subscribe(fn: () => void): () => void;
@@ -88,16 +86,21 @@ function whyNot(p: Project, ids: readonly ID[], locked: readonly string[]): stri
   return SOUND_FIRST;
 }
 
+const UNHEARD = {
+  lacks: 'its noise is not known',
+  comes: 'Its noise is listened to as soon as the file is here.',
+};
+
 /** What Clear voice does to the clips; null while the noise of one of them is not known. */
 function wordsFor(s: VoiceHost, p: Project, clips: readonly Clip[]): string | null {
   const all = new Set<string>();
   for (const c of clips) {
     const id = c.assetId!;
+    const why = s.speech.whyNoiseUnheard(id);
     const print = s.speech.knownPrint(id);
-    if (!print) {
-      if (!s.speech.noiseUnheard(id)) return null;
-      all.add(`“${p.assets[id]?.name ?? c.name}” cannot be listened to, so its noise is not known.`);
-    } else if (!print.places.length) all.add('There is no noise to take out of this clip.');
+    if (why) all.add(unheardSaid(s, id, why, UNHEARD));
+    else if (!print) return null;
+    else if (!print.places.length) all.add('There is no noise to take out of this clip.');
     else {
       const span = sourceSpan(c, p);
       all.add(clearVoiceWords(noiseFound(print, span.in, span.out)));
