@@ -17,7 +17,7 @@ export function MixerDrawer({
 }: {
   /** The short label of what it is about, as on the strip: `A1`, `MIX`. */
   tag: string;
-  title: string;
+  title: ReactNode;
   /** What it is called when read out. */
   name: string;
   onClose: () => void;

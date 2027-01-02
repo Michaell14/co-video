@@ -2298,6 +2298,11 @@ test('what somebody has written ends where it is read to, from the right as well
   await page.keyboard.press('Escape');
   await page.evaluate(() => (window as any).tandem.cmd.openWorkspace('audio'));
   await ends('.strip__of', take);
+  await page
+    .getByRole('button', { name: /^EQ, compressor and ducking, A\d/ })
+    .first()
+    .click();
+  await ends('.mixer__fxhead h3', take);
   await page.getByRole('tab', { name: 'Comments' }).click();
   await page.getByRole('textbox', { name: 'Comment at the playhead' }).fill(`${sun}\n${take}`);
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
