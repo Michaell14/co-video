@@ -471,10 +471,10 @@ test.describe('compound clips: the commands', () => {
     await page.keyboard.press('Enter');
     expect((await where(page)).looking).toBe(seq);
     await page.keyboard.press('Control+z');
-    await expect(toast(page, 'Compound 1 was removed. You are back on the main timeline.')).toBeVisible();
+    await expect(toast(page, '“Compound 1” was removed. You are back on the main timeline.')).toBeVisible();
     expect(await where(page)).toMatchObject({ looking: MAIN, path: [] });
     expect(await laid(page)).toEqual(['solid@0+60', 'solid@60+60']);
-    expect(await allSaid(page)).toEqual(['Compound 1 was removed. You are back on the main timeline.']);
+    expect(await allSaid(page)).toEqual(['“Compound 1” was removed. You are back on the main timeline.']);
     await page.keyboard.press('Control+Shift+z');
     expect(await laid(page)).toEqual(['compound video@0+120']);
     expect(await where(page)).toMatchObject({ looking: MAIN, path: [] });
@@ -680,7 +680,7 @@ test.describe('compound clips: the commands', () => {
       .getByRole('dialog', { name: `Delete “${ownName}”?` })
       .getByRole('button', { name: 'Delete compound clip' })
       .click();
-    await expect(toast(page, `${ownName} was removed. You are back on the main timeline.`)).toBeVisible();
+    await expect(toast(page, `“${ownName}” was removed. You are back on the main timeline.`)).toBeVisible();
     expect(await where(page)).toMatchObject({ looking: MAIN, path: [], frame: 230 });
     expect(await laid(page)).toEqual(['compound video@0+60', 'solid@400+30']);
     await page.keyboard.press('Control+z');

@@ -571,7 +571,17 @@ test.describe('a finger that rests', () => {
     const finger = await fingers(page);
     const menu = page.getByRole('menu');
     await expect(menu).toHaveCount(0);
-    const { x, y, width, height } = (await at.boundingBox())!;
+    // A panel glides to its width as a workspace opens, and the finger would come down beside what it is for.
+    let box = await at.boundingBox();
+    await expect
+      .poll(async () => {
+        const before = box;
+        await page.waitForTimeout(150);
+        box = await at.boundingBox();
+        return box !== null && box.x === before?.x && box.y === before.y;
+      })
+      .toBe(true);
+    const { x, y, width, height } = box!;
     await finger.down(place ? [x + place[0], y + place[1]] : [x + width / 2, y + height / 2]);
     await expect(menu).toHaveCount(1);
     await finger.up();
