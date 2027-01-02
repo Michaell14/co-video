@@ -153,8 +153,8 @@ at the same time.
   in the picture says so and offers “Close gap”; with ripple editing on none is left. The switch is
   remembered
 - **Paste attributes** (`Ctrl+Alt+C`, `Ctrl+Alt+V`) puts the look and the sound of a clip onto others:
-  grade, look, effects, transform with crop, flip, fit and anchor, mask, volume, pan and fades, and
-  their keyframes. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
+  grade, look, effects, text style, transform with crop, flip, fit and anchor, mask, volume, pan and
+  fades, and their keyframes. The text style of a title goes over without its words. “Choose which…” (`Ctrl+Alt+Shift+V`) pastes some of it, and the choice is remembered
 - A clip that is out of sync with its picture or its sound says by how many frames, and “Move into
   sync” or “Slip into sync”, under “Out of sync” in its menu, puts it right
 - A roll (`Ctrl`-drag on a cut) moves the cut of linked picture and sound together, and with linked
@@ -244,7 +244,33 @@ at the same time.
   may be more than a second off and goes from one of those to the next. “It begins here” puts one right and
   lines up those after it anew. Or tap along: the film plays, and every press of the space bar begins the next
   caption, where somebody begins to speak if that is near
-- 18 blend modes, rectangular and elliptical masks with feathering, on-canvas transform handles
+- **One look for all captions**: select one caption, and the inspector has the switch “All 124 captions”,
+  which is on. Font, size, colour, outline, box and place then change in every caption of the track, in one
+  step, and a drag in the picture takes them all along. The words and the times stay each caption’s own.
+  Several titles, shapes or solids are set together in the same way: select them, and what they differ in
+  stands there as “—” until you set it
+- **A list of all captions**: the tab “Captions” beside the inspector is there while the film has any. It has
+  a line for each, with its time, to be read and corrected as one text. `Enter` goes to the next line,
+  `Ctrl+Enter` splits one at the cursor, `Backspace` at its start joins it to the one before, and a click
+  puts the playhead there. Several people can write in it, each in a line of their own or in the same one
+- **Words as they are spoken**: a title or the captions can show the word that is being said in a colour or
+  in a box, or bring the words one by one. Without times of their own the words follow their length
+- **Zoom in on a place**: “Zoom” under the picture lays a frame over it. Put it on what you want to see
+  larger and press `Enter`: from the playhead on the picture goes there in as many seconds as you say, and
+  “Zoom back” ends it where you press it. The frame is drawn where the zoom really goes, says how many times
+  as large it will be and when that can look soft, and goes on over the cuts of a recording
+- **Slow moves**: a video or a picture comes slowly closer, goes away or slides to one side for as long as
+  it is seen. Select a row of pictures, press one of them, and they go in turns: one closer, the next one
+  away. “Still” takes the move off again
+- **Several pictures on one screen**: select two to four and press “Side by side”, “Top to bottom” or “Four”,
+  or put one into a corner of the other. Those that lie one after the other begin together then, with their
+  sound, on tracks of their own. “Change places” lets them swap, and “Whole” ends it. A slow move goes on
+  within the place each of them has
+- 18 blend modes, on-canvas transform handles
+- **Masks** show only a rectangle or an ellipse of a picture, or all but that, with an edge as soft as you
+  like. While the section “Mask” is open the mask is drawn in the picture: drag it, pull its corners and
+  sides, turn it by the handle above it, or use the arrow keys. Its place, its size and its turn have
+  keyframes, so it can go along with somebody
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
   linked. It is moved, cut, trimmed, graded, faded and given effects like any other clip, and what
@@ -865,8 +891,8 @@ Three ideas carry most of the weight:
 
 - Tested on Chromium only (see above).
 - On a phone Tandem is for watching, comments and plain cuts: select, move, trim, split, delete, add from
-  the library, undo. There is no colour, no mixer, no export and no handles on the picture there. The
-  original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
+  the library, undo. There is no colour, no mixer, no export, no zooming in on a place and no handles on
+  the picture there. The original files are streamed, so 4K footage needs a fast connection. This was tested in Chromium with
   the size and the touch of a phone, not on a real phone.
 - The names, roles and keyboard behaviour of the interface are checked against Chromium's
   accessibility tree, by the test suite. Nobody has gone through the editor with a screen reader.

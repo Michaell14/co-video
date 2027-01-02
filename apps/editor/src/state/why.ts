@@ -21,6 +21,10 @@ export const NO_COMPOUND_OPEN = 'No compound clip is open.';
 
 export const NOTHING_COPIED = 'Nothing has been copied yet.';
 export const ATTRIBUTES_FIRST = 'Copy the attributes of a clip first.';
+export const TITLE_FIRST = 'Copy the attributes of a title first.';
+
+export const NO_CAPTIONS = 'There are no captions yet. Drop an .srt or a .vtt file into the window.';
+export const ON_A_LARGER_SCREEN = 'The list of captions needs a larger screen.';
 
 export const NO_GRADE = 'This clip has no grade yet.';
 export const GRADE_FIRST = 'Copy a grade first.';

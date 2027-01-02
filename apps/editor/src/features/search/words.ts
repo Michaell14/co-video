@@ -158,7 +158,13 @@ export const WORDS: Record<string, string> = {
   'cmd:trim-start': 'shorten, shorter, cut the beginning, remove the beginning, cut off the start',
   'cmd:trim-end': 'shorten, shorter, cut the end, remove the end, cut off the end',
   'cmd:edit-text':
-    'edit text, change text, font, typeface, wording, spelling, mistake in a title, text animation, animate text',
+    'edit text, change text, wording, spelling, mistake in a title, text animation, animate text',
+  'cmd:captions-list':
+    'list of captions, caption list, subtitle list, edit captions, edit subtitles, correct captions, fix captions, caption editor, subtitle editor, split caption, join captions, merge captions, merge subtitles',
+  'cmd:edit-words':
+    'karaoke, word by word, one word at a time, highlight word, highlight words, highlight spoken word, highlight current word, light up words, animated captions, animated subtitles, caption animation, captions one word, word box, word colour, words with the voice, reel captions, dynamic captions',
+  'cmd:edit-letters':
+    'text style, text size, text colour, typeface, lettering, bold, italic, caption style, subtitle style, style captions, all captions, all subtitles',
   'cmd:ripple-delete': 'remove and close gap, delete and close, remove without gap, extract',
   'cmd:close-gap': 'remove gap, empty space, black gap, hole',
   'cmd:ripple-mode': 'close gaps automatically, what follows moves along, no gaps',
@@ -245,7 +251,7 @@ export const WORDS: Record<string, string> = {
   'cmd:add-adjustment': 'filter on all clips, effect on everything, grade all, adjust all',
   'cmd:import':
     'upload, add file, open video, photo, music, add media, load, insert video, song, sound, logo, watermark, background music',
-  'cmd:import-captions': 'subtitle file, cc',
+  'cmd:import-captions': 'subtitles, subtitle file, cc',
   'cmd:export': 'save video, download, render, mp4, share video, finish, publish, produce',
   'cmd:still': 'screenshot, still, picture, thumbnail, photo, snapshot, cover image',
   'cmd:export-srt': 'subtitles, subtitle file, cc, transcript',
@@ -270,16 +276,29 @@ export const WORDS: Record<string, string> = {
   'cmd:fit-all-cover': 'fill screen, black bars, remove bars, whole project, background, resize',
   'cmd:fit-all-blur':
     'blurred background, blur background, black bars, remove bars, whole project, background',
-  'cmd:edit-size':
-    'scale, zoom, zoom in, bigger, larger, smaller, enlarge, shrink, resize, picture in picture, pip, split screen, side by side, pan and zoom, slow zoom, zoom effect',
+  'cmd:zoom-place':
+    'punch in, zoom effect, close up, magnify, magnifying glass, enlarge, pan and zoom, crop in, push in, focus on, make a part larger, zoom in a screen recording',
+  'cmd:zoom-back': 'zoom out, punch out, pull out, end the zoom, whole picture again',
+  'cmd:slow-move':
+    'ken burns, slide, pan, left, right, up, down, photo animation, animate photos, slideshow, camera move, still',
+  'cmd:slow-in': 'ken burns, push in, move in, closer, photo animation, animate',
+  'cmd:slow-out': 'ken burns, pull out, move away, photo animation, animate',
+  'cmd:arrange-corner':
+    'picture in picture, pip, camera in the corner, webcam in the corner, reaction, overlay, inset, talking head, gaming',
+  'cmd:arrange-beside':
+    'split screen, two up, duet, collage, before and after, comparison, compare, left and right',
+  'cmd:arrange-above': 'split screen, top and bottom, duet, collage, stacked, reaction, rows',
+  'cmd:arrange-four': 'split screen, one screen, grid, collage, quad, quarters, 2x2, multi',
+  'cmd:arrange-whole': 'full screen, full frame, fill the frame, end the split screen, reset',
+  'cmd:arrange-change': 'swap, switch, exchange, other way round, order',
+  'cmd:edit-size': 'scale, bigger, larger, smaller, enlarge, shrink, resize',
   'cmd:edit-rotation': 'turn, tilt, straighten, level, upside down, sideways, angle',
-  'cmd:edit-position':
-    'position, place, left, right, up, down, centre, x and y, offset, split screen, side by side',
+  'cmd:edit-position': 'position, place, left, right, up, down, centre, x and y, offset',
   'cmd:edit-flip': 'mirror, mirrored, back to front, horizontally, vertically, reflect',
   'cmd:edit-blend':
     'blend mode, blending, screen, multiply, overlay, lighten, darken, add light, remove black, remove white, double exposure',
   'cmd:edit-mask':
-    'cut out, shape, circle, round picture, hide a part, soft edge, spotlight, window, feather',
+    'cut out, shape, circle, ellipse, round picture, hide a part, show only a part, soft edge, spotlight, window, feather',
   'cmd:edit-opacity': 'transparent, transparency, see through, fade, blend, alpha',
   'cmd:edit-crop': 'cut edges, trim edges, cut off, frame, remove border',
   'cmd:edit-speed':
@@ -311,7 +330,9 @@ export const WORDS: Record<string, string> = {
   'cmd:zoom-fit': 'see everything, show all, overview, zoom to fit, whole timeline',
   'cmd:paste-attrs': 'copy effects, copy look, same settings, apply to others, copy filter',
   'cmd:choose-attrs': 'copy effects, copy look, only some settings, apply to others',
-  'cmd:copy-attrs': 'copy effects, copy look, copy filter, same settings',
+  'cmd:copy-attrs': 'copy effects, copy look, copy filter, same settings, copy text style, copy font',
+  'cmd:paste-text':
+    'same font, same text style, copy text style, copy font, copy title style, style all titles',
   'cmd:make-compound':
     'nest, nested sequence, group, combine, precompose, pre-comp, merge, join clips, one clip',
   'cmd:take-apart': 'unnest, ungroup, break apart, decompose',

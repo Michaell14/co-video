@@ -15,6 +15,28 @@
 .form[inert] {
   opacity: 0.7;
 }
+/* One caption is selected: whether what stands below is for all captions of its track. */
+.insp__all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-3);
+  color: var(--fg-1);
+  font-size: var(--text-sm);
+}
+.insp__all > .icon-btn {
+  margin-left: auto;
+}
+/* Beside the name of a section that is for all of them. */
+.insp__of {
+  margin-left: 6px;
+  color: var(--fg-3);
+  font-weight: 400;
+}
 /* Holds the rows of a section together for the code, and is not there for the layout. */
 .insp__whole {
   display: contents;

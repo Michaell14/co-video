@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { poseAt, splitClips } from '@tandem/core';
+import { arrangementOf, poseAt, splitClips } from '@tandem/core';
 import { LOCKED_TRACK } from '../src/state/commands';
 import { accessNotice } from '../src/state/access';
 import {
   arrangeIn,
-  canArrange,
+  changePlacesIn,
   nextZoom,
   slowMovesIn,
+  stillIn,
   zoomBackIn,
   zoomTarget,
   zoomToIn,
@@ -117,12 +118,37 @@ describe('slow moves', () => {
       '2 pictures move slowly now. The moves that 2 of them had are gone.',
     );
     expect(slowMovesIn(s, ['kept'], 'in').said).toBe(LOCKED);
+    // Of several it is said how large the largest of them is shown.
+    const large = film();
+    large.store.commit([{ op: 'updateClip', id: 'two', patch: { scaleX: 3, scaleY: 3 } }]);
+    expect(slowMovesIn(large, ['one', 'two'], 'left').said).toMatch(
+      /^2 pictures move slowly now\. Shown up to \d(\.\d)? times their size, they can look soft\.$/,
+    );
     s.store.commit([{ op: 'updateClip', id: 'two', patch: { duration: 1 } }]);
     expect(slowMovesIn(s, ['one', 'two'], 'in').said).toBe(
       'The picture moves slowly now. The move it had is gone. 1 is too short and stays as it is.',
     );
     expect(slowMovesIn(s, ['two'], 'in').said).toBe('These clips are too short for a slow move.');
     expect(slowMovesIn(s, ['title'], 'in').said).toBe('Choose a video or a picture first.');
+  });
+});
+
+describe('standing still again', () => {
+  it('ends slow moves and zooms, in one step', () => {
+    const s = film();
+    slowMovesIn(s, ['one'], 'in');
+    zoomToIn(s, 'two', 120, LEFT);
+    const steps = s.steps;
+    expect(stillIn(s, ['one', 'two', 'kept'])).toEqual({
+      done: true,
+      ids: ['one', 'two'],
+      said: '2 pictures stand still again. 1 more is on a locked track and stays as it is.',
+    });
+    expect(s.steps).toBe(steps + 1);
+    expect([s.p.clips.one.keyframes, s.p.clips.two.keyframes]).toEqual([{}, {}]);
+    expect(stillIn(s, ['one']).said).toBe('Nothing moves here.');
+    expect(stillIn(s, ['kept']).said).toBe(LOCKED);
+    expect(stillIn(film('viewer'), ['one']).said).toBe(accessNotice('viewer'));
   });
 });
 
@@ -167,9 +193,35 @@ describe('several clips on one screen', () => {
     );
   });
 
-  it('is offered where there is a picture that can be moved', () => {
-    const { p } = film();
-    expect(canArrange(p, ['title', 'one'])).toBe(true);
-    for (const id of ['title', 'sound', 'kept', 'gone']) expect(canArrange(p, [id])).toBe(false);
+  it('change places in one step, side by side as in a corner', () => {
+    const s = film();
+    expect(changePlacesIn(s, ['one', 'two']).said).toBe('Arrange them on one screen first.');
+    const of = (): string[] => ['one', 'two'].map((id) => arrangementOf(s.p, [id])?.how ?? 'part');
+    const x = (): number[] => ['one', 'two'].map((id) => s.p.clips[id].x);
+    arrangeIn(s, ['one', 'two'], 'beside');
+    expect(x()).toEqual([-0.25, 0.25]);
+    const steps = s.steps;
+    expect(changePlacesIn(s, ['one', 'two', 'sound'])).toEqual({
+      done: true,
+      ids: ['one', 'two'],
+      said: 'They have changed places.',
+    });
+    expect(x()).toEqual([0.25, -0.25]);
+    changePlacesIn(s, ['one', 'two']);
+    expect(x()).toEqual([-0.25, 0.25]);
+
+    arrangeIn(s, ['one', 'two'], 'corner', { corner: 'top-left' });
+    // Side by side they were cut to their halves: the large one stays what it was.
+    arrangeIn(s, ['one'], 'whole');
+    expect(of()).toEqual(['whole', 'corner']);
+    slowMovesIn(s, ['one'], 'in');
+    expect(changePlacesIn(s, ['one', 'two']).said).toBe(
+      'They have changed places. Moves that would lead a picture out of its place are gone.',
+    );
+    expect(of()).toEqual(['corner', 'whole']);
+    expect(arrangementOf(s.p, ['one', 'two'])).toMatchObject({ how: 'corner', corner: 'top-left' });
+    expect(s.steps).toBe(steps + 6);
+    s.store.undo();
+    expect(of()).toEqual(['whole', 'corner']);
   });
 });

@@ -208,14 +208,22 @@ test('what the row under the picture gives up is in its menu, and does the same 
   await expect(row.locator('.transport__dur')).toBeVisible();
 
   await size(page, 640, 700);
-  expect(await stage(page, '.transport')).toBeGreaterThanOrEqual(5);
-  for (const name of ['Go to start', 'Go to end', 'Loop playback', 'Mute', 'Preview quality', 'Viewer zoom'])
+  expect(await stage(page, '.transport')).toBeGreaterThanOrEqual(7);
+  for (const name of [
+    'Go to start',
+    'Go to end',
+    'Loop playback',
+    'Mute',
+    'Preview quality',
+    'Viewer zoom',
+    'Zoom',
+  ])
     await expect(button(name), name).toBeHidden();
   // The film is as long as it was, and the timecode says so now.
   await row.locator('.tc').hover();
   await expect(page.getByRole('tooltip')).toHaveText(/The film is 00:00:12:00 long\.$/);
 
-  const choose = async (name: string, into?: string) => {
+  const choose = async (name: string | RegExp, into?: string) => {
     await more.click();
     if (into) await submenu(page, into);
     await menuEntry(page, name).click();
@@ -238,8 +246,11 @@ test('what the row under the picture gives up is in its menu, and does the same 
   await page.keyboard.press('Escape');
   await choose('Half', 'Preview quality');
   expect(await player('quality')).toBe(0.5);
-  await choose('50%', 'Zoom');
+  await choose('50%', 'Viewer zoom');
   expect(await tandem(page, (t) => t.ui.getState().viewerZoom)).toBe(0.5);
+  await choose(/^Zoom$/);
+  await expect(page.getByRole('slider', { name: 'Place to zoom in on' })).toBeFocused();
+  await page.keyboard.press('Escape');
   await choose('Rule of thirds', 'Show over the picture');
   expect(await tandem(page, (t) => t.ui.getState().showGrid)).toBe(true);
 

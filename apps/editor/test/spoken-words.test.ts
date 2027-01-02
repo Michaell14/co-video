@@ -6,6 +6,7 @@ import {
   joinCaptionsIn,
   lightsUp,
   sharedWords,
+  groundOf,
   showWordsIn,
   splitCaptionIn,
   timeWordsIn,
@@ -78,6 +79,20 @@ describe('words that are shown as they are spoken', () => {
     showWordsIn(s, ['one'], { style: 'box' });
     expect(s.p.clips.one.text!.spoken).toEqual({ style: 'box', color: '#00ff88' });
     expect(wordColor('light', '#ffdd00')).not.toBe('#ffd60a');
+  });
+
+  it('are shown in a sample on what the letters can be read on', () => {
+    const box = (color: string, opacity = 0.8) => ({ ...DEFAULT_TEXT.bg, enabled: true, color, opacity });
+    const on = (more: Partial<TextProps>): string => groundOf({ ...DEFAULT_TEXT, ...more });
+    const [dark, light] = [on({ color: '#ffffff' }), on({ color: '#111111' })];
+    expect(dark).not.toBe(light);
+    // The box of the title says more, unless the letters go under in it or it is hardly there.
+    expect(on({ color: '#ffffff', bg: box('#aa0000') })).toBe('#aa0000');
+    expect(on({ color: '#ffffff', bg: box('#aa0000', 0.2) })).toBe(dark);
+    expect(on({ color: '#111111', bg: box('#000000') })).toBe(light);
+    // Letters that run from one colour into another are read as they begin.
+    const gradient = { enabled: true, from: '#000000', to: '#ffffff', angle: 0 };
+    expect(on({ color: '#ffffff', gradient })).toBe(light);
   });
 
   it('are timed by whoever knows better, for as many words as there are', () => {

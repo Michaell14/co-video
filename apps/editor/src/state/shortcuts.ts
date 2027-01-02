@@ -10,6 +10,7 @@ import { cmd } from './commands';
 import { holdKey } from './held';
 import { eventKeys } from './keys';
 import { MAKE_COMMANDS } from './makeCommands';
+import { SEE_COMMANDS } from './seeCommands';
 import { seenRate } from './seen';
 import { useUI } from './ui';
 
@@ -234,6 +235,24 @@ const SOUND_COMMANDS: Command[] = [
  * "faster" means the clip first.
  */
 const ROW_COMMANDS: Command[] = [
+  {
+    id: 'edit-letters',
+    title: 'Change the font, size and colour of titles',
+    group: 'Picture',
+    run: () => cmd.showRow('font'),
+  },
+  {
+    id: 'captions-list',
+    title: 'Show all captions as a list',
+    group: 'View',
+    run: () => cmd.showCaptions(),
+  },
+  {
+    id: 'edit-words',
+    title: 'Show the words as they are spoken',
+    group: 'Picture',
+    run: () => cmd.showRow('words'),
+  },
   {
     id: 'edit-size',
     title: 'Change the size of the selected clips',
@@ -461,6 +480,12 @@ export const COMMANDS: Command[] = [
     run: () => cmd.pasteAttributes(['effects', 'keyframes']),
   },
   {
+    id: 'paste-text',
+    title: 'Paste attributes: title style only',
+    group: 'Edit',
+    run: () => cmd.pasteAttributes(['text']),
+  },
+  {
     id: 'paste-transform',
     title: 'Paste attributes: transform only',
     group: 'Edit',
@@ -561,6 +586,7 @@ export const COMMANDS: Command[] = [
   },
   { id: 'keep-pitch', title: 'Keep pitch: on or off', group: 'Edit', run: () => cmd.setKeepPitch() },
 
+  ...SEE_COMMANDS,
   ...ROW_COMMANDS,
 
   // Timeline

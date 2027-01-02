@@ -4,7 +4,7 @@
  * only when what it selected has changed.
  */
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
-import type { Clip, ID, Project } from '@tandem/core';
+import type { Clip, ID, Project, Track } from '@tandem/core';
 import { usePlayer, useSession } from '../../session/hooks';
 import { useUI } from '../../state/ui';
 
@@ -37,17 +37,34 @@ export function useLiveSelect<T>(select: (p: Project) => T): T {
   );
 }
 
-/** The clips with these ids that exist, as one array that stays the same while none of them changes. */
-export function useLiveClips(ids: readonly ID[]): Clip[] {
-  const last = useRef<Clip[]>([]);
+/**
+ * What `select` works out of the project, as one object that stays the same while it says the same. For
+ * something small: it is compared by what is written in it.
+ */
+export function useLiveFact<T>(select: (p: Project) => T): T {
+  const last = useRef<{ says: string; fact: T } | null>(null);
   return useLiveSelect((p) => {
-    const found: Clip[] = [];
-    for (const id of ids) if (p.clips[id]) found.push(p.clips[id]);
+    const fact = select(p);
+    const says = JSON.stringify(fact);
+    if (last.current?.says !== says) last.current = { says, fact };
+    return last.current.fact;
+  });
+}
+
+/** The clips or tracks that `select` finds, as one array that stays the same while none of them changes. */
+export function useLiveList<T extends Clip | Track>(select: (p: Project) => T[]): T[] {
+  const last = useRef<T[]>([]);
+  return useLiveSelect((p) => {
+    const found = select(p);
     const same = found.length === last.current.length && found.every((c, i) => c === last.current[i]);
     if (!same) last.current = found;
     return last.current;
   });
 }
+
+/** The clips with these ids that exist, as one array that stays the same while none of them changes. */
+export const useLiveClips = (ids: readonly ID[]): Clip[] =>
+  useLiveList((p) => ids.map((id) => p.clips[id]).filter(Boolean));
 
 /**
  * Re-render as the playhead moves, at most `hz` times a second while it plays, for as long as

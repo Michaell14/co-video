@@ -18,9 +18,12 @@ import {
   type EffectInstance,
   type Keyframe,
   type Project,
+  type TextProps,
 } from '@tandem/core';
+import { regrow } from '@tandem/engine';
 import { listed } from '../ui/listed';
-import { ATTRIBUTE_PARTS, type AttributeClipboard, type AttributePart } from './ui';
+import { frameOf } from './shape';
+import { ATTRIBUTE_PARTS, type AttributeClipboard, type AttributePart, type TextStyle } from './ui';
 
 type Keyframes = Record<string, Keyframe[]>;
 
@@ -46,6 +49,27 @@ const isFxPath = (path: string): boolean => path.startsWith('fx:') && !isLookPat
 
 /** Whether the clip shows a file of its own that can be fitted into the frame in one way or another. */
 const isFitted = (c: Clip): boolean => (c.type === 'video' || c.type === 'image') && !isCompound(c);
+
+function styleOf({ content: _, words: __, fitted: ___, ...style }: TextProps): TextStyle {
+  return style;
+}
+
+/**
+ * The title `clip` with the style of another one, whose times are of a project with `k` times as few
+ * frames in a second. A title grows on both sides of its middle or up from its lower edge: where the
+ * style brings the other way of the two, the clip is moved, so that it is seen where it was.
+ */
+function styled(p: Project, clip: Clip, style: TextStyle, k: number): Partial<Clip> {
+  const { text } = clip;
+  if (!text) return {};
+  const { grow, ...rest } = style;
+  const coming = <T extends { duration: number }>(anim: T): T => ({
+    ...anim,
+    duration: Math.max(1, Math.min(clip.duration, Math.round(anim.duration * k))),
+  });
+  const next = { ...text, ...rest, animIn: coming(rest.animIn), animOut: coming(rest.animOut) };
+  return { text: next, ...regrow({ ...clip, text: next }, grow, frameOf(p)) };
+}
 
 const pathsOf = (keyframes: Keyframes, wanted: (path: string) => boolean): Keyframes =>
   Object.fromEntries(Object.entries(keyframes).filter(([path, keys]) => keys.length > 0 && wanted(path)));
@@ -89,6 +113,7 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
           },
           fit: isFitted(picture) ? picture.fit : null,
           mask: picture.mask,
+          text: picture.text ? styleOf(picture.text) : null,
           keyframes: pathsOf(
             picture.keyframes,
             (path) => isFxPath(path) || isLookPath(path) || isMaskPath(path) || oneOf(TRANSFORM_PATHS)(path),
@@ -111,19 +136,22 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
 /** The parts of attributes that a copy holds something for, in the order they are listed. */
 function partsIn(a: AttributeClipboard): AttributePart[] {
   const moves = { ...a.look?.keyframes, ...a.sound?.keyframes };
-  return ATTRIBUTE_PARTS.filter((part) =>
-    part === 'keyframes' ? Object.keys(moves).length > 0 : part === 'sound' ? !!a.sound : !!a.look,
-  );
+  return ATTRIBUTE_PARTS.filter((part) => {
+    if (part === 'keyframes') return Object.keys(moves).length > 0;
+    if (part === 'sound') return !!a.sound;
+    return part === 'text' ? !!a.look?.text : !!a.look;
+  });
 }
 
-/** Those of them that go onto clips of the kinds given: for each clip, whether it is a sound. */
-export function partsFor(a: AttributeClipboard, sounds: readonly boolean[]): AttributePart[] {
-  const onto = {
+/** Those of them that go onto clips of the kinds given. */
+export function partsFor(a: AttributeClipboard, kinds: readonly Clip['type'][]): AttributePart[] {
+  const text = kinds.includes('text') ? a.look?.text : null;
+  const seen = kinds.some((kind) => kind !== 'audio');
+  return partsIn({
     ...a,
-    look: sounds.includes(false) ? a.look : null,
-    sound: sounds.includes(true) ? a.sound : null,
-  };
-  return partsIn(onto);
+    look: seen && a.look ? { ...a.look, text: text ?? null } : null,
+    sound: kinds.includes('audio') ? a.sound : null,
+  });
 }
 
 export interface PastedAttributes {
@@ -159,6 +187,7 @@ export function attributePatch(
 
   const patch: Partial<Clip> = {};
   const moves: Keyframes = {};
+  let had = clip.keyframes;
   /** Take over what moves of the source, under the names that `paths` gives it here, or hold it still. */
   const carry = (moving: Keyframes, still: (path: string, value: number) => void): void => {
     for (const [path, keys] of Object.entries(scaleKeyframes(moving, k))) {
@@ -229,6 +258,12 @@ export function attributePatch(
       });
       replaced.push((path) => isFxPath(path) && !hidden.some((e) => path.startsWith(`fx:${e.id}:`)));
     }
+    if (wants('text') && look.text && clip.text) {
+      const { keyframes, ...rest } = styled(p, clip, look.text, k);
+      Object.assign(patch, rest);
+      // Where it stands may have its keyframes, which were moved with it.
+      if (keyframes) patch.keyframes = had = keyframes;
+    }
     if (wants('transform')) {
       Object.assign(patch, look.transform);
       if (look.fit && isFitted(clip)) patch.fit = look.fit;
@@ -247,13 +282,14 @@ export function attributePatch(
   }
   if (!Object.keys(patch).length) return null;
 
-  const gone = Object.keys(pathsOf(clip.keyframes, (path) => replaced.some((is) => is(path))));
+  const gone = Object.keys(pathsOf(had, (path) => replaced.some((is) => is(path))));
   if (gone.length || Object.keys(moves).length) {
-    patch.keyframes = { ...pathsOf(clip.keyframes, (path) => !gone.includes(path)), ...moves };
+    patch.keyframes = { ...pathsOf(had, (path) => !gone.includes(path)), ...moves };
   }
   return {
     patch,
-    parts: ATTRIBUTE_PARTS.filter((part) => changes(clip, patch, moves, gone, part)),
+    // What moves only so that a title stays where it is seen is no pasted transform.
+    parts: ATTRIBUTE_PARTS.filter((part) => wants(part) && changes(clip, patch, moves, gone, part)),
     stilled: gone.some((path) => (isFxPath(path) ? !Object.keys(moves).some(isFxPath) : !moves[path])),
   };
 }
@@ -287,6 +323,8 @@ function changes(
           (stopped(isFxPath) && !Object.keys(moves).some(isFxPath)))
       );
     }
+    case 'text':
+      return others(['text']);
     case 'transform':
       return (
         stopped(oneOf(TRANSFORM_PATHS)) ||
@@ -303,7 +341,8 @@ function changes(
 
 /** Some parts in words, such as "Grade, transform and keyframes". */
 export function partsInWords(parts: readonly AttributePart[]): string {
-  const list = listed(ATTRIBUTE_PARTS.filter((part) => parts.includes(part)));
+  const named = (part: AttributePart): string => (part === 'text' ? 'text style' : part);
+  const list = listed(ATTRIBUTE_PARTS.filter((part) => parts.includes(part)).map(named));
   return list.charAt(0).toUpperCase() + list.slice(1);
 }
 

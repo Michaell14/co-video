@@ -191,7 +191,7 @@ test('every menu stands whole in a small window, and so does every one it leads 
   await lookThrough(page, 'keyframe');
 
   // These have their buttons in a wide viewer.
-  await page.setViewportSize({ width: 1440, height: 600 });
+  await page.setViewportSize({ width: 1680, height: 600 });
   // In the first two one of several is chosen, and is told as the one that is. What is on or off is a tick.
   for (const [name, choices] of [
     ['Preview quality', 4],
@@ -232,7 +232,7 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
     'Delete',
     'Ripple delete',
     'Speed',
-    'Fit',
+    'Picture',
     'Sound',
     'Add default transition',
     'Make compound clip',
@@ -267,9 +267,24 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
   await expect(menuEntry(page, 'Enabled')).toHaveAttribute('aria-checked', 'false');
   await close(page);
 
-  // The way it fits, and its name in the list of colours.
+  // The way it fits and what else is done to the picture, and its name in the list of colours.
   await menuOf(page, 'film');
-  await expect((await submenu(page, 'Fit')).getByRole('menuitemradio', { checked: true })).toHaveText(
+  expect(await labels(await submenu(page, 'Picture'))).toEqual([
+    'Fit inside frame',
+    'Fill frame (crop)',
+    'Fit on a blurred copy',
+    'Stretch to frame',
+    'Original size',
+    'Zoom in…',
+    'Zoom back',
+    'Slow move…',
+    'Mask…',
+    'In the corner',
+    'Whole again',
+  ]);
+  await close(page);
+  await menuOf(page, 'film');
+  await expect((await submenu(page, 'Picture')).getByRole('menuitemradio', { checked: true })).toHaveText(
     'Fit inside frame',
   );
   await menuEntry(page, 'Stretch to frame').click();
@@ -380,9 +395,9 @@ test('a submenu opens under a pointer that rests, and stays while the pointer is
 
   // Going down the menu itself is not going there: the next entry's own takes its place.
   await page.mouse.move(from.x, from.y);
-  const next = await middle(page.getByRole('menuitem', { name: 'Fit', exact: true }));
+  const next = await middle(page.getByRole('menuitem', { name: 'Picture', exact: true }));
   await page.mouse.move(next.x, next.y, { steps: 3 });
-  await expect(page.getByRole('menu', { name: 'Fit', exact: true })).toBeVisible();
+  await expect(page.getByRole('menu', { name: 'Picture', exact: true })).toBeVisible();
   await expect(speed).toHaveCount(0);
   const plain = await middle(page.getByRole('menuitem', { name: /^Cut/ }));
   await page.mouse.move(plain.x, plain.y, { steps: 3 });

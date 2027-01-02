@@ -175,6 +175,10 @@
     color: var(--accent-hover);
   }
 }
+/* On for some of the things it stands for: neither on nor off, and marked so. */
+.icon-btn[aria-pressed='mixed'] {
+  background: linear-gradient(var(--fg-3), var(--fg-3)) bottom / 60% 2px no-repeat var(--bg-3);
+}
 .icon-btn--sm {
   width: 22px;
   height: 22px;
@@ -554,6 +558,10 @@
   transform: translateX(12px);
   background: var(--accent-ink);
 }
+/* On for some of the things it stands for: the thumb is on neither side. */
+.switch[data-mixed]::after {
+  transform: translateX(6px);
+}
 /* Pressed, the thumb leans towards the side it is about to go to. */
 .switch:active::after {
   width: 15px;
@@ -640,6 +648,10 @@
 }
 .swatch:hover {
   transform: scale(1.06);
+}
+/* It stands for several things of different colours: it has none of them. */
+.swatch[data-mixed] {
+  background: repeating-linear-gradient(135deg, var(--bg-6) 0 4px, var(--bg-3) 4px 8px);
 }
 /* The colour input fills the swatch unseen, so the swatch shows the focus for it. */
 .swatch:has(input:focus-visible) {

@@ -123,7 +123,48 @@ is shown begins. `Backspace` takes one back, `Enter` puts the captions there, an
 were. On a phone there are buttons for that.
 
 If somebody has given you a file that ends in `.srt` or `.vtt`, press **From a file…** instead. It has the times
-in it already.
+in it already. You can also drop it into the window.
+
+### When your film has captions
+
+**Read and correct them.** The tab **Captions**, on the right beside the inspector, has all of them as a list.
+Click into a line and type. `Enter` goes to the next line. `Ctrl+Enter` makes two captions of one, where the
+cursor stands, and `Backspace` at the start of a line joins it to the one before. On a Mac it is `⌘` instead of
+`Ctrl`.
+
+**Make them look the way you like.** Click one of them. On the right, under “Text”, the switch **All
+captions** is on. Choose a font, a size or a colour there, and all of them change. Under “Text style” you find
+the outline, the shadow and the box. To move them up or down, drag one in the picture: the others go along.
+Turn the switch off when only this one is to be different.
+
+**Let the words light up.** Under “Text”, the row **Words** has four samples. In **Light up** the word that is
+being said has another colour, in **Boxed** it stands in a box, and in **One by one** each word comes when it
+is said. In captions made from your text the words go by the voice, roughly. In others the time of a word is
+worked out from its length, so in a long caption it can drift.
+
+**Take the look of a title you have.** Right-click the title and choose **Attributes**, **Copy attributes**.
+Then right-click a caption and choose **Attributes**, **Text style only**. The words stay. The notice that
+comes offers to do the same to all captions.
+
+### When the picture should move
+
+**Zoom in on a detail.** Put the playhead where it is to begin and press **Zoom**, under the picture. A frame
+appears. Drag it onto what you want to see larger, pull a corner to make it smaller or larger, and press
+**Zoom here**. The film plays the way there once. Go to where it is to end and press the same button, which
+says **Zoom back** now. Far in, a picture gets soft: the frame says when.
+
+**Bring photos to life.** Click a photo or a video. On the right, open **Arrange & Move** and press **Zoom in**
+under “Slow move”. It comes closer for as long as it is seen. Select several photos first (hold
+<kbd>Shift</kbd>) and they take turns: one comes closer, the next one goes away. **Still** ends it.
+
+**Two films on one screen.** Select both, one after the other or one above the other, and press **Side by
+side**, **Top to bottom** or **In the corner** under “Arrange”. For the corner there are four to choose from,
+and **Change places** makes the small one the large one. Up to four fit on one screen. **Whole** ends it.
+
+**Show only a part of the picture.** Click the clip. On the right, open **Mask** and press **Ellipse** or
+**Rectangle**. Drag the shape in the picture to where it belongs, and pull its corners. “Feather” makes the
+edge soft, “Invert” shows all but the part. For a mask that moves, press the small diamond beside “Centre X”
+and “Centre Y”, go on in the film and drag the mask to its next place.
 
 ### Where the rest is
 

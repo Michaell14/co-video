@@ -225,6 +225,8 @@ test.describe('timeline', () => {
     const volume = () => page.evaluate(() => (window as any).tandem.session.player.getState().volume);
     const apart = (a: { x: number; width: number }, b: { x: number; width: number }) =>
       a.x >= b.x + b.width || b.x >= a.x + a.width;
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await expect.poll(async () => (await page.locator('.viewer').boundingBox())?.width).toBeGreaterThan(960);
     const rest = (await button.boundingBox())!;
     await button.hover();
     await expect.poll(async () => (await slider.boundingBox())?.width).toBe(72);
@@ -236,8 +238,26 @@ test.describe('timeline', () => {
     expect(apart(open, (await loop.boundingBox())!)).toBe(true);
     await page.mouse.move(5, 5);
 
-    // In a narrower viewer the bar has no room for that. The slider opens above the button, clear
-    // of the bar and of the button's tip, which goes below.
+    // Without Zoom, which only the workspace Edit has, there is room for it in a narrower one as well.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const beside = page.locator('.vol[data-place="beside"]');
+    await expect(beside).toHaveCount(0);
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'audio' }));
+    await expect.poll(async () => (await page.locator('.viewer').boundingBox())?.width).toBeGreaterThan(760);
+    await expect(beside).toHaveCount(1);
+    await page.evaluate(() => (window as any).tandem.ui.getState().set({ workspace: 'edit' }));
+    // It opens above the button here, which stays where it is.
+    await expect(beside).toHaveCount(0);
+    // The panels of this workspace slide into their places first.
+    const x = async () => (await button.boundingBox())!.x;
+    await expect.poll(async () => (await x()) - (await page.waitForTimeout(120).then(x))).toBe(0);
+    const middle = (await button.boundingBox())!;
+    await button.hover();
+    await expect(slider).toBeVisible();
+    expect((await button.boundingBox())!.x).toBe(middle.x);
+    await page.mouse.move(5, 5);
+
+    // In a narrower viewer still the slider is clear of the bar and of the button's tip, which goes below.
     await page.setViewportSize({ width: 1366, height: 768 });
     await expect.poll(async () => (await page.locator('.viewer').boundingBox())?.width).toBeLessThan(760);
     await expect(slider).toBeHidden();

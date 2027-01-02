@@ -23,24 +23,36 @@ import {
   type RampShape,
 } from '@tandem/core';
 import { currentSession } from '../../session/hooks';
+import { ARRANGED_NAMES, picturesNow, waysFor, whyNotNow } from '../../state/arranging';
 import { partsInWords } from '../../state/attributes';
 import { isSong } from '../../state/beats';
 import { beatEntry, cutEntries, markEntry, mayCutToBeat, whyNoCutToBeat } from '../../state/beatCommands';
 import { isCaption, whyNoCheck } from '../../state/captionCommands';
 import { clearVoiceAt } from '../../state/clearVoice';
-import { cmd, LOCKED_TRACK } from '../../state/commands';
+import { cmd, frame, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
 import { driftOf } from '../../state/inSync';
 import { mayLineUp, soundsOf, whyNoLineUp, whyNoPauses } from '../../state/hearCommands';
 import { canLineUp } from '../../state/lineUpSound';
 import { commit } from '../../state/props';
+import { arrangeSelected, startZoom, zoomBack } from '../../state/seeCommands';
 import { onlyCompound } from '../../state/sequences';
 import { FIT_NAMES } from '../../state/shape';
 import { shortcutOf } from '../../state/shortcuts';
 import { lockedNotice } from '../../state/textCaptions';
 import { ATTRIBUTE_PARTS, useUI } from '../../state/ui';
-import { ATTRIBUTES_FIRST, NO_GAP, NOTHING_COPIED, TOUCHES_NO_SOUND, TWO_CLIPS_FIRST } from '../../state/why';
+import {
+  ATTRIBUTES_FIRST,
+  NO_GAP,
+  NOTHING_COPIED,
+  TITLE_FIRST,
+  TOUCHES_NO_SOUND,
+  TWO_CLIPS_FIRST,
+} from '../../state/why';
+import { isAt, NOT_ON_THIS, NOT_ZOOMED } from '../../state/zoomFrame';
+import { nextZoom } from '../../state/zooms';
+import { wordEntries } from './captionMenu';
 import type { MenuEntry } from '../../ui/core';
 import { editEntry } from './access';
 import type { Lane } from './layout';
@@ -93,6 +105,12 @@ function attributes(c: Clip, edit: Edit): MenuEntry[] {
       onSelect: cmd.chooseAttributes,
     }),
     'separator',
+    c.type === 'text' &&
+      edit({
+        label: 'Text style only',
+        off: !copied?.look?.text && TITLE_FIRST,
+        onSelect: () => cmd.pasteAttributes(['text']),
+      }),
     edit({ label: 'Grade only', off: look, onSelect: () => cmd.pasteAttributes(['grade']) }),
     edit({ label: 'Look only', off: look, onSelect: () => cmd.pasteAttributes(['look', 'keyframes']) }),
     edit({
@@ -165,13 +183,43 @@ function speed(c: Clip): MenuEntry[] {
   ];
 }
 
-const fit = (c: Clip): MenuEntry[] =>
-  FIT_NAMES.map(({ value, label }) => ({
-    label,
-    radio: true,
-    checked: c.fit === value,
-    onSelect: () => cmd.fitSelected(value),
-  }));
+/**
+ * How the picture lies in the film: how it fits, and what is done to it from there. What comes in later
+ * about the picture of a clip goes in here.
+ */
+function pictureIn(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
+  // It is about this clip, and about the frame that is on show.
+  const at = frame();
+  const elsewhere = !isAt(c, at) && NOT_ON_THIS;
+  const locked = p.tracks[c.trackId]?.locked && LOCKED_TRACK;
+  // Several are arranged together, and the rest is about the one that was asked.
+  const pictures = picturesNow(p, [...new Set([c.id, ...selection])], at);
+  return [
+    { heading: 'Fit' },
+    ...FIT_NAMES.map(({ value, label }) => ({
+      label,
+      radio: true,
+      checked: c.fit === value,
+      onSelect: () => cmd.fitSelected(value),
+    })),
+    'separator',
+    { label: 'Zoom in…', wide: true, off: locked || elsewhere, onSelect: () => startZoom(c.id) },
+    {
+      label: 'Zoom back',
+      off: locked || elsewhere || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
+      onSelect: () => zoomBack(c.id),
+    },
+    { label: 'Slow move…', onSelect: () => cmd.showRow('slow') },
+    { label: 'Mask…', onSelect: () => cmd.showRow('mask') },
+    'separator',
+    { heading: 'Arrange' },
+    ...waysFor(pictures.ids.length).map((how) => ({
+      label: ARRANGED_NAMES[how],
+      off: whyNotNow(p, pictures, how),
+      onSelect: () => arrangeSelected(how),
+    })),
+  ];
+}
 
 /**
  * What is done to a sound, also from the picture it is linked to: what goes by what is said in it, how
@@ -311,13 +359,15 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     // Going in changes nothing, so anyone can.
     compound && { label: 'Open', keys: 'enter', onSelect: () => cmd.openCompound(compound.id) },
     c.type === 'text' && edit({ label: 'Edit text', keys: 'enter', onSelect: () => cmd.editText(c.id) }),
+    c.type === 'text' && edit({ label: 'Words', items: () => wordEntries(p, c, selection) }),
     timed &&
       (!bound || c.speed !== 1 || !!c.ramp || c.reverse) &&
       edit({ label: 'Speed', items: () => speed(c) }),
-    // What a compound clip shows has the size of the frame: it fits in every way there is.
+    // What a compound clip shows has the size of the frame: it fits in every way there is. What else
+    // there is for its picture stands in the inspector, as its menu has no row to spare.
     (c.type === 'video' || c.type === 'image') &&
       !isCompound(c) &&
-      edit({ label: 'Fit', items: () => fit(c) }),
+      edit({ label: 'Picture', items: () => pictureIn(p, c, selection) }),
     (soundsOf(p, [c.id]).length > 0 || lines) &&
       edit({ label: 'Sound', items: () => sound(p, c, selection, edit) }),
     picture &&

@@ -142,6 +142,7 @@ import { toast } from '../ui/core';
 import { listed } from '../ui/listed';
 import { spendKeys } from '../ui/layers';
 import { mayEdit, refusalNotice, refuseEdit } from './access';
+import { captionsBeside } from './allCaptions';
 import {
   CAPTION_TRACK,
   captionClips,
@@ -216,6 +217,7 @@ import {
   type Retime,
 } from './timing';
 import { keepStretches, stretchesOf } from './stretches';
+import { TITLE_FIRST } from './why';
 import {
   beginsPicture,
   placedNotice,
@@ -611,6 +613,7 @@ const MAKE_ROOM = 'Trim the clips at the cut to make room for it.';
 const COPY_FIRST = 'Copy the attributes of a clip first.';
 const ONTO_WHICH = 'Select the clips to paste the attributes onto.';
 const WRONG_KIND = 'Nothing was pasted: what was copied does not go onto this kind of clip.';
+const ONTO_TITLES = 'Select titles or captions to paste the text style onto.';
 
 /**
  * Move the edge of the selection that is nearest the playhead, by `delta` frames or to the
@@ -2856,6 +2859,8 @@ export const cmd = {
       const changed = pasted.filter((r) => r.parts.length);
       if (!changed.length) {
         if (pasted.length) toast('Nothing was pasted: the clips have all of it already.', 'info');
+        else if (parts.length === 1 && parts[0] === 'text')
+          toast(a.look?.text ? ONTO_TITLES : TITLE_FIRST, 'info');
         else if (clips.some((c) => attributePatch(p, c, a, ATTRIBUTE_PARTS)))
           // It is the choice that leaves nothing, and it may have been made some time ago.
           toast(`Nothing was pasted: all that is chosen is ${partsInWords(parts).toLowerCase()}.`, 'info', {
@@ -2866,7 +2871,16 @@ export const cmd = {
         return;
       }
       s.store.commit(changed.map(({ id, patch }): Edit => ({ op: 'updateClip', id, patch })));
-      sayDone(s, pastedNotice(changed), 'info');
+      // One caption has it, and all beside it are likely to be meant as well.
+      const [{ id, parts: did }] = changed;
+      const beside = changed.length === 1 && did.includes('text') ? captionsBeside(p, id) : [];
+      const label = `All ${beside.length} captions`;
+      sayDone(
+        s,
+        pastedNotice(changed),
+        'info',
+        beside.length ? { label, run: () => cmd.pasteAttributes(parts, beside) } : undefined,
+      );
     });
   },
   /** Choose which of the copied attributes to paste. The choice holds for the next time (see `pasteParts`). */
@@ -2880,7 +2894,7 @@ export const cmd = {
       else if (
         !partsFor(
           a,
-          wanted.map((id) => p.clips[id].type === 'audio'),
+          wanted.map((id) => p.clips[id].type),
         ).length
       )
         toast(WRONG_KIND, 'info');

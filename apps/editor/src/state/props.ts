@@ -72,7 +72,7 @@ let lockWarned = 0;
  * The clips among `ids` a control may write to. A lock protects a track from every control, also
  * from a panel that shows a clip without it being selected; when nothing is left, that is said.
  */
-function writable(p: Project, ids: ID[]): ID[] {
+function writable(p: Project, ids: readonly ID[]): ID[] {
   const free = unlocked(p, ids);
   if (!free.length && ids.some((id) => p.clips[id]) && performance.now() - lockWarned > 4000) {
     lockWarned = performance.now();
@@ -101,7 +101,7 @@ export function setClipValues(ids: ID[], values: Record<string, number>, merge =
 
 /** Patch arbitrary clip fields, as one undo step however many clips it touches. */
 export function patchClips(
-  ids: ID[],
+  ids: readonly ID[],
   patch: Partial<Clip> | ((c: Clip) => Partial<Clip>),
   merge = false,
 ): void {

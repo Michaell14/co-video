@@ -48,6 +48,16 @@ const REST: ShortcutSection[] = [
       ['End the typing', 'escape', 'mod+enter'],
     ]),
   },
+  {
+    title: 'List of captions',
+    rows: byKeys([
+      ['Go to the next line', 'enter'],
+      ['Split the caption at the cursor', 'mod+enter'],
+      ['Join it to the one before, at its start', 'backspace'],
+      ['Break the line in it', 'shift+enter'],
+      ['Leave the list', 'escape'],
+    ]),
+  },
   { title: 'Compound clips', rows: byKeys([['Open the selected compound clip', 'enter']]) },
   {
     title: 'Mouse',

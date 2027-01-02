@@ -124,6 +124,12 @@ one: `movesOf` reads the moves off the keyframes, and what somebody changes by h
   above `SOFT` the editor can say so.
 - `arrange` puts clips in a corner, side by side, one above the other or in four, on the tracks that
   takes. Clips that are not seen together start together. A crop that somebody made is kept.
+- A slow move of a picture that fills a place beside others (`placeFilled`) goes on behind that place: it is
+  planned as in a film no larger than the place, and its crop has keyframes that hold the edges where they
+  are (`holdingPlace`). `standStill` takes those off with the move.
+- What is chosen in the section “Arrange & Move” is read off the clips as well: `arrangementOf` compares
+  how each lies with where `arrange` would put it, and `slowMoveAmong` tells a slow move by its two linear
+  keyframes. So it is right after an undo, after somebody else's work, and for what was set by hand.
 
 In the editor `state/zooms.ts` is what a screen calls for these, `state/hiding.ts` for hidden areas and
 `state/spokenWords.ts` for words as they are spoken. Each call makes one step of the project as it is by
@@ -1073,8 +1079,28 @@ half as long again as that of a plain title, and the next word 0.05 to 0.2 ms, a
 drawing of its own. What is kept is bounded by number and by size (`genBudget`), so 2,000 captions
 hold no more than 200.
 
-`splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Enter and Backspace in a list of
-captions.
+`splitCaption` and `joinCaptions` (`packages/core/src/captions.ts`) are Ctrl+Enter and Backspace in the list
+of captions (`features/captionList/CaptionList.tsx`). Every line there is a text field that writes into its clip
+as it is typed in, so there is nothing to save and two people can be in one line. The history is that of the
+project and not one of the field: a word is a step (`typingSteps.ts`), and Ctrl+Z takes back a word, a split
+or a join in the order they were made, with the cursor where it was (`carried` in `typingHistory.ts`). A line
+that is left without a word takes its caption along. Only the lines that are seen are in the page, and the one Tab comes to (`rows.ts`): with a field for each of 2,000
+captions a frame of the film took half as long again on the machine this was tried on, also where
+`content-visibility` hid them, and with thirty it takes no longer than without the list. The heights are guessed
+until a line has been seen, and what is on the screen stays where it is when a guess was wrong.
+
+What titles, shapes and solids look like is set for as many as are selected (`features/inspector/TextSection.tsx`,
+`ShapeSections.tsx`). `shared` (`several.tsx`) says what they have in a setting and whether they differ in it, and
+every control of the kit has a `mixed` for that. A control writes the one setting it is for into each of them
+(`patchClips`, `withParts`), which is some twenty bytes for a caption: a drag over 2,000 of them can go to
+everybody as it is made. The switch “All captions” (`state/allCaptions.ts`) only says which clips that are:
+`captionsBeside` the one that is selected. It lives for the visit and is not in the project, because it is about
+what somebody is doing and not about the film.
+
+The row “Words” (`WordsRow.tsx`) shows the four ways in the letters and the colours of the title, on its own
+box or on what the letters can be read on (`groundOf`). While any of the titles has no times it says that the
+words follow their length: nothing in Tandem listens, and no text may promise it. The menu of a title has the
+same four (`features/timeline/captionMenu.ts`).
 
 ### Colour
 
@@ -1932,8 +1958,11 @@ the device still is not there when the recording runs, the picture does not wait
   the comments, and in small windows the library and the timeline as well. Only the open tab is
   drawn. What has to outlast that is kept elsewhere: how far a panel was scrolled in `places.ts`, a
   begun comment in the drafts of the session, the zoom of the timeline in `state/ui.ts`. Commands
-  open a tab with `cmd.showPanel`, never by setting the state themselves. Which comments somebody
-  has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
+  open a tab with `cmd.showPanel`, never by setting the state themselves. The list of captions is a tab
+  as well, in the workspace Edit and only while the open timeline has captions (`listsCaptions` in
+  `state/captionList.ts`). When the last one goes, the inspector is there, and an undo brings the list back.
+  In a window for one panel at a time it gets no tab: it lies over the inspector and leads back to it. A
+  phone has none. Which comments somebody has seen is kept on their device (`features/collab/unread.ts`), since nobody else needs to know.
 - **A phone is not a small window.** `isPhone` (`features/share/device.ts`) asks for a finger and a small
   screen, and `data-phone` on the page says so to the styles. Only a phone is offered less: `wide` on an
   entry of a menu leaves it out there, the workspace is always Edit, and there are no handles on the
@@ -1943,6 +1972,18 @@ the device still is not there when the recording runs, the picture does not wait
   that from there on it is the same drag as that of a mouse, with the same snapping and the same step
   of undo. Full screen is the picture alone on the page (`alone` in `state/ui.ts`), because an iPhone
   has no other.
+- **The frame of a zoom** (`features/viewer/ZoomFrame.tsx`, `state/zoomFrame.ts`) is of this person alone and
+  not in the project until “Zoom here”. It is drawn from `placeWithin`, which is where the zoom will go, and
+  not from where the pointer is. While it is there the handles of the clip are away and a press on the
+  picture is for the frame. It waits while the film plays or the playhead is beside the clip, and is over
+  when the clip is gone or another one is selected. What came of it is played once (`Player.playWay`).
+- **The handles of a mask** (`features/viewer/MaskHandles.tsx`) are there while the section “Mask” of the one
+  selected clip is open: the section says so while it is on the page (`state/maskInView.ts`). The clip has none
+  meanwhile, only its outline, so a press has one meaning. They show the mask of the frame on screen, as the
+  compositor gets it, and write through `setClipValues` like the rows beside them, so a drag sets a keyframe
+  where there are some. `BoxHandles.tsx` knows nothing of masks: it is any box that lies on the picture of a
+  clip, and `boxOnPicture.ts` reckons in pixels of the picture as it is laid out, where the box has right
+  angles however the clip is stretched, turned or mirrored.
 - **A bar gives up its parts one after the other.** The top bar, the row under the picture and the
   one over the timeline say in the page which part goes at which stage (`data-goes`, `data-words`,
   `data-comes`), and `useBar` (`ui/bar.ts`) goes up the stages until nothing runs over. It measures

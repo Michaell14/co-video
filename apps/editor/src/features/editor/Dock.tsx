@@ -4,6 +4,7 @@
  * at the bottom, where a thumb is.
  */
 import {
+  Captions,
   ChartSpline,
   Clapperboard,
   FolderOpen,
@@ -14,11 +15,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useId, useRef, type ReactNode } from 'react';
-import { useComments, useSession, useSessionMeta } from '../../session/hooks';
+import { useComments, useProject, useSession, useSessionMeta } from '../../session/hooks';
+import { listsCaptions } from '../../state/captionList';
 import { cmd } from '../../state/commands';
 import { useUI, type Workspace } from '../../state/ui';
 import { cx } from '../../ui/core';
 import { useKeepClear } from '../../ui/layers';
+import { CaptionList } from '../captionList/CaptionList';
 import { CommentsPanel } from '../collab/Comments';
 import { useNewComments } from '../collab/unread';
 import type { Form } from './arrange';
@@ -32,6 +35,8 @@ const iconOf = (tab: DockTab, workspace: Workspace): LucideIcon => {
       return Clapperboard;
     case 'library':
       return workspace === 'color' ? ChartSpline : FolderOpen;
+    case 'captions':
+      return Captions;
     case 'comments':
       return MessageSquare;
     case 'main':
@@ -55,13 +60,18 @@ export function Dock({
   const { canEdit } = useSession();
   // Access can change while the column is there.
   useSessionMeta();
-  const tabs = dockTabs(form);
+  const captions = useProject((p) => listsCaptions(p, workspace));
+  const tabs = dockTabs(form, captions);
   const open = dockTab(
     form,
     useUI((s) => s.dock),
     canEdit,
+    captions,
   );
   const small = isSmall(form);
+  // Without a tab of its own the list is one of the inspector, and leads back to it.
+  const over = small && open === 'captions';
+  const under = over ? 'main' : open;
   // Folded away, the picture has the room. Beside the picture there would be none to win.
   const folded = useUI((s) => s.dockFolded) && form === 'one';
   const id = useId();
@@ -69,7 +79,14 @@ export function Dock({
   useKeepClear(bar, small);
   const list = (
     <div className={small ? 'dock__bar' : 'panel__head dock__head'} ref={bar} key="bar">
-      <TabList id={id} tabs={tabs} open={open} folded={folded} small={small} foldable={form === 'one'} />
+      <TabList
+        id={id}
+        tabs={tabs}
+        open={under}
+        folded={folded}
+        small={small}
+        foldable={form === 'one' && !over}
+      />
     </div>
   );
   return (
@@ -89,11 +106,13 @@ export function Dock({
           className="dock__body"
           role="tabpanel"
           id={`${id}-panel`}
-          aria-labelledby={`${id}-${open}`}
+          aria-labelledby={`${id}-${under}`}
         >
           {/* A panel that is not open is not drawn: it would work while nobody sees it. */}
           {open === 'comments' ? (
             <CommentsPanel />
+          ) : open === 'captions' ? (
+            <CaptionList onBack={over ? () => cmd.showPanel('main') : undefined} />
           ) : open === 'library' ? (
             library
           ) : open === 'timeline' ? (

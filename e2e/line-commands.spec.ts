@@ -701,7 +701,7 @@ test.describe('paste attributes', () => {
     await page.locator(`.clip[data-clip="${one}"]`).click({ button: 'right', position: { x: 30, y: 20 } });
     await submenu(page, 'Attributes');
     await expect(
-      page.getByRole('menuitem', { name: /^Grade, look, effects, transform and sound/ }),
+      page.getByRole('menuitem', { name: /^Grade, look, effects, text style, transform and sound/ }),
     ).toBeVisible();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');

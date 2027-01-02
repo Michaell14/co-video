@@ -46,21 +46,25 @@ import { useToolbar } from '../../ui/toolbar';
 import { canBeWhole, windowSize } from '../editor/arrange';
 import { formHere, isSmall } from '../editor/dockTabs';
 import { isPhone } from '../share/device';
+import { ZoomButton, zoomEntry } from './ZoomButton';
 
 /**
  * The widest viewer, in CSS pixels, whose transport bar has no room beside the mute button for the
- * volume slider: opened there it would reach the buttons in the middle of the bar.
+ * volume slider: opened there it would reach the buttons in the middle of the bar, or push its own button
+ * away from under the pointer. With the button Zoom beside it, it takes a wider one.
  */
 const VOLUME_ABOVE_W = 760;
+const VOLUME_ABOVE_ZOOM_W = 960;
 
 /**
  * What the row gives up in a narrow viewer, first things first. All of it is in the menu before `Full
- * screen` then, except the length, which the timecode says when it is pointed at. Never gone: the timecode,
- * play and Full screen. The buttons stand in the middle of the row until the length and the choices for
- * the picture have gone, and between the two sides after that.
+ * screen` then, except the word on Zoom, which is still what the button is called, and the length, which
+ * the timecode says when it is pointed at. Never gone: the timecode, play and Full screen. The buttons
+ * stand in the middle of the row until the choices for the picture and the length have gone, and between
+ * the two sides after that.
  */
-const GOES = { length: 1, view: 2, ends: 3, loop: 4, volume: 5, edits: 6 } as const;
-const STAGES = 6;
+const GOES = { view: 1, length: 2, words: 3, ends: 4, loop: 5, zoom: 6, volume: 7, edits: 8 } as const;
+const STAGES = 8;
 
 /** What the timecode says of itself, and how long the film is where that is not beside it. */
 function TimecodeTip({ bar, whole }: { bar: RefObject<HTMLElement | null>; whole: string | null }) {
@@ -294,6 +298,8 @@ export function Transport() {
     },
   ];
   const buttons = buttonsFor(state, !!open);
+  // It is about the film that is laid out, and needs the room for a frame over the picture.
+  const zooms = useUI((s) => s.workspace === 'edit') && !open && !isPhone();
   const bar = useRef<HTMLDivElement>(null);
   /** All that the row has given up, in the words and with the keys of the buttons that are gone. */
   const leftOutItems = (): MenuEntry[] => {
@@ -314,10 +320,11 @@ export function Transport() {
         checked: muted,
         onSelect: () => each((p) => p.setMuted(!muted)),
       },
+      zooms && out(GOES.zoom) && zoomEntry(session),
       'separator',
       { label: 'Preview quality', items: qualityItems },
       // A file is always shown whole.
-      !open && { label: 'Zoom', items: zoomItems },
+      !open && { label: 'Viewer zoom', items: zoomItems },
       { label: 'Show over the picture', items: viewItems },
     ];
   };
@@ -328,19 +335,20 @@ export function Transport() {
   // In a small window it can stand at the lower edge, where the notices come up.
   useKeepClear(bar, small);
   // The speed is not among it: it comes and goes with a key that is held, and no button moves for it.
-  useBar(bar, STAGES, [still, !!open, formatTimecode(end, settings).length, quality, zoom, tight].join());
+  const content = [still, !!open, formatTimecode(end, settings).length, quality, zoom, tight, zooms];
+  useBar(bar, STAGES, content.join());
 
   useLayoutEffect(() => {
     const el = bar.current!;
     const measure = () => {
-      setTight(el.offsetWidth <= VOLUME_ABOVE_W);
+      setTight(el.offsetWidth <= (zooms ? VOLUME_ABOVE_ZOOM_W : VOLUME_ABOVE_W));
       setSmall(isSmall(formHere()));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [zooms]);
 
   return (
     <div className="transport" ref={bar} {...buttonsBar}>
@@ -390,6 +398,7 @@ export function Transport() {
         })}
       </div>
       <div className="transport__right">
+        {zooms && <ZoomButton goes={GOES.zoom} words={GOES.words} />}
         <div className="vol" data-goes={GOES.volume} data-place={tight ? 'above' : 'beside'}>
           {/* Above the button is where the slider opens in a narrow viewer: the tip goes below. */}
           <IconButton

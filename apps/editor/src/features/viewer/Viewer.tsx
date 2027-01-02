@@ -28,14 +28,16 @@ import {
   useSessionMeta,
   useThrottledFrame,
 } from '../../session/hooks';
+import { pictureDrag, type PictureDrag } from '../../state/allCaptions';
 import { cmd } from '../../state/commands';
 import { keepMarks } from '../../state/keepMarks';
-import { beginGesture, setClipValues } from '../../state/props';
+import { beginGesture } from '../../state/props';
 import { saidIn } from '../../state/said';
 import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
 import { useSeenPlayer } from '../../state/seen';
 import { useUI } from '../../state/ui';
+import { useZoomFrame } from '../../state/zoomFrame';
 import { Kbd, cx, Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
 import { inside, openedBy, timelineOf } from '../collab/place';
@@ -46,6 +48,7 @@ import { usesIn, usesSentence } from '../timeline/compoundChips';
 import { TO_OUTSIDE } from '../timeline/crumbTrail';
 import { useAwake } from './awake';
 import { angleStep, wrapDegrees } from './geometry';
+import { MaskHandles, useMasked } from './MaskHandles';
 import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
 import { TitleEditor } from './TitleEditor';
@@ -56,6 +59,7 @@ import { ContextLost, MediaNotice } from './PictureNotice';
 import { CaptionBar } from '../captions/CaptionBar';
 import { SourceMonitor } from './SourceMonitor';
 import { Transport } from './Transport';
+import { ZoomBar, ZoomFrame } from './ZoomFrame';
 import './viewer.css';
 
 /** How far the rotation handle stands off the edge of the box, in CSS pixels. */
@@ -107,6 +111,8 @@ export function Viewer() {
     room: { x: 0, y: 0 },
   });
   const paired = usePaired(player, stageRef);
+  // While a place to zoom in on is chosen, a press on the picture is for that and for nothing in it.
+  const zooming = useZoomFrame((z) => z.open !== null);
   const phone = isPhone();
   const { playing } = usePlayerState(useSeenPlayer());
   useAwake(playing);
@@ -227,8 +233,10 @@ export function Viewer() {
           <MediaNotice player={player} />
           {!phone && (
             <>
-              <Gizmo scale={size.scale} room={size.room} />
+              {!zooming && <Gizmo scale={size.scale} room={size.room} />}
+              {!zooming && <MaskHandles scale={size.scale} room={size.room} />}
               <TitleEditor scale={size.scale} />
+              <ZoomFrame />
             </>
           )}
           <PeerCursors />
@@ -242,6 +250,7 @@ export function Viewer() {
       <Trying />
       <SourceMonitor />
       <CaptionBar />
+      <ZoomBar />
       <Transport />
       {/* What is otherwise only to be seen, such as a mark that was set (see `say`). */}
       <div className="sr-only" role="status" ref={saidIn} />
@@ -264,6 +273,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const workspace = useUI((s) => s.workspace);
   // The title that is being typed into (see `TitleEditor`) is drawn at rest, and outlined so.
   const typing = useUI((s) => s.typing?.clip ?? null);
+  const masked = useMasked();
   const frame = useThrottledFrame(12);
   // A title is measured with the fonts that have arrived so far: measure again when one lands.
   const fonts = useSyncExternalStore(onFontsLoaded, fontEpoch);
@@ -274,6 +284,8 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const drag = useRef<{
     mode: DragMode;
     id: string;
+    /** What writes it: a caption can take the others of its track along. */
+    to: PictureDrag;
     startX: number;
     startY: number;
     x: number;
@@ -334,6 +346,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
     drag.current = {
       mode,
       id: layer.clip.id,
+      to: pictureDrag(session, layer.clip.id, useUI.getState().selection),
       startX: x,
       startY: y,
       x: layer.v.x,
@@ -397,7 +410,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
         else nx = d.x;
       }
       setGuides({ v: snapV, h: snapH });
-      setClipValues([d.id], { x: nx, y: ny });
+      d.to.set({ x: nx, y: ny });
     } else if (d.mode === 'rotate') {
       const angle = Math.atan2(y - d.py, x - d.px);
       d.rot += (angleStep(d.angle, angle) * 180) / Math.PI;
@@ -407,17 +420,14 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
       // still looks the same however it is counted, so it keeps to the range the inspector offers.
       const clip = project.clips[d.id];
       const deg = clip && hasKeyframes(clip, 'rotation') ? turned : wrapDegrees(turned);
-      setClipValues([d.id], { rotation: Math.round(deg * 10) / 10 });
+      d.to.set({ rotation: Math.round(deg * 10) / 10 });
     } else {
       const k = Math.max(0.01, Math.hypot(x - d.px, y - d.py) / d.dist);
       const r = (v: number) => Math.round(v * 1000) / 1000;
       if (d.mode === 'scale')
-        setClipValues(
-          [d.id],
-          e.shiftKey ? { scaleX: r(d.sx * k) } : { scaleX: r(d.sx * k), scaleY: r(d.sy * k) },
-        );
-      else if (d.mode === 'scale-x') setClipValues([d.id], { scaleX: r(d.sx * k) });
-      else setClipValues([d.id], { scaleY: r(d.sy * k) });
+        d.to.set(e.shiftKey ? { scaleX: r(d.sx * k) } : { scaleX: r(d.sx * k), scaleY: r(d.sy * k) });
+      else if (d.mode === 'scale-x') d.to.set({ scaleX: r(d.sx * k) });
+      else d.to.set({ scaleY: r(d.sy * k) });
     }
   };
 
@@ -427,6 +437,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
     (e.currentTarget as Element).releasePointerCapture(e.pointerId);
     drag.current = null;
     setGuides({ v: false, h: false });
+    d.to.end();
     if (d.click) useUI.getState().select(d.click.select === null ? [] : [d.click.select]);
   };
 
@@ -458,7 +469,9 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const outlined = !!target && !playing && workspace === 'edit';
   // A title that is being typed into keeps its outline and gives up its handles: a press on it is
   // for the caret, and the text field that lies over it takes it.
-  const handled = editable && target?.layer.clip.id !== typing;
+  // The same goes for one whose mask has the handles: beside the mask a press only selects.
+  const id = target?.layer.clip.id;
+  const handled = editable && id !== typing && (masked === null || id !== masked);
   // A drag is held by what is drawn for it. When that goes while the pointer is still down (the
   // access to edit is taken away, playback starts), the release never arrives here: the drag is
   // over then, and is not picked up again by a pointer that merely passes once the handles are back.

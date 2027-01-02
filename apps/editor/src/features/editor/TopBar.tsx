@@ -49,6 +49,7 @@ import {
   NO_COMPOUND_OPEN,
   NOTHING_TO_REDO,
   NOTHING_TO_UNDO,
+  TITLE_FIRST,
   whyNoEdit,
 } from '../../state/why';
 import { leftOut, useBar } from '../../ui/bar';
@@ -295,6 +296,7 @@ export function TopBar() {
       off: refused,
       items: [
         command('choose-attrs', !attributes && ATTRIBUTES_FIRST),
+        command('paste-text', !attributes?.look?.text && TITLE_FIRST),
         command('paste-grade', !attributes?.look && ATTRIBUTES_FIRST),
         command('paste-look', !attributes?.look && ATTRIBUTES_FIRST),
         command('paste-effects', !attributes?.look && ATTRIBUTES_FIRST),

@@ -174,6 +174,31 @@ describe('playing in to out', () => {
   });
 });
 
+describe('playing the way from one frame to another', () => {
+  it('stops on the last frame of it, also while Loop is on', () => {
+    for (const loop of [false, true]) {
+      const p = player();
+      p.setLoop(loop);
+      p.seek(200);
+      p.playWay(100, 118);
+      expect(p.getState()).toMatchObject({ playing: true, within: 'way' });
+      const seen = on(p, 40);
+      expect([seen[0], Math.max(...seen), seen.at(-1)]).toEqual([101, 118, 118]);
+      expect(p.getState()).toMatchObject({ playing: false, within: null });
+    }
+  });
+
+  it('ends with the film, and is nothing where there is no way', () => {
+    const p = player();
+    p.playWay(290, 330);
+    expect(on(p, 30).at(-1)).toBe(299);
+    expect(playing(p)).toBe(false);
+    p.playWay(120, 120);
+    expect(playing(p)).toBe(false);
+    expect(p.getFrame()).toBe(299);
+  });
+});
+
 describe('playing around the playhead', () => {
   it('begins two seconds before it, ends two after it, and comes back', () => {
     const p = player();

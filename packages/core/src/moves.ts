@@ -650,7 +650,8 @@ const WIDE_PER_SECOND = 0.05;
  * Let pictures move slowly over their whole length, one after the other in turns. A picture that does
  * not fill the film, one that stands upright for example, is made as large as it has to be for no
  * edge to be seen at any time. One that lies small in the film on purpose stays that small and moves
- * where it is, and so does one that lies on a blurred copy of itself.
+ * where it is, and so does one that lies on a blurred copy of itself. One that shares the screen with
+ * others moves within its place, which stays as it is.
  *
  * The moves a clip had go. How it lies when nothing moves it stays, so `zoomBack` leads there.
  */
@@ -669,26 +670,164 @@ export function slowMoves(
     if (no) result.left.push({ id, why: no });
     else clips.push(clip);
   }
-  const lanes = tracksOf(p).video.map((t) => t.id);
-  clips.sort((a, b) => a.start - b.start || lanes.indexOf(a.trackId) - lanes.indexOf(b.trackId));
-  clips.forEach((clip, i) => {
+  inFilmOrder(p, clips).forEach((clip, i) => {
     const way = i % 2 && opts.turns !== false ? OPPOSITE[kind] : kind;
     const { from, to } = shownFrames(p, clip);
     const s = stageOf(p, clip);
-    const [a, b] = slowEnds(p, s, clip, way, from, to, opts);
-    const keyframes = { ...clip.keyframes };
+    const place = placeFilled(p, clip);
+    const [a, b] = place
+      ? slowEndsIn(p, s, clip, place, way, from, to, opts)
+      : slowEnds(p, s, clip, way, from, to, opts);
+    // In a place beside others the crop of an earlier move goes with it.
+    const keyframes = place ? { ...settled(clip).keyframes } : { ...clip.keyframes };
     for (const path of MOVE_PATHS)
       keyframes[path] = [
         { t: from, v: a[path], e: 'linear' },
         { t: to, v: b[path], e: 'linear' },
       ];
+    if (place) Object.assign(keyframes, holdingPlace(s, clip, place, from, to, a, b));
     result.edits.push({ op: 'updateClip', id: clip.id, patch: { keyframes } });
     result.changed.push(clip.id);
     if (movesAlready(clip)) result.replaced.push(clip.id);
-    if (!fillsAllAlong(s, { ...clip, keyframes }, from, to)) result.edges.push(clip.id);
+    // In its place it is always as large as that. Elsewhere it is the film that has to be full.
+    if (!place && !fillsAllAlong(s, { ...clip, keyframes }, from, to)) result.edges.push(clip.id);
     result.enlarged = Math.max(result.enlarged, enlarged(p, clip, a), enlarged(p, clip, b));
   });
   return result;
+}
+
+/**
+ * Where a slow move begins and ends for a picture that shares the screen: as it would in a film that is
+ * no larger than its place, and with all of the picture there is and not only what is seen of it now.
+ */
+function slowEndsIn(
+  p: Project,
+  s: Stage,
+  clip: Clip,
+  place: Rect,
+  way: SlowMove,
+  from: number,
+  to: number,
+  opts: SlowOptions,
+): [Pose, Pose] {
+  const small: Stage = { ...s, filmW: place.w, filmH: place.h };
+  const shown = croppedTo(p, clip);
+  const [px, py] = pivotOf(s, restOf(clip));
+  const alone: Clip = {
+    ...clip,
+    ...settled(clip),
+    ...atPivot(small, [px - place.x, py - place.y], clip.scaleX, clip.scaleY),
+    cropL: shown.left,
+    cropT: shown.top,
+    cropR: 1 - shown.right,
+    cropB: 1 - shown.bottom,
+  };
+  const [a, b] = slowEnds(p, small, alone, way, from, to, opts).map((end) => {
+    const [x, y] = pivotOf(small, end);
+    return atPivot(s, [x + place.x, y + place.y], end.scaleX, end.scaleY);
+  });
+  return [a, b];
+}
+
+const CROPS = ['cropL', 'cropT', 'cropR', 'cropB'] as const;
+
+/**
+ * The keyframes of the crop that keep a picture within its place while it goes from `a` to `b` behind it.
+ * While the picture grows evenly by the factor `g`, what is cut away does not change evenly: it goes as
+ * u · g / (1 + (g − 1) · u) does. A curve that sets off and arrives at the speeds of that stays within a
+ * fiftieth of a pixel of it, so two pictures side by side stay side by side.
+ */
+function holdingPlace(
+  s: Stage,
+  clip: Clip,
+  place: Rect,
+  from: number,
+  to: number,
+  a: Pose,
+  b: Pose,
+): Clip['keyframes'] {
+  const cut = (pose: Pose): Record<(typeof CROPS)[number], number> => {
+    const turn = viewOf(clip).turn;
+    const one = under(s, pose, turn, [place.x, place.y]);
+    const other = under(s, pose, turn, [place.x + place.w, place.y + place.h]);
+    return {
+      cropL: share(Math.min(one[0], other[0])),
+      cropT: share(Math.min(one[1], other[1])),
+      cropR: share(1 - Math.max(one[0], other[0])),
+      cropB: share(1 - Math.max(one[1], other[1])),
+    };
+  };
+  const [first, last] = [cut(a), cut(b)];
+  const g = b.scaleX / a.scaleX;
+  const e: Easing = Math.abs(g - 1) < 1e-9 ? 'linear' : [1 / 3, g / 3, 2 / 3, 1 - 1 / (3 * g)];
+  const keyframes: Clip['keyframes'] = {};
+  for (const path of CROPS)
+    if (Math.abs(first[path] - clip[path]) > 1e-9 || Math.abs(last[path] - clip[path]) > 1e-9)
+      keyframes[path] = [
+        { t: from, v: first[path], e },
+        { t: to, v: last[path], e },
+      ];
+  return keyframes;
+}
+
+/** Take every move off pictures, zooms and slow moves alike: they lie as they do when nothing moves them. */
+export function standStill(p: Project, ids: readonly ID[]): MoveResult {
+  const result = nothing();
+  for (const id of new Set(ids)) {
+    const clip = p.clips[id];
+    if (!clip) continue;
+    // One that shares the screen was held in its place by its crop as well.
+    const paths = placeFilled(p, clip) ? ARRANGED_PATHS : MOVE_PATHS;
+    const no =
+      refused(p, clip) ?? (paths.some((path) => clip.keyframes[path]?.length) ? null : 'nothing to do');
+    if (no) {
+      result.left.push({ id, why: no });
+      continue;
+    }
+    const keyframes = { ...clip.keyframes };
+    for (const path of paths) delete keyframes[path];
+    result.edits.push({ op: 'updateClip', id, patch: { keyframes } });
+    result.changed.push(id);
+    if (movesAlready(clip)) result.replaced.push(id);
+  }
+  return result;
+}
+
+/** The slow move a clip has, by what is seen of it: one way at one speed. Null for any other move, and for none. */
+export function slowMoveOf(clip: Clip): SlowMove | null {
+  for (const path of MOVE_PATHS) {
+    const keys = clip.keyframes[path] ?? [];
+    if (keys.length !== 2 || keys[0].e !== 'linear') return null;
+  }
+  const [from, to] = [poseAt(clip, clip.keyframes.x[0].t), poseAt(clip, clip.keyframes.x[1].t)];
+  if (samePose(from, to)) return null;
+  const by = (path: keyof Pose): number => to[path] - from[path];
+  if (Math.abs(by('scaleX')) > 1e-9) return by('scaleX') > 0 ? 'in' : 'out';
+  if (Math.abs(by('x')) > Math.abs(by('y'))) return by('x') < 0 ? 'left' : 'right';
+  return by('y') < 0 ? 'up' : 'down';
+}
+
+/**
+ * The slow move that several clips have together: the way the first of them goes, and whether they go in
+ * turns. Null where they were not given one together.
+ */
+export function slowMoveAmong(p: Project, ids: readonly ID[]): { kind: SlowMove; turns: boolean } | null {
+  const clips = inFilmOrder(
+    p,
+    [...new Set(ids)].map((id) => p.clips[id]).filter((c) => c && canMove(c)),
+  );
+  const kinds = clips.map(slowMoveOf);
+  const [kind] = kinds;
+  if (!kind) return null;
+  if (kinds.length > 1 && kinds.every((k, i) => k === (i % 2 ? OPPOSITE[kind] : kind)))
+    return { kind, turns: true };
+  return kinds.every((k) => k === kind) ? { kind, turns: kinds.length === 1 } : null;
+}
+
+/** Clips in the order the film shows them, and from the lowest track up where they begin together. */
+function inFilmOrder(p: Project, clips: Clip[]): Clip[] {
+  const lanes = tracksOf(p).video.map((t) => t.id);
+  return [...clips].sort((a, b) => a.start - b.start || lanes.indexOf(a.trackId) - lanes.indexOf(b.trackId));
 }
 
 /** Whether a clip is the picture of the film, and not one that lies small in it: it goes from one side to the other. */
@@ -893,16 +1032,29 @@ function croppedTo(p: Project, clip: Clip): Omit<View, 'turn'> {
   if (!(own.right - own.left > 0.01) || !(own.bottom - own.top > 0.01)) return whole;
   const across = own.left > 0 || own.right < 1;
   const down = own.top > 0 || own.bottom < 1;
-  if (across === down || quarters(clip).odd) return own;
   // Cut along one side only and filling a place to the pixel: that was done here, and is done anew.
-  const s = stageOf(p, clip);
-  const at = seenRect(s, restOf(clip), { ...own, turn: quarters(clip).quarter * 90 * DEG });
+  return across !== down && placeFilled(p, clip) ? whole : own;
+}
+
+/** The place beside others that a clip fills to the pixel when nothing moves it. Null for any other clip. */
+function placeFilled(p: Project, clip: Clip): Rect | null {
+  if (quarters(clip).odd || clip.fit === 'blur') return null;
+  const at = seenRect(stageOf(p, clip), restOf(clip), viewOf(clip));
   const { width: W, height: H } = p.settings;
   const known = [2, 3, 4].flatMap((n) => [...places('beside', n, W, H), ...places('above', n, W, H)]);
   const same = (r: Rect): boolean =>
     [r.x - at.x, r.y - at.y, r.w - at.w, r.h - at.h].every((d) => Math.abs(d) < 0.01);
-  return [...known, ...places('four', 4, W, H)].some(same) ? whole : own;
+  return [...known, ...places('four', 4, W, H)].find(same) ?? null;
 }
+
+/** What is seen of a picture that stands straight, when nothing changes that. */
+const viewOf = (clip: Clip): View => ({
+  left: clip.cropL,
+  top: clip.cropT,
+  right: 1 - clip.cropR,
+  bottom: 1 - clip.cropB,
+  turn: quarters(clip).quarter * 90 * DEG,
+});
 
 /** The stretch of the film that is seen of a picture which stands straight, in pixels. */
 function seenRect(s: Stage, a: Pose, v: View): Rect {
@@ -1073,6 +1225,19 @@ function moveTo(work: Work, clip: Clip, at: number, base: ID): void {
   }
 }
 
+/**
+ * Give clips each other's tracks, the first the lowest, where nothing else lies in their way there. The
+ * one that is to lie large under the others gets there without a track being added for them.
+ */
+function changeTracks(work: Work, clips: readonly Clip[]): void {
+  const lanes = tracksOf(work.p).video.map((t) => t.id);
+  const theirs = clips.map((c) => c.trackId).sort((a, b) => lanes.indexOf(a) - lanes.indexOf(b));
+  const among = new Set(clips.map((c) => c.id));
+  if (clips.every((c, i) => c.trackId === theirs[i])) return;
+  if (!clips.every((c, i) => isRegionFree(work.p, theirs[i], c.start, clipEnd(c), among))) return;
+  apply(work, ...clips.map((c, i): Edit => ({ op: 'updateClip', id: c.id, patch: { trackId: theirs[i] } })));
+}
+
 /** The track for a linked partner of a clip that is moved: its own if there is room, else another, or a new one. */
 function besides(work: Work, c: Clip, start: number, end: number): ID {
   if (isRegionFree(work.p, c.trackId, start, end)) return c.trackId;
@@ -1149,6 +1314,7 @@ export function arrange(
 
   const now = (c: Clip): Clip => work.p.clips[c.id];
   const small = how === 'corner' ? (clips.length > 1 ? clips.slice(1) : clips) : [];
+  if (small.length && opts.asGiven) changeTracks(work, clips.map(now));
   for (const c of small) {
     // Over every picture that is there while it is seen, else it would lie small behind it.
     const { start, trackId } = now(c);
@@ -1194,6 +1360,59 @@ export function arrange(
   result.tracks = work.tracks;
   return result;
 }
+
+/** How pictures share the screen now. */
+export interface Arranged {
+  how: Arrangement;
+  /** The corner of the first small picture. */
+  corner?: Corner;
+  /** Which place the first clip has, counted from the lowest track up. */
+  first: number;
+  /** Something moves one of them, out of its place perhaps: arranging them again would end that. */
+  moving: boolean;
+}
+
+/**
+ * The arrangement these clips are in, by how each of them lies when nothing moves it, or null where they
+ * lie in any other way or are not seen together. One clip by itself is whole or in a corner.
+ */
+export function arrangementOf(p: Project, ids: readonly ID[]): Arranged | null {
+  const lanes = tracksOf(p).video.map((t) => t.id);
+  const clips = [...new Set(ids)]
+    .map((id) => p.clips[id])
+    .filter((c) => c && canMove(c))
+    .sort((a, b) => lanes.indexOf(a.trackId) - lanes.indexOf(b.trackId) || a.start - b.start);
+  if (!clips.length) return null;
+  const moving = clips.some((c) => ARRANGED_PATHS.some((path) => c.keyframes[path]?.length));
+  const lies = (c: Clip, at: Partial<Clip>): boolean =>
+    ARRANGED_PATHS.every((path) => Math.abs(c[path] - (at[path] ?? c[path])) < LIES_WITHIN);
+  if (clips.every((c) => lies(c, wholeAgain(p, c)))) return { how: 'whole', first: 0, moving };
+  if (clips.length > 1 && !allMeet(clips)) return null;
+  // On a blurred copy of itself a picture covers the whole film, however small it lies in it.
+  if (clips.some((c) => c.fit === 'blur')) return null;
+
+  const small = clips.length > 1 ? clips.slice(1) : clips;
+  if (small.length <= CORNERS.length) {
+    const from = CORNERS.findIndex((corner) => lies(small[0], inCorner(p, small[0], corner)));
+    const each = (c: Clip, i: number): boolean =>
+      lies(c, inCorner(p, c, CORNERS[(from + i) % CORNERS.length]));
+    // Two on one track are never seen together, so each small one lies over the first.
+    if (from >= 0 && small.every(each)) return { how: 'corner', corner: CORNERS[from], first: 0, moving };
+  }
+
+  if (clips.length < 2 || clips.length > MOST_TOGETHER) return null;
+  const { width, height } = p.settings;
+  for (const how of ['beside', 'above', 'four'] as const) {
+    const cells = places(how, clips.length, width, height);
+    for (let first = 0; first < cells.length; first++)
+      if (clips.every((c, i) => lies(c, filling(p, c, cells[(first + i) % cells.length]))))
+        return { how, first, moving };
+  }
+  return null;
+}
+
+/** How exactly a clip has to lie in a place to count as put there: a tenth of a pixel or so. */
+const LIES_WITHIN = 1e-4;
 
 /** Whether `clip` is linked to the clip `other` and that one has a picture. */
 const pairs = (p: Project, other: ID, clip: Clip): boolean => {

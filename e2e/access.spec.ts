@@ -115,7 +115,8 @@ ${['Edit', 'Colour', 'Audio'].map((w) => `    - button "${w}"${w === workspace ?
     - heading "Scopes" [level=2]
     - button "Choose scopes": 3 shown
   - separator "Scopes width"`;
-  const VIEWER = (room: boolean) => `
+  // The way to zoom in on a place belongs to laying the picture out. It takes the room of the choices for the picture.
+  const VIEWER = (laysOut: boolean) => `
   - region "Viewer":
     - heading "Viewer" [level=2]
     - toolbar "Playback of the timeline":
@@ -125,15 +126,9 @@ ${['Edit', 'Colour', 'Audio'].map((w) => `    - button "${w}"${w === workspace ?
       - button "Play"
       - button "Next edit"
       - button "Go to end"
-      - button "Loop playback"
+      - button "Loop playback"${laysOut ? '\n      - button "Zoom"' : ''}
       - button "Mute"
-${
-  room
-    ? `      - button "Preview quality": Auto
-      - button "Viewer zoom": Fit
-      - button "View options"`
-    : `      - button "More viewer controls"`
-}
+      - button "More viewer controls"
       - button "Full screen"`;
   const PROJECT = `
   - separator "Inspector width"
@@ -168,6 +163,7 @@ ${
       - textbox "Clip name"
       - textbox "Start": 00:00:00:00
       - textbox "Duration": 00:00:04:00
+      - heading "Arrange & Move" [level=3]
       - heading "Transform" [level=3]:
         - button "Transform" [expanded]
       - button "Reset transform"
@@ -594,6 +590,7 @@ test.describe('the keyboard', () => {
     };
 
     // A button that a narrower bar leaves out: the menu that has it then.
+    await size(1680, 900);
     await onto(button('View options'));
     await size(1024, 650);
     await kept('viewer', /^More viewer controls$/);
@@ -792,10 +789,12 @@ for (const colorScheme of ['dark', 'light'] as const)
         'color',
         await page.evaluate(() => getComputedStyle(document.querySelector('.panel')!).color),
       );
+    await page.setViewportSize({ width: 1680, height: 900 });
     await button('Viewer zoom').click();
-    await page.mouse.move(683, 200);
+    await page.mouse.move(840, 200);
     await asText('.menu-item__check svg');
     await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1366, height: 650 });
     await asText('.section__chev');
     await asText('.dock .select svg');
 
