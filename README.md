@@ -276,6 +276,21 @@ at the same time.
   like. While the section “Mask” is open the mask is drawn in the picture: drag it, pull its corners and
   sides, turn it by the handle above it, or use the arrow keys. Its place, its size and its turn have
   keyframes, so it can go along with somebody
+- **Hide an area**: a face, a number plate or a password goes under blocks, a blur or a solid colour, in the
+  clip's menu under “Picture”. Drag the area in the picture to where it belongs. It stays on the picture when
+  the clip is moved, zoomed or cut. Other clips of the same recording that still show it are counted beside
+  it, and one press hides it there too. “Hide a place over all clips” covers what lies over the film. The
+  small pictures, the source monitor and the files of a shared project still show it: the editor says so
+  where that matters, and asks you to look the film through before you export
+- **Follow something**: a title, a picture or a shape stays beside a face, a car or a sign. Select it, press
+  “Follow something…”, put the box round the thing and press `Enter`. A hidden area and a mask go along with
+  what lies under them with one press, and grow as it comes closer. Where the thing was hidden or lost, the
+  clip has a band on the timeline and says “Check”: one press leads to each of these places, and another says
+  that it is right there. “Let it stand still” takes the way off again. Nothing is sent anywhere for it
+- **Steady picture**: takes the shaking of a camera held by hand out of a video. Pans stay. It is a switch in the
+  section Transform, with a slider for how much. The picture becomes a little larger so that its moving edges
+  stay hidden, and the editor says by how much. A clip that is made longer afterwards says “Check” until the
+  new part was looked at as well
 - **Compound clips**: “Make compound clip” (`Alt+G`, the clip's menu, the edit commands menu) puts
   the selected clips, with what is linked to them, into one clip: a picture, a sound, or the two
   linked. It is moved, cut, trimmed, graded, faded and given effects like any other clip, and what

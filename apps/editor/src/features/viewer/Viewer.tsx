@@ -37,6 +37,7 @@ import { goToPeer } from '../../state/sequences';
 import { shortcutOf } from '../../state/shortcuts';
 import { useSeenPlayer } from '../../state/seen';
 import { useUI } from '../../state/ui';
+import { useFollowFrame } from '../../state/followFrame';
 import { useZoomFrame } from '../../state/zoomFrame';
 import { Kbd, cx, Button, tip } from '../../ui/core';
 import { handFocus } from '../../ui/layers';
@@ -48,6 +49,8 @@ import { usesIn, usesSentence } from '../timeline/compoundChips';
 import { TO_OUTSIDE } from '../timeline/crumbTrail';
 import { useAwake } from './awake';
 import { angleStep, wrapDegrees } from './geometry';
+import { FollowBar, FollowFrame } from './FollowFrame';
+import { HiddenHandles, useHiddenTaken } from './HiddenHandles';
 import { MaskHandles, useMasked } from './MaskHandles';
 import { boxOf, hides, shownAt, type Shown } from './picking';
 import { selectedLayers } from './selectedLayers';
@@ -111,8 +114,11 @@ export function Viewer() {
     room: { x: 0, y: 0 },
   });
   const paired = usePaired(player, stageRef);
-  // While a place to zoom in on is chosen, a press on the picture is for that and for nothing in it.
-  const zooming = useZoomFrame((z) => z.open !== null);
+  // While a place to zoom in on is chosen, or something to follow, a press on the picture is for that and for
+  // nothing in it.
+  const zooms = useZoomFrame((z) => z.open !== null);
+  const follows = useFollowFrame((f) => f.open !== null);
+  const zooming = zooms || follows;
   const phone = isPhone();
   const { playing } = usePlayerState(useSeenPlayer());
   useAwake(playing);
@@ -235,8 +241,10 @@ export function Viewer() {
             <>
               {!zooming && <Gizmo scale={size.scale} room={size.room} />}
               {!zooming && <MaskHandles scale={size.scale} room={size.room} />}
+              {!zooming && <HiddenHandles scale={size.scale} room={size.room} />}
               <TitleEditor scale={size.scale} />
               <ZoomFrame />
+              <FollowFrame />
             </>
           )}
           <PeerCursors />
@@ -251,6 +259,7 @@ export function Viewer() {
       <SourceMonitor />
       <CaptionBar />
       <ZoomBar />
+      <FollowBar />
       <Transport />
       {/* What is otherwise only to be seen, such as a mark that was set (see `say`). */}
       <div className="sr-only" role="status" ref={saidIn} />
@@ -274,6 +283,7 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   // The title that is being typed into (see `TitleEditor`) is drawn at rest, and outlined so.
   const typing = useUI((s) => s.typing?.clip ?? null);
   const masked = useMasked();
+  const hidden = useHiddenTaken();
   const frame = useThrottledFrame(12);
   // A title is measured with the fonts that have arrived so far: measure again when one lands.
   const fonts = useSyncExternalStore(onFontsLoaded, fontEpoch);
@@ -469,9 +479,9 @@ function Gizmo({ scale, room }: { scale: number; room: { x: number; y: number } 
   const outlined = !!target && !playing && workspace === 'edit';
   // A title that is being typed into keeps its outline and gives up its handles: a press on it is
   // for the caret, and the text field that lies over it takes it.
-  // The same goes for one whose mask has the handles: beside the mask a press only selects.
+  // The same goes for one whose mask or hidden area has the handles: beside that a press only selects.
   const id = target?.layer.clip.id;
-  const handled = editable && id !== typing && (masked === null || id !== masked);
+  const handled = editable && id !== typing && (!id || (id !== masked && id !== hidden));
   // A drag is held by what is drawn for it. When that goes while the pointer is still down (the
   // access to edit is taken away, playback starts), the release never arrives here: the drag is
   // over then, and is not picked up again by a pointer that merely passes once the handles are back.

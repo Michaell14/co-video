@@ -13,10 +13,12 @@ import {
   missingSteady,
   STEADY_LONGEST,
   steadyClip,
+  type Asset,
   type Clip,
   type Edit,
   type ID,
   type Project,
+  type ProjectSettings,
   type SteadyPath,
 } from '@tandem/core';
 import { watch, type Steadied } from '@tandem/engine';
@@ -51,8 +53,35 @@ export function steadyState(p: Project, clip: Clip): SteadyState {
   return missingSteady(p, clip).length ? 'part' : 'on';
 }
 
+/** What is said of a clip in the state `part`. */
+export const STEADY_PART = 'A part of it is not steadied yet.';
+
+const looked = new WeakMap<Clip, { asset: Asset | undefined; settings: ProjectSettings; part: boolean }>();
+
+/** Whether a clip is in the state `part`. The timeline asks it of every clip, with each of its pictures. */
+export function isPartSteady(p: Project, clip: Clip): boolean {
+  if (!clip.steady?.enabled) return false;
+  const asset = clip.assetId ? p.assets[clip.assetId] : undefined;
+  const { settings } = p;
+  const known = looked.get(clip);
+  if (known && known.asset === asset && known.settings === settings) return known.part;
+  const part = steadyState(p, clip) === 'part';
+  looked.set(clip, { asset, settings, part });
+  return part;
+}
+
 /** What to say beside a compound clip instead of offering it. */
 export const STEADY_INSIDE = 'Open the compound clip to steady the clips inside.';
+
+export const STEADY_TOO_LONG =
+  'That is more than ten minutes of video. Cut the clip, and steady the parts that need it.';
+
+/** How long what there is to look at is for a clip, in seconds. */
+const unseen = (p: Project, clip: Clip): number =>
+  missingSteady(p, clip).reduce((sum, { from, to }) => sum + to - from, 0);
+
+/** Whether more would have to be looked at for a clip than can be. */
+export const isTooLong = (p: Project, clip: Clip): boolean => unseen(p, clip) > STEADY_LONGEST;
 
 /** How much larger the clip is drawn now so that its moving edges are not seen: "8%". */
 export function steadyZoom(clip: Clip): string {
@@ -92,12 +121,8 @@ export async function steadyIn(s: WatchHost, ids: readonly ID[], ask: SteadyAsk 
   if (!free.length) return not(LOCKED);
 
   // What there is to look at, clip by clip.
-  const jobs = free.map((clip) => {
-    const stretches = missingSteady(p, clip);
-    return { clip, stretches, long: stretches.reduce((sum, { from, to }) => sum + to - from, 0) };
-  });
-  if (jobs.some(({ long }) => long > STEADY_LONGEST))
-    return not('That is more than ten minutes of video. Cut the clip, and steady the parts that need it.');
+  const jobs = free.map((clip) => ({ clip, stretches: missingSteady(p, clip), long: unseen(p, clip) }));
+  if (free.some((clip) => isTooLong(p, clip))) return not(STEADY_TOO_LONG);
   const all = Math.max(
     1e-6,
     jobs.reduce((sum, { long }) => sum + long, 0),

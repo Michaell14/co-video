@@ -173,6 +173,12 @@ test('a pasted text becomes captions, and those that may be off are put right on
   await expect(line).toContainText(`${many} of ${many} to check`);
   await line.getByRole('button', { name: 'Next caption to check' }).click();
   await expect(line).toContainText(`1 of ${many} to check`);
+  // While the frame of a zoom is over the picture, its line is the only one, and this one is back after it.
+  await page.getByRole('button', { name: 'Zoom', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Zoom here' })).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(line).toContainText(`1 of ${many} to check`);
   // Whoever presses another on its lane means that one, and goes on from there.
   await page.locator(`[data-clip="${made[1].id}"]`).click({ position: { x: 8, y: 30 } });
   await expect(line).toContainText(made[1].text);
@@ -279,6 +285,40 @@ test('tapping along puts each caption where the space bar was pressed', async ({
   await expect(page.locator('.tl')).toBeVisible();
   await expect.poll(async () => (await captions(page)).length).toBe(made.length);
   await expect(line).toHaveCount(0);
+  expect(problems(errors)).toEqual([]);
+});
+
+test('the picture is not zoomed while somebody taps along: Enter and Escape are for one of them', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await localProject(page);
+  await lay(page);
+  await fromText(page, TEXT);
+  await expect(toast(page, /^Added \d+ captions/)).toBeVisible();
+  await inPage(page, (t) => void t.cmd.tapCaptions());
+  const line = tapping(page);
+  await expect(line).toContainText('Press the space bar when you hear:');
+  await heard(page, 30);
+  await page.keyboard.press('Space');
+  await expect(line).toContainText('1 of');
+
+  const why = 'Captions are being tapped. Press Done or Cancel under the picture first.';
+  const button = page.locator('.transport [data-zoom]');
+  const bar = page.getByRole('group', { name: 'Zoom in' });
+  await expect(button).toHaveAccessibleDescription(new RegExp(why));
+  await button.click({ force: true });
+  await expect(bar).toHaveCount(0);
+  await expect(line).toContainText('1 of');
+
+  // Given up, the picture can be zoomed again, and going on with tapping takes that frame away.
+  await page.keyboard.press('Escape');
+  await expect(line).toHaveCount(0);
+  await button.click();
+  await expect(bar).toBeVisible();
+  await toast(page, 'The captions are as they were.').getByRole('button', { name: 'Go on tapping' }).click();
+  await expect(line).toContainText('1 of');
+  await expect(bar).toHaveCount(0);
   expect(problems(errors)).toEqual([]);
 });
 

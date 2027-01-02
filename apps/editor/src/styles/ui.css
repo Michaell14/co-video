@@ -1041,6 +1041,9 @@
   justify-content: space-between;
   gap: 12px;
 }
+.working__words > .mono {
+  flex: none;
+}
 .working .progress {
   grid-column: 1;
 }

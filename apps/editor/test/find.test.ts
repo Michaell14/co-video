@@ -15,9 +15,10 @@ import {
 const names = (items: Findable[], query: string): string[] => find(items, query, (i) => i).map((i) => i.name);
 /** As the palette asks: by the name alone, without what a thing is described as. */
 const bare = ({ key, name, under }: Findable): Findable => ({ key, name, under });
-// The crossfade is there as a command, and as a tile in the library alone.
+// The crossfade is there as a command, and as a tile in the library alone. So is what hides an area.
 const added = transitions.filter((t) => t.key !== 'tr:crossfade');
-const palette = [...commands, ...looks, ...effects, ...added, ...titles].map(bare);
+const put = effects.filter((e) => e.key !== 'fx:hideArea');
+const palette = [...commands, ...looks, ...put, ...added, ...titles].map(bare);
 /** Commands that come later, with the words that are there for them. */
 const later: Findable[] = [
   { key: 'cmd:frame-vertical', name: 'Make the project vertical (9:16)' },
@@ -158,7 +159,25 @@ describe('finding things by what someone types', () => {
       ['all', 'join clips', 2, 'Make compound clip', 'Link clips'],
       ['all', 'animation', 2, 'Go to next keyframe of the selection'],
       ['all', 'blur', 1, 'Gaussian Blur'],
-      ['all', 'blur face', 1, 'Pixelate'],
+      ['all', 'blur face', 1, 'Hide an area of the picture'],
+      ['all', 'pixelate', 2, 'Hide an area of the picture', 'Pixelate'],
+      ['all', 'censor', 2, 'Hide an area of the picture'],
+      ['all', 'number plate', 1, 'Hide an area of the picture'],
+      ['all', 'license plate', 1, 'Hide an area of the picture'],
+      ['all', 'password', 1, 'Hide an area of the picture'],
+      ['effects', 'blur face', 2, 'Hide an Area'],
+      ['all', 'follow', 1, 'Follow something in the video'],
+      ['all', 'motion tracking', 1, 'Follow something in the video'],
+      ['all', 'tracker', 1, 'Follow something in the video'],
+      ['all', 'attach', 1, 'Follow something in the video'],
+      ['all', 'pin', 1, 'Follow something in the video'],
+      ['all', 'lost track', 1, 'Check the places where following was guessed'],
+      ['all', 'hide text', 1, 'Hide a place over all clips, titles too'],
+      ['all', 'stabilise', 1, 'Take the shaking out of the selected videos'],
+      ['all', 'stabilizer', 1, 'Take the shaking out of the selected videos'],
+      ['all', 'shaky', 1, 'Take the shaking out of the selected videos'],
+      ['all', 'steady', 1, 'Take the shaking out of the selected videos'],
+      ['all', 'wobble', 1, 'Take the shaking out of the selected videos'],
       ['all', 'contrast', 1, 'Brightness & Contrast'],
       ['all', 'saturation', 1, 'Hue & Saturation'],
       ['all', 'too dark', 2, 'Brightness & Contrast', 'Exposure'],

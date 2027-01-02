@@ -54,6 +54,7 @@ import { missingParts } from '../timeline/missingParts';
 import { keepAwake } from './awake';
 import { findBlack, type Black } from './black';
 import { BlackNotice } from './BlackNotice';
+import { HiddenNotice } from './HiddenNotice';
 import { chaptersOf } from './chapters';
 import { ChaptersRow } from './ChaptersRow';
 import { askEncoder, encodingKey } from './encoder';
@@ -1074,6 +1075,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           onUpTo={exportUpTo}
           onSoundOnly={() => update(forSound)}
         />
+
+        {!audioOnly && <HiddenNotice project={project} span={span} onShow={showBlack} />}
 
         <div className="exp__cols">
           <div className="form">

@@ -15,6 +15,7 @@ import {
   type Place,
   type Project,
 } from '@tandem/core';
+import { whyTapping } from './captionBar';
 import { whyNoEdit } from './why';
 import { LOCKED } from './works';
 import { nextZoom, zoomTarget } from './zooms';
@@ -60,7 +61,7 @@ export function zoomNow(p: Project, selection: readonly ID[], frame: number, who
   const next = id ? nextZoom(p, id, frame) : 'in';
   const elsewhere = selection.some((one) => p.clips[one] && canMove(p.clips[one]));
   const why = id ? null : locked ? LOCKED : elsewhere ? NOT_ON_IT : NO_PICTURE_HERE;
-  return { id, next, why: whyNoEdit(who) ?? why };
+  return { id, next, why: whyNoEdit(who) ?? whyTapping() ?? why };
 }
 
 /** Whether `frame` is one of those the clip is seen at. */

@@ -4,11 +4,14 @@
  */
 import {
   deepEqual,
+  doubtPath,
   evalKeyframes,
   fpsOf,
   HIDE_AREA,
   isCompound,
+  isDoubtPath,
   isLook,
+  isOfMask,
   LOOK_ID,
   maskKeyOf,
   newId,
@@ -45,6 +48,9 @@ const SOUND_PATHS = ['volume', 'pan'] as const;
 /** The look of a clip is among its effects, and pasted by itself: its paths and theirs are apart. */
 const isLookPath = (path: string): boolean => path.startsWith(`fx:${LOOK_ID}:`);
 const isMaskPath = (path: string): boolean => maskKeyOf(path) !== null;
+/** What is known of a way that was followed goes with that way, and is no property of its own. */
+const isTransformPath = (path: string): boolean =>
+  oneOf(TRANSFORM_PATHS)(path) || path === doubtPath({ kind: 'clip' });
 const isFxPath = (path: string): boolean => path.startsWith('fx:') && !isLookPath(path);
 
 /** Whether the clip shows a file of its own that can be fitted into the frame in one way or another. */
@@ -116,7 +122,10 @@ export function copiedAttributes(clips: Clip[], fps: number): AttributeClipboard
           text: picture.text ? styleOf(picture.text) : null,
           keyframes: pathsOf(
             picture.keyframes,
-            (path) => isFxPath(path) || isLookPath(path) || isMaskPath(path) || oneOf(TRANSFORM_PATHS)(path),
+            // Whether a way is right in this clip says nothing of another one, which shows something else.
+            (path) =>
+              !isDoubtPath(path) &&
+              (isFxPath(path) || isLookPath(path) || isMaskPath(path) || oneOf(TRANSFORM_PATHS)(path)),
           ),
         }
       : null,
@@ -227,7 +236,7 @@ export function attributePatch(
       const ofOne = (id: string, moving: Keyframes): Keyframes =>
         Object.fromEntries(
           Object.entries(moving).flatMap(([path, keys]) =>
-            path.startsWith(`fx:${id}:`) ? [[path.split(':')[2], keys]] : [],
+            path.startsWith(`fx:${id}:`) && !isDoubtPath(path) ? [[path.split(':')[2], keys]] : [],
           ),
         );
       // Nor does it need the same area twice, which every other paste would add.
@@ -270,14 +279,14 @@ export function attributePatch(
       carry(pathsOf(look.keyframes, oneOf(TRANSFORM_PATHS)), (path, value) =>
         Object.assign(patch, { [path]: value }),
       );
-      replaced.push(oneOf(TRANSFORM_PATHS));
+      replaced.push(isTransformPath);
     }
     if (wants('mask')) {
       patch.mask = look.mask;
       carry(look.mask ? pathsOf(look.keyframes, isMaskPath) : {}, (path, value) => {
         patch.mask = patch.mask && { ...patch.mask, [maskKeyOf(path)!]: value };
       });
-      replaced.push(isMaskPath);
+      replaced.push(isOfMask);
     }
   }
   if (!Object.keys(patch).length) return null;
@@ -290,7 +299,9 @@ export function attributePatch(
     patch,
     // What moves only so that a title stays where it is seen is no pasted transform.
     parts: ATTRIBUTE_PARTS.filter((part) => wants(part) && changes(clip, patch, moves, gone, part)),
-    stilled: gone.some((path) => (isFxPath(path) ? !Object.keys(moves).some(isFxPath) : !moves[path])),
+    stilled: gone
+      .filter((path) => !isDoubtPath(path))
+      .some((path) => (isFxPath(path) ? !Object.keys(moves).some(isFxPath) : !moves[path])),
   };
 }
 

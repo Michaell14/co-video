@@ -3,6 +3,7 @@
  * the panel then opens at that row with the keyboard in it. Nothing about the film changes by that.
  */
 import {
+  canSteady,
   clipAt,
   linkedIds,
   lookOf,
@@ -13,6 +14,8 @@ import {
   type Project,
 } from '@tandem/core';
 import { hasCurve } from '../features/inspector/curve';
+import { goesAlong } from './followFrame';
+import { hiddenAreas } from './hiding';
 import { hasPicture, isFilm, lookTargets } from './looks';
 
 interface Row {
@@ -53,6 +56,17 @@ export const ROWS = {
     has: placed,
     without: 'Select a clip with a picture to move it in the frame.',
   },
+  follow: {
+    section: 'transform',
+    has: goesAlong,
+    without: 'Select the title or the picture that is to go along.',
+    shared: true,
+  },
+  steady: {
+    section: 'transform',
+    has: (c) => canSteady(c) || (c.type === 'video' && !!c.seqId),
+    without: 'Select a video to take the shaking out of it.',
+  },
   flip: { section: 'transform', has: placed, without: 'Select a clip with a picture to flip it.' },
   rotation: { section: 'transform', has: placed, without: 'Select a clip with a picture to rotate it.' },
   opacity: {
@@ -66,6 +80,12 @@ export const ROWS = {
     without: 'Select a clip with a picture to blend it with what is below.',
   },
   mask: { section: 'mask', has: hasPicture, without: 'Select a clip with a picture to mask it.' },
+  hidden: {
+    section: 'hidden',
+    has: (c) => hiddenAreas(c).length > 0,
+    without: 'Hide an area of a clip first.',
+    shared: true,
+  },
   'fx:look:amount': {
     section: 'look',
     has: (c) => !!lookOf(c),

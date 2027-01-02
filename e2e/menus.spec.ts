@@ -279,6 +279,7 @@ test('the menu of a clip has what is wanted every minute, and leads to the rest'
     'Zoom back',
     'Slow move…',
     'Mask…',
+    'Hide an area',
     'In the corner',
     'Whole again',
   ]);

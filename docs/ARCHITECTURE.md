@@ -1010,13 +1010,30 @@ Somebody relies on it, so a few things are different from other effects:
 - Its keyframes stay on the picture, like those of a mask, and that holds for every single one. Where
   another speed, a ramp, the other direction or another frame rate would let what is hidden come out for a
   moment between two keyframes, the area is set anew picture by picture (`areasKept` in `ops.ts`).
+  Whatever gives a clip other pictures of its file goes through `onPicture` there. When somebody takes back
+  such a step after somebody else has had the area follow, the store takes the area along (`keepHidden`).
+  When two people do the one and the other at the same moment, or without a connection, the window that had the
+  area follow takes it along as soon as the other change comes in (`state/staysOn.ts`). What is not covered:
+  that window is closed before the two have met.
+- Its keyframes have no marks on the timeline and no curve (`isOfHidden` in `features/timeline/keyframes.ts`).
+  A mark and “Use for all” stand for everything in the clip, and would take the area off what it covers.
 - While a decoder is on its way and an older picture is shown, the area lies where it is in that one.
 - A clip onto which effects are pasted keeps the areas that are hidden in it.
 - `shownElsewhere` finds the other clips of the same file that still show what is hidden in this one.
 
 It hides in what is drawn: the preview and the film. The file itself, its small pictures in the library
 and on the timeline, and the source monitor show it as it was filmed, and so does a project that is
-given to somebody with its media.
+given to somebody with its media. The editor says that where somebody would believe otherwise: in the section
+“Hidden areas” of the clip, on the clip in the timeline, in the source monitor and where a project is shared.
+Before an export it names the clips in which something is hidden (`hiddenPlaces`), to be looked through, and
+those that show the same recording with nothing hidden in them (`barePlaces`). When another file is put behind
+a clip it says that the area was placed on the one before.
+
+On the screen the areas are not among the effects of a clip: `otherEffects` leaves them out, and
+`features/inspector/HiddenSection.tsx` has them. `HiddenHandles.tsx` gives the open one the same handles as a
+mask has. It lies in the picture of the file, before the clip is mirrored and before its shaking is taken
+out, so `areaOnPicture.ts` turns what is kept into what is seen and back. Of a mask and an area of one clip
+the one that was taken last has the handles (`state/maskInView.ts`).
 
 ### Titles and the shape of the frame
 
@@ -1351,6 +1368,17 @@ leaves the fewest keyframes from which no frame is off by more than about two pi
 what was guessed it goes straight from one sure place to the next. `state/following.ts` is what the editor
 calls. It plans on the project as it is once the looking is over, and makes one step.
 
+Where nobody has seen whether it is still right is written down with the keyframes (`doubts.ts`), as a path of
+its own beside them whose values are held: seen, guessed, lost. So a cut, a trim, another speed or a copy takes
+it along, and a clip that is pulled out later says that nothing followed in the new part. `worthALook` leaves
+out what is over in one frame. `doubtsOf` reads it for the screens: a band on the clip, painted by the canvas
+of the lane (`laneCanvas.ts`) and for a title by the clip itself, the sign “Check”, the places in the inspector
+(`features/inspector/FollowRow.tsx`) and those that the export names first. It moves nothing, has no diamonds
+and is not copied with attributes. “It is right here” (`withoutDoubt`) takes a stretch out.
+
+`state/followFrame.ts` decides in which video is looked and keeps the box that is drawn in the viewer
+(`features/viewer/FollowFrame.tsx`). `state/followCommands.ts` has the commands.
+
 **Steadying** (`media/steady.ts`, `packages/core/src/steady.ts`). How the picture moves from one frame to the
 next is measured on small pieces all over it, and the largest number of pieces that agree on one shift, turn
 and size is taken for the room (`motionBetween`). People who walk through are outvoted. From that each frame
@@ -1374,6 +1402,11 @@ is found by its first frame fitting nothing before it, and is smooth for itself.
 - It goes by the time of the frame that is really shown (`TextureSource.at`). While a decoder is on its way
   that is an older one than was asked for.
 - `intoPicture` and `outOfPicture` know of it, so handles, hidden areas and following do too.
+- On the screen it is a row of the section Transform (`features/inspector/SteadyRow.tsx`), which goes by
+  `steadyNow` in `state/steadyCommands.ts` for one clip or several. How much is written when the slider is let
+  go of: each writing of `Clip.steady` sends its path to everybody again. A clip in the state `part` has the
+  sign “Check” in the timeline (`isPartSteady`, which remembers its answer for each clip, since it is asked
+  with every picture of the lanes).
 
 ### Recording
 

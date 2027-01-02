@@ -30,6 +30,7 @@ import {
   mediaToStream,
   neighbors,
   newId,
+  onPicture,
   openGap,
   PASTE_FROM_ELSEWHERE,
   pasteClips,
@@ -1030,6 +1031,9 @@ function swapped(
     room = asset.duration <= 0 ? Infinity : Math.floor((left * fpsNum) / fpsDen + 1e-6);
   }
   const duration = Math.max(1, Math.min(clip.duration, room));
+  // Another part of the same recording: a mask that moves and what is hidden in it know their way there.
+  if (asset.id === clip.assetId && Object.keys(clip.keyframes).length)
+    patch.keyframes = onPicture(p, clip, { ...clip, ...patch, duration });
   if (duration === clip.duration) return { patch, shortened: false };
   patch.duration = duration;
   if (clip.fadeIn > duration) patch.fadeIn = duration;

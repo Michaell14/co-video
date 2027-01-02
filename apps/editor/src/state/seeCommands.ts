@@ -19,8 +19,11 @@ import { handFocus } from '../ui/layers';
 import { isPhone } from '../features/share/device';
 import { picturesNow, useArranging, whyNotSo } from './arranging';
 import { cmd, editing, frame } from './commands';
+import { followSelected, leaveFollow, nextPlace } from './followCommands';
+import { hideHere, hidePlace } from './hideCommands';
 import { sayDone } from './sayDone';
 import type { Command } from './shortcuts';
+import { steady } from './steadyCommands';
 import { useUI } from './ui';
 import type { Worked } from './works';
 import { arrives, FIRST_PLACE, useZoomFrame, zoomNow, type ZoomNow } from './zoomFrame';
@@ -51,11 +54,12 @@ export function startZoom(of?: ID): void {
   editing((s) => {
     if (isPhone()) return void toast(ZOOM_NEEDS_ROOM, 'info');
     const { id, why } = now(s, of);
-    if (!id) return void toast(why!, 'info');
+    if (!id || why) return void toast(why!, 'info');
     if (ui().sourceAsset !== null) cmd.closeSource();
     // Which clip moves is seen on the timeline.
     if (!ui().selection.includes(id)) ui().select([id]);
     if (ui().workspace !== 'edit') ui().set({ workspace: 'edit' });
+    leaveFollow();
     useZoomFrame.setState({ open: { id, place: FIRST_PLACE, fresh: true } });
   });
 }
@@ -87,7 +91,7 @@ export function zoomHere(): void {
 export function zoomBack(of?: ID): void {
   editing((s) => {
     const { id, why } = now(s, of);
-    if (!id) return void toast(why!, 'info');
+    if (!id || why) return void toast(why!, 'info');
     const { seconds, pieces } = useZoomFrame.getState();
     leaveZoom();
     showZoom(s, frame(), zoomBackIn(s, id, frame(), { seconds, pieces }));
@@ -180,6 +184,31 @@ export function moveSlowly(kind: SlowMove | null): void {
 }
 
 export const SEE_COMMANDS: Command[] = [
+  { id: 'hide-area', title: 'Hide an area of the picture', group: 'Picture', run: () => hideHere() },
+  {
+    id: 'hide-place',
+    title: 'Hide a place over all clips, titles too',
+    group: 'Picture',
+    run: () => hidePlace(),
+  },
+  {
+    id: 'follow',
+    title: 'Follow something in the video',
+    group: 'Picture',
+    run: () => followSelected(),
+  },
+  {
+    id: 'follow-check',
+    title: 'Check the places where following was guessed',
+    group: 'Picture',
+    run: () => nextPlace(1),
+  },
+  {
+    id: 'steady',
+    title: 'Take the shaking out of the selected videos',
+    group: 'Picture',
+    run: () => void steady(),
+  },
   { id: 'zoom-place', title: 'Zoom in on a place', group: 'Picture', run: () => startZoom() },
   { id: 'zoom-back', title: 'Zoom back out', group: 'Picture', run: () => zoomBack() },
   {

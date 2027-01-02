@@ -13,11 +13,12 @@ import {
   type Mask,
   type MaskKey,
 } from '@tandem/core';
-import { useMaskInView } from '../../state/maskInView';
+import { useHiddenInView, useMaskInView } from '../../state/maskInView';
 import { patchClips } from '../../state/props';
 import { isPhone } from '../share/device';
 import { Segmented, Switch } from '../../ui/core';
 import { NumericRow, Row, Section } from './controls';
+import { FollowRow } from './FollowRow';
 import { NumberSetting, shared } from './several';
 
 const SHAPES = [
@@ -58,6 +59,7 @@ export function MaskSection({ clips }: { clips: Clip[] }) {
       {masked.length > 0 && (
         <>
           {clips.length === 1 && !isPhone() && <InView clip={clips[0].id} />}
+          {clips.length === 1 && <FollowRow clip={clips[0]} goal={{ kind: 'mask', id: clips[0].id }} />}
           {PLACE.map(({ key, label, max, most }) => (
             <NumericRow
               key={key}
@@ -132,9 +134,22 @@ export function MaskSection({ clips }: { clips: Clip[] }) {
 function InView({ clip }: { clip: ID }) {
   useEffect(() => {
     useMaskInView.setState({ clip });
+    useHiddenInView.setState({ first: false });
     return () => useMaskInView.setState((now) => (now.clip === clip ? { clip: null } : now));
   }, [clip]);
+  const area = useHiddenInView((h) => h.first && h.clip === clip);
   return (
-    <p className="form__hint">Drag the mask in the picture. Close this section to take the clip itself.</p>
+    <p className="form__hint">
+      {area ? (
+        <>
+          A hidden area has the handles in the picture.
+          <button className="insp__linkbtn" onClick={() => useHiddenInView.setState({ first: false })}>
+            Take the mask instead
+          </button>
+        </>
+      ) : (
+        'Drag the mask in the picture. Close this section to take the clip itself.'
+      )}
+    </p>
   );
 }

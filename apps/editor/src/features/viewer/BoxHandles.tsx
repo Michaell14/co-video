@@ -23,6 +23,7 @@ import {
   sizedBy,
   type Grip,
   type PictureBox,
+  type Sides,
 } from './boxOnPicture';
 import { angleStep } from './geometry';
 import './boxHandles.css';
@@ -58,6 +59,8 @@ export interface BoxHandlesProps {
   box: PictureBox;
   shape: 'rect' | 'ellipse';
   radius?: number;
+  /** How small and how large its sides can be, as shares of the picture. */
+  sides?: Sides;
   /** Before anything is written: a step of the history begins. */
   onStart: () => void;
   /** What of it is another than before. Everything until the next start is one step. */
@@ -94,6 +97,7 @@ export function BoxHandles({
   box,
   shape,
   radius,
+  sides,
   onStart,
   onChange,
   onGiveUp,
@@ -192,7 +196,7 @@ export function BoxHandles({
     if (d.grip !== 'move')
       return write(
         d.from,
-        pulledBy(picture, d.from, d.grip, by, { keep: e.shiftKey, middle: e.altKey }),
+        pulledBy(picture, d.from, d.grip, by, { keep: e.shiftKey, middle: e.altKey, sides }),
         d.wrote,
       );
     // With Shift it goes one way only: the one it has gone further.
@@ -220,9 +224,9 @@ export function BoxHandles({
             : e.key === 'ArrowDown'
               ? movedBy(picture, box, [0, h])
               : e.key === '+' || e.key === '='
-                ? sizedBy(box, LARGER)
+                ? sizedBy(box, LARGER, sides)
                 : e.key === '-' || e.key === '_'
-                  ? sizedBy(box, 1 / LARGER)
+                  ? sizedBy(box, 1 / LARGER, sides)
                   : null;
     if (!next) return;
     keepKey(e);

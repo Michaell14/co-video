@@ -34,6 +34,7 @@ export * from './mixProfile';
 export * from './color';
 export * from './presence';
 export * from './review';
+export * from './doubts';
 export * from './follow';
 export * from './followPath';
 export * from './marks';

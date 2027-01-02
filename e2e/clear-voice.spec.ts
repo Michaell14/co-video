@@ -14,7 +14,12 @@ const select = (page: Page, ids: string[]): Promise<void> =>
 const toggle = (page: Page) => page.locator('.insp').getByRole('switch', { name: 'Clear voice' });
 const strength = (page: Page) =>
   page.locator('.insp').getByRole('slider', { name: 'Clear voice, how strong' });
-const line = (page: Page) => page.locator('.insp .insp__line');
+/** What is said under the switch: other switches, such as the one for a steady picture, have a line as well. */
+const line = (page: Page) =>
+  page
+    .locator('.insp .section')
+    .filter({ has: page.getByRole('switch', { name: 'Clear voice' }) })
+    .locator('.insp__line');
 const lying = (page: Page, id: string) => page.locator(`[data-clip="${id}"]`);
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text });
 

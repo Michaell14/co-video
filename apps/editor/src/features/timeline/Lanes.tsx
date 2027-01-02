@@ -22,6 +22,7 @@ import {
   Type,
   Unlink2,
   VolumeOff,
+  VenetianMask,
   VolumeX,
 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -36,9 +37,9 @@ import {
   clipColor,
   clipEnd,
   clipsOnTrack,
+  doubtsOf,
   cutTransitionWindow,
   duckingOnTrack,
-  effectsOf,
   fpsOf,
   isRefused,
   lookOf,
@@ -118,11 +119,14 @@ import { useSpeech } from '../../session/useSpeech';
 import { gapAt, gapBefore } from '../../state/gaps';
 import { driftOf, driftSpoken, driftText } from '../../state/inSync';
 import { hearPause, keepPause } from '../../state/hearCommands';
+import { hides, otherEffects } from '../../state/hiding';
 import type { Lost } from '../../state/makeWay';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
 import { hasPicture } from '../../state/looks';
 import { cutPair, endsPair, neighboursPair, showPair, type Pair } from '../../state/pair';
 import { useUnsureCaptions } from '../../state/captionBar';
+import { doubtsTip } from '../../state/followFrame';
+import { isPartSteady, STEADY_PART } from '../../state/steadying';
 import { pauseAt, usePauseMarks, type PauseMark } from '../../state/pausesPanel';
 import { commit } from '../../state/props';
 import { isSelecting } from '../../state/selecting';
@@ -256,11 +260,13 @@ const CHIP_ICONS: Record<ChipId, typeof Film> = {
   silent: VolumeX,
   unheard: VolumeOff,
   lost: TriangleAlert,
+  check: TriangleAlert,
   empty: SquareDashed,
   freeze: Snowflake,
   speed: Gauge,
   uses: Copy,
   linked: Link2,
+  hides: VenetianMask,
   effects: Sparkles,
   look: Aperture,
   graded: Blend,
@@ -2769,6 +2775,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                     fadeMoved={fading?.id === c.id && fading.moved}
                     missing={missing}
                     unsure={unsure.has(c.id)}
+                    partSteady={isPartSteady(live, c)}
                     arrival={arrival}
                     undecodable={damaged}
                     soundLost={lost?.lost ?? null}
@@ -2996,6 +3003,8 @@ interface ClipViewProps {
   missing: boolean;
   /** A caption that may be in the wrong place, while they are gone through. */
   unsure: boolean;
+  /** It was pulled out beyond what was looked through to take its shaking out. */
+  partSteady: boolean;
   /** Somebody else is sending that file, or one inside this compound clip, at this moment. */
   arrival: Arrival | null;
   /** What the clip shows of its media cannot be decoded on this page. */
@@ -3057,6 +3066,7 @@ const ClipView = memo(function ClipView({
   fadeMoved,
   missing,
   unsure,
+  partSteady,
   arrival,
   undecodable,
   soundLost,
@@ -3091,7 +3101,9 @@ const ClipView = memo(function ClipView({
   // The least a transition is drawn at, so it can be grabbed. On a short clip that would leave
   // nothing of the clip itself to take hold of, so there it gives way.
   const grip = Math.min(6, w * 0.3);
-  const effects = effectsOf(clip).length;
+  const effects = otherEffects(clip).length;
+  const covers = hides(clip);
+  const doubts = doubtsOf(clip);
   const look = lookOf(clip);
   const graded = !!clip.grade && clip.grade.enabled;
   // A page with no decoder at all is not said to lack the one this file needs.
@@ -3121,6 +3133,7 @@ const ClipView = memo(function ClipView({
           pictureLost: pictureLost && { lost: pictureLost, from: pictureLostAt ?? clip.start, cut: lossCut },
           overlapping,
           drift,
+          partSteady,
           repeats: repeatsHead + repeatsTail > 0,
         },
         compound,
@@ -3212,8 +3225,12 @@ const ClipView = memo(function ClipView({
               {pictureLost ? pictureLossChip(pictureLost) : soundLossChip(soundLost!)}
             </span>
           )}
-          {unsure && (
-            <span className="clip__chip clip__chip--warn clip__chip--tip" data-chip="check" {...tip(UNSURE)}>
+          {(unsure || doubts.length > 0 || partSteady) && (
+            <span
+              className="clip__chip clip__chip--warn clip__chip--tip"
+              data-chip="check"
+              {...tip(checkTip(unsure, doubts.length, partSteady))}
+            >
               {w >= CHECK_W ? 'Check' : '?'}
             </span>
           )}
@@ -3252,6 +3269,11 @@ const ClipView = memo(function ClipView({
           )}
           {graded && <Blend className="clip__flag" />}
           {look?.enabled && <Aperture className="clip__flag" />}
+          {covers && (
+            <span className="clip__chip clip__chip--tip clip__chip--sign" data-chip="hides" {...tip(HIDES)}>
+              <VenetianMask />
+            </span>
+          )}
           {effects > 0 && (
             <span className="clip__chip">
               <Sparkles />
@@ -3260,6 +3282,14 @@ const ClipView = memo(function ClipView({
           )}
         </div>
       )}
+      {!isMedia(clip) &&
+        doubts.map(({ path, from, to }) => (
+          <i
+            key={`${path} ${from}`}
+            className="clip__doubt"
+            style={{ left: from * ppf, width: (to - from) * ppf }}
+          />
+        ))}
       {heard && (
         <CrossfadeBar heard={heard} ppf={ppf} grip={grip} selected={transSel === 'in'} settings={settings} />
       )}
@@ -3324,7 +3354,17 @@ const ClipView = memo(function ClipView({
 const DRIFT_W = 90;
 /** From this width on a word fits beside the name. */
 const CHECK_W = 120;
+/** What is drawn on a lane is made of the files as they are. */
+const HIDES = 'Something is hidden in this clip. The small pictures here still show it.';
 const UNSURE = 'This caption may be more than a second off.';
+const checkTip = (unsure: boolean, doubts: number, partSteady: boolean): string =>
+  [
+    unsure && UNSURE,
+    doubts > 0 && doubtsTip(doubts),
+    partSteady && `${STEADY_PART} The inspector can look at the rest.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
 /** What the chip of a clip that is out of sync means, and where it is put right. */
 const driftTip = (clip: Clip, drift: number): string =>

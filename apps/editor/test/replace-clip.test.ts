@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  animated,
   applyEdits,
   ASSET_DEFAULTS,
   clipEnd,
   DEFAULT_GRADE,
   emptyProject,
+  hideArea,
   makeClip,
   makeEffect,
   makeTrack,
@@ -129,6 +131,25 @@ describe('replacing the media of a clip', () => {
     expect(applyEdits(slow, replaceEdits(slow, 'shot', slow.assets.short).edits).clips.shot.duration).toBe(
       120,
     );
+  });
+
+  it('keeps what is hidden on the picture when another part of the same recording is shown', () => {
+    const base = project();
+    const hid = hideArea(base, 'shot', 100, {});
+    const path = `fx:${hid.effectId}:x`;
+    const way = [0, 119].map((t) => ({ t, v: 0.2 + t / 200, e: 'linear' as const }));
+    const p = applyEdits(base, [
+      ...hid.edits,
+      { op: 'updateClip', id: 'shot', patch: { keyframes: { ...base.clips.shot.keyframes, [path]: way } } },
+    ]);
+    // A second later in the file: what was covered at frame 30 is shown at frame 0.
+    const { shot } = applyEdits(p, replaceEdits(p, 'shot', p.assets.take1, 3).edits).clips;
+    for (const t of [0, 40, 80])
+      expect(animated(shot, path, t, 0)).toBeCloseTo(animated(p.clips.shot, path, t + 30, 0), 3);
+    expect(shot.keyframes.opacity).toEqual(p.clips.shot.keyframes.opacity);
+    // In another file nobody knows where it lies.
+    const other = applyEdits(p, replaceEdits(p, 'shot', p.assets.take2, 3).edits).clips.shot;
+    expect(other.keyframes).toEqual(p.clips.shot.keyframes);
   });
 
   it('removes the sound of a picture whose new file has none, and unlinks what is left', () => {

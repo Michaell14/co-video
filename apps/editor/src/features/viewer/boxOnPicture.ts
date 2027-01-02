@@ -42,6 +42,8 @@ export const SIDE_GRIPS: readonly Grip[] = [
 /** The smallest and the largest a side can be, as a share of the picture. */
 export const SMALLEST = 0.02;
 export const LARGEST = 2;
+export type Sides = readonly [smallest: number, largest: number];
+const SIDES: Sides = [SMALLEST, LARGEST];
 
 const DEG = Math.PI / 180;
 
@@ -127,6 +129,8 @@ export interface Pull {
   keep?: boolean;
   /** Its middle stays, and the side across goes the other way. */
   middle?: boolean;
+  /** How small and how large its sides can be. */
+  sides?: Sides;
 }
 
 /** `from` with a grip pulled by so many pixels of the picture. What lies across from the grip stays. */
@@ -135,18 +139,19 @@ export function pulledBy(
   from: PictureBox,
   grip: Grip,
   by: Point,
-  { keep, middle }: Pull = {},
+  { keep, middle, sides = SIDES }: Pull = {},
 ): PictureBox {
+  const [smallest, largest] = sides;
   const [dx, dy] = turned(by, -from.turn);
   const [w, h] = [from.w * picture.boxW, from.h * picture.boxH];
   const twice = middle ? 2 : 1;
   const side = (now: number, more: number, whole: number): number =>
-    within(now + more * twice, SMALLEST * whole, LARGEST * whole);
+    within(now + more * twice, smallest * whole, largest * whole);
   let wide = side(w, grip.x * dx, picture.boxW);
   let high = side(h, grip.y * dy, picture.boxH);
   if (keep && grip.x && grip.y) {
-    const least = Math.max((SMALLEST * picture.boxW) / w, (SMALLEST * picture.boxH) / h);
-    const most = Math.min((LARGEST * picture.boxW) / w, (LARGEST * picture.boxH) / h);
+    const least = Math.max((smallest * picture.boxW) / w, (smallest * picture.boxH) / h);
+    const most = Math.min((largest * picture.boxW) / w, (largest * picture.boxH) / h);
     const k = within(Math.max(wide / w, high / h), least, most);
     [wide, high] = [w * k, h * k];
   }
@@ -161,9 +166,9 @@ export function pulledBy(
 }
 
 /** `from` larger or smaller around its middle. */
-export function sizedBy(from: PictureBox, k: number): PictureBox {
-  const most = Math.min(LARGEST / from.w, LARGEST / from.h);
-  const least = Math.max(SMALLEST / from.w, SMALLEST / from.h);
+export function sizedBy(from: PictureBox, k: number, [smallest, largest]: Sides = SIDES): PictureBox {
+  const most = Math.min(largest / from.w, largest / from.h);
+  const least = Math.max(smallest / from.w, smallest / from.h);
   const by = within(k, Math.min(1, least), Math.max(1, most));
   return { ...from, w: from.w * by, h: from.h * by };
 }

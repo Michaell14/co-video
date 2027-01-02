@@ -37,6 +37,7 @@ import {
 import { useArriving, useOfflineNotice, useProject, useSession, useSessionMeta } from '../../session/hooks';
 import { cmd } from '../../state/commands';
 import { arrivalNotice, mediaAvailable } from '../../state/media';
+import { hiddenInFile } from '../../state/hiding';
 import { useOpenFile } from '../../state/seen';
 import { monitorKeyOf, shortcutOf } from '../../state/shortcuts';
 import { ADD_HINT, beginsPicture, insertHint, overwriteHint, type PlacingHow } from '../../state/threePoints';
@@ -53,6 +54,9 @@ import { Scrubber } from './Scrubber';
 import { markedRange, rememberSource, resumeAt } from './sourceMarks';
 import { frameShownAt, NO_FILE, rangeOfFile, secondsOfFrame } from './sourceProject';
 import { SourceWave } from './SourceWave';
+
+const BARE =
+  'This is the file itself. What is hidden in its clips is seen here, and not in the exported film.';
 
 /** How long until a file that did not come is asked for again. */
 const ASK_AGAIN_MS = 1000;
@@ -286,11 +290,23 @@ function Head({ asset, drag }: { asset: Asset; drag: { sourceIn: number; sourceO
         </span>
       </span>
       <span className="badge">Source</span>
+      <Uncovered asset={asset} />
       <span style={{ flex: 1 }} />
       <IconButton label="Close source monitor" keys="escape" small onClick={() => cmd.closeSource()}>
         <X />
       </IconButton>
     </div>
+  );
+}
+
+/** The file is shown as it is. Where something is hidden in it on a timeline that is said, as it is seen here. */
+function Uncovered({ asset }: { asset: Asset }) {
+  const hidden = useProject((p) => hiddenInFile(p, asset.id));
+  if (!hidden) return null;
+  return (
+    <span className="badge badge--amber source__bare" {...tip(BARE)} aria-description={BARE}>
+      Not hidden here
+    </span>
   );
 }
 

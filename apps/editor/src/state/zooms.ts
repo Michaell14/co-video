@@ -73,9 +73,15 @@ export const zoomToIn = (s: WorkHost, id: ID, frame: number, place: Place, opts?
     zoomTo(p, id, frame, place, opts),
   );
 
-/** Zoom back out to how the picture lies when nothing moves it. */
+/**
+ * Zoom back out to how the picture lies when nothing moves it. How large it was shown is no longer said: it was
+ * when it was zoomed in on, and out here it is not true any more.
+ */
 export const zoomBackIn = (s: WorkHost, id: ID, frame: number, opts?: ZoomOptions): Worked =>
-  zoom(s, id, 'Zoomed back out', 'The picture is not zoomed in here.', (p) => zoomBack(p, id, frame, opts));
+  zoom(s, id, 'Zoomed back out', 'The picture is not zoomed in here.', (p) => ({
+    ...zoomBack(p, id, frame, opts),
+    enlarged: 1,
+  }));
 
 function zoom(s: WorkHost, id: ID, done: string, already: string, plan: (p: Project) => MoveResult): Worked {
   const no = mayNot(s);

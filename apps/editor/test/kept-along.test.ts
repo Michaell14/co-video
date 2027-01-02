@@ -1,6 +1,7 @@
 /** Moving masks, hidden areas and words that have a time, where clips are copied, slipped and rippled. */
 import { describe, expect, it } from 'vitest';
 import {
+  animated,
   applyEdits,
   DEFAULT_MASK,
   DEFAULT_TEXT,
@@ -20,7 +21,7 @@ import { slipFrom } from '../src/features/timeline/holding';
 import { attributePatch, copiedAttributes } from '../src/state/attributes';
 import { trimEdge, type RippleSpan } from '../src/state/edits';
 import { withMarkers } from '../src/state/follow';
-import { speedEdits, speedGesture, speedRippleEdits, speedStepped } from '../src/state/timing';
+import { reverseEdits, speedEdits, speedGesture, speedRippleEdits, speedStepped } from '../src/state/timing';
 import { clip, stage, track } from './watch-stage';
 
 const line = (a: number, b: number): Keyframe[] => [
@@ -78,6 +79,31 @@ describe('a mask that moves', () => {
     const back = slipFrom(other, [was]).clips.one;
     expect(back.sourceIn).toBe(5);
     expect(back.keyframes).toEqual({ ...was.keyframes, opacity: line(1, 0.5) });
+  });
+});
+
+describe('a clip that is turned round', () => {
+  it('plays its moving mask and what is hidden in it backwards with the picture, and nothing else', () => {
+    const { p } = stage([track('v1', 0)], [clip('one', 'v1', 0, 61, moving)]);
+    const hid = hideArea(p, 'one', 0, {});
+    const path = `fx:${hid.effectId}:x`;
+    const q = applyEdits(p, [
+      ...hid.edits,
+      {
+        op: 'updateClip',
+        id: 'one',
+        patch: { keyframes: { ...moving.keyframes, [path]: line(0.1, 0.9), opacity: line(1, 0) } },
+      },
+    ]);
+    const turned = applyEdits(q, reverseEdits(q, ['one'], true));
+    const at = (r: Project, key: string, t: number): number => animated(r.clips.one, key, t, 0);
+    for (const t of [0, 7, 30, 60]) {
+      expect(at(turned, path, t)).toBeCloseTo(at(q, path, 60 - t), 6);
+      expect(at(turned, maskPath('x'), t)).toBeCloseTo(at(q, maskPath('x'), 60 - t), 6);
+      expect(at(turned, 'opacity', t)).toBe(at(q, 'opacity', t));
+    }
+    const back = applyEdits(turned, reverseEdits(turned, ['one'], false));
+    for (const t of [0, 7, 30, 60]) expect(at(back, path, t)).toBeCloseTo(at(q, path, t), 6);
   });
 });
 

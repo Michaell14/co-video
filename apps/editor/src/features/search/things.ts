@@ -1,5 +1,13 @@
 /** Everything of the editor that can be looked for, as `find` takes it: the keys of the word list are made here. */
-import { EFFECTS, LOOKS, TRANSITIONS, type EffectDef, type LookDef, type TransitionDef } from '@tandem/core';
+import {
+  EFFECTS,
+  HIDE_AREA,
+  LOOKS,
+  TRANSITIONS,
+  type EffectDef,
+  type LookDef,
+  type TransitionDef,
+} from '@tandem/core';
 import type { FontChoice } from '../../fonts';
 import { CROSSFADE } from '../../state/crossfades';
 import {
@@ -24,7 +32,8 @@ export const asEffect = (e: EffectDef): Findable => ({
   key: `fx:${e.id}`,
   name: e.name,
   description: e.description,
-  under: ['fx:*'],
+  // The command for it has its words.
+  under: e.id === HIDE_AREA ? ['fx:*', 'cmd:hide-area'] : ['fx:*'],
 });
 export type TransitionTile = Pick<TransitionDef, 'id' | 'name' | 'description'> & { category: string };
 /**

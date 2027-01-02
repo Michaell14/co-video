@@ -4,8 +4,17 @@
  * said each time and not only offered.
  */
 import {
+  animated,
   canMove,
+  clipEnd,
+  doubtPath,
+  doubtsOf,
+  effectsOf,
+  everySequence,
+  FACE,
+  fxPath,
   fpsOf,
+  hiddenAt,
   hideArea,
   hideOverAll,
   hideThereToo,
@@ -13,7 +22,9 @@ import {
   shownElsewhere,
   sourceTimeAt,
   type Clip,
+  type Doubt,
   type EffectInstance,
+  type FilmArea,
   type HideOptions,
   type ID,
   type Project,
@@ -41,8 +52,108 @@ export interface Hid extends Worked {
 
 const nothing = (said: string): Hid => ({ ...not(said), clipId: null, effectId: null, elsewhere: [] });
 
-/** The areas that are hidden in a clip, the switched off ones too. */
-export const hiddenAreas = (clip: Clip): EffectInstance[] => clip.effects.filter(isHiding);
+/** The areas that are hidden in a clip, the switched off ones too, in the order they were made: a new one goes first. */
+export const hiddenAreas = (clip: Clip): EffectInstance[] => clip.effects.filter(isHiding).reverse();
+
+/** Where the next area begins: the first of these places that has none yet, as far as they go. */
+const PLACES = [FACE.x, 0.25, 0.75].flatMap((x) => [FACE.y, 0.75].map((y) => ({ ...FACE, x, y })));
+
+/** A place for a new area in the clip `id` at `frame`, so that it does not lie over the one before. */
+export function freePlace(p: Project, id: ID, frame: number): FilmArea {
+  const clip = p.clips[id];
+  const taken = hiddenAreas(clip).flatMap((fx) => hiddenAt(p, clip, fx.id, frame) ?? []);
+  const free = PLACES.find(({ x, y }) =>
+    taken.every((area) => Math.abs(area.x - x) > FACE.w / 2 || Math.abs(area.y - y) > FACE.h / 2),
+  );
+  return free ?? FACE;
+}
+
+/** Whether something is hidden in the clip as it is drawn now. */
+export const hides = (clip: Clip): boolean => clip.effects.some((fx) => isHiding(fx) && fx.enabled);
+
+/** Whether something is hidden in any clip of the project, on whichever timeline. */
+export const hidesSomething = (p: Project): boolean =>
+  Object.values(everySequence(p)).some(({ clips }) => Object.values(clips).some(hides));
+
+/**
+ * The clips of the open timeline in which something is hidden, or inside of which it is, in the order of
+ * the film: [from, to) is where each of them is seen.
+ */
+export const hiddenPlaces = (p: Project): { id: ID; from: number; to: number }[] =>
+  Object.values(p.clips)
+    .filter(seenWith(p, hides))
+    .map((c) => ({ id: c.id, from: c.start, to: clipEnd(c) }))
+    .sort((a, b) => a.from - b.from);
+
+/** The recording or the timeline a clip shows: what is hidden in one clip of it can be seen in another. */
+const shows = (c: Clip): ID | null => c.seqId ?? c.assetId;
+
+/**
+ * The places of the open timeline at which a recording is seen in which something is hidden elsewhere,
+ * by clips in which nothing is hidden: the same shot used twice, a piece put in again from the pool.
+ */
+export function barePlaces(p: Project): { id: ID; from: number; to: number }[] {
+  const all = Object.values(everySequence(p)).flatMap(({ clips }) => Object.values(clips));
+  const covered = new Set(all.filter((c) => c.type !== 'adjustment' && hides(c)).map(shows));
+  covered.delete(null);
+  if (!covered.size) return [];
+  const bare = seenWith(p, (c) => covered.has(shows(c)) && !hides(c));
+  return (
+    Object.values(p.clips)
+      // What is hidden in a compound clip as a whole is hidden in the clips inside it too.
+      .filter((c) => bare(c) && !hides(c))
+      .map((c) => ({ id: c.id, from: c.start, to: clipEnd(c) }))
+      .sort((a, b) => a.from - b.from)
+  );
+}
+
+/** Where in a clip an area that is hidden in it went by guess, or no longer went along. */
+const unsureOf = (c: Clip): Doubt[] =>
+  doubtsOf(c).filter(({ path }) =>
+    c.effects.some((fx) => doubtPath({ kind: 'area', effectId: fx.id }) === path),
+  );
+
+/** The places of the open timeline at which that is so. Of a compound clip it is the whole of it. */
+export function unsurePlaces(p: Project): { id: ID; from: number; to: number }[] {
+  const unsure = seenWith(p, (c) => unsureOf(c).length > 0);
+  return hiddenPlaces(p).flatMap(({ id, from, to }) => {
+    const c = p.clips[id];
+    if (!unsure(c)) return [];
+    const own = unsureOf(c).map((d) => ({ id, from: c.start + d.from, to: c.start + d.to }));
+    return own.length ? own : [{ id, from, to }];
+  });
+}
+
+/** Asks of a clip of the open timeline whether it is seen and `is` so, or one of those inside of it. */
+function seenWith(p: Project, is: (c: Clip) => boolean): (c: Clip) => boolean {
+  const all = everySequence(p);
+  const known = new Map<ID, boolean>();
+  const inside = (seq: ID): boolean => {
+    const before = known.get(seq);
+    if (before !== undefined) return before;
+    // One that shows itself shows nothing of itself.
+    known.set(seq, false);
+    const found = Object.values(all[seq]?.clips ?? {}).some(shown);
+    known.set(seq, found);
+    return found;
+  };
+  const shown = (c: Clip): boolean =>
+    c.enabled && c.type !== 'audio' && (is(c) || (!!c.seqId && inside(c.seqId)));
+  return (c) => !p.tracks[c.trackId]?.hidden && shown(c);
+}
+
+/** Whether the file is shown somewhere in the project with something hidden in it. */
+export const hiddenInFile = (p: Project, assetId: ID): boolean =>
+  Object.values(everySequence(p)).some(({ clips }) =>
+    Object.values(clips).some((c) => c.assetId === assetId && hides(c)),
+  );
+
+/** What is said when a file is put behind a clip, or behind all of its own, in which something is hidden. */
+export const PLACED_ON_OTHER =
+  'What is hidden in it was placed on the file before. Look whether it still covers what it is to hide.';
+
+/** The effects of a clip but for its look and for what hides something: those two are shown apart. */
+export const otherEffects = (clip: Clip): EffectInstance[] => effectsOf(clip).filter((fx) => !isHiding(fx));
 
 /** Hide what is seen in `opts.area` at `frame`, all along the clip `id`. */
 export function hideIn(s: WorkHost, id: ID, frame: number, opts?: HideOptions): Hid {
@@ -92,6 +203,56 @@ function beyond(p: Project, id: ID, effectId: ID, others: readonly ID[]): number
     const [first, last] = partShown(p, p.clips[other]);
     return first < from - near || last > to + near;
   }).length;
+}
+
+/** What of an area says where it lies, and by how much that can differ before it is another place. */
+const LIES = { x: 0.004, y: 0.004, w: 0.004, h: 0.004, turn: 1 };
+/** At how many frames of a clip its area is compared. */
+const LOOKS = 9;
+
+/**
+ * Clips of the open timeline that hide the same area but at another place or in another way, because it
+ * was changed in the clip `id` since. Only what both show of the recording counts: beyond that an area
+ * that moves has a way of its own.
+ */
+export function otherwiseElsewhere(p: Project, id: ID, effectId: ID): ID[] {
+  const clip = p.clips[id];
+  const fx = clip?.effects.find((e) => e.id === effectId);
+  if (!clip || !fx) return [];
+  const moves = (c: Clip): boolean =>
+    Object.keys(LIES).some((key) => (c.keyframes[fxPath(effectId, key)]?.length ?? 0) > 1);
+  const [from, to] = partShown(p, clip);
+  return Object.values(p.clips)
+    .filter((c) => {
+      const own = c.effects.find((e) => e.id === effectId);
+      if (c.id === id || !own?.enabled || isLocked(p, c)) return false;
+      if (Object.entries(fx.params).some(([key, v]) => !(key in LIES) && own.params[key] !== v)) return true;
+      const [edit] = hideThereToo(p, id, effectId, [c.id]).edits;
+      if (edit?.op !== 'updateClip') return false;
+      const then: Clip = { ...c, ...edit.patch };
+      const travels = moves(clip) || moves(c);
+      for (let i = 0; i < LOOKS; i++) {
+        const t = Math.round(((c.duration - 1) * i) / (LOOKS - 1));
+        const at = sourceTimeAt(c, t, p);
+        if (travels && (at < from || at > to)) continue;
+        for (const [key, off] of Object.entries(LIES)) {
+          const path = fxPath(effectId, key);
+          const value = (of: Clip): number =>
+            animated(of, path, t, Number(of.effects.find((e) => e.id === effectId)?.params[key] ?? 0));
+          if (Math.abs(value(then) - value(c)) > off) return true;
+        }
+      }
+      return false;
+    })
+    .map((c) => c.id);
+}
+
+/** Have the area in the clips `ids` where it is and as it is in the clip `id`. */
+export function sameThereIn(s: WorkHost, id: ID, effectId: ID, ids: readonly ID[]): Worked {
+  const r = hideThereTooIn(s, id, effectId, ids);
+  return r.done
+    ? { ...r, said: `It is the same in ${some(r.ids.length, 'other clip', 'other clips')} now.` }
+    : r;
 }
 
 /** Hide the same area in the other clips of the recording, `ids` or all that still show it. */

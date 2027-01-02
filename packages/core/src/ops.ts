@@ -23,6 +23,7 @@ import {
   conformEasing,
   evalKeyframes,
   fxPath,
+  isOfMask,
   maskAt,
   maskKeyOf,
   remapKeyframes,
@@ -883,7 +884,13 @@ export function carryKeyframes(p: Project, from: Clip, to: Clip, kfs: readonly K
       if (before?.e === 'hold') out.push({ t: at(kfs[i]) + 1, v: before.v, e: 'hold' });
     }
   // One to a frame: the last of those that fall on the same one.
-  return [...new Map(out.map((k) => [k.t, k])).values()].sort((a, b) => a.t - b.t);
+  const one = [...new Map(out.map((k) => [k.t, k])).values()].sort((a, b) => a.t - b.t);
+  // The first also holds for all that is before it, as far as the file goes. Where it was held until the next
+  // one and has fallen onto the same frame, it goes a frame earlier: that nothing was followed there is written
+  // so, and would be forgotten with it.
+  const first = out.reduce<Keyframe | null>((a, k) => (a && a.t <= k.t ? a : k), null);
+  if (first?.e === 'hold' && first.v !== one[0].v) one.unshift({ ...first, t: first.t - 1 });
+  return one;
 }
 
 /**
@@ -893,11 +900,11 @@ export function carryKeyframes(p: Project, from: Clip, to: Clip, kfs: readonly K
  * from under them otherwise. Where a clip lies in the film and what it is graded with go by the timeline
  * and stay.
  */
-function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
+export function onPicture(p: Project, was: Clip, now: Clip): Clip['keyframes'] {
   const hidden = new Set(was.effects.filter(isHiding).map((e) => e.id));
   const out = { ...now.keyframes };
   for (const [path, kfs] of Object.entries(was.keyframes))
-    if (maskKeyOf(path) || (path.startsWith('fx:') && hidden.has(path.split(':')[1])))
+    if (isOfMask(path) || (path.startsWith('fx:') && hidden.has(path.split(':')[1])))
       out[path] = carryKeyframes(p, was, now, kfs);
   return areasKept(p, was, { ...now, keyframes: out });
 }

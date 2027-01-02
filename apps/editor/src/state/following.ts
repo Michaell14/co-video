@@ -32,10 +32,10 @@ import {
   watch,
   WatchingStopped,
   type Followed,
-  type FollowStep,
   type Lost,
   type MediaLibrary,
 } from '@tandem/engine';
+import { keepOn } from './staysOn';
 import { LOCKED, made, mayNot, not, sentences, TOOK_NOTHING, type Worked, type WorkHost } from './works';
 
 /** What is needed of the open project to look into its files. A `Session` is one. */
@@ -113,7 +113,15 @@ function frameAt(p: Project, clip: Clip, at: number): number {
   return clip.start + (clip.reverse ? clip.duration - 1 - u : u);
 }
 
-const clock = (p: Project, frame: number): string => formatClock(framesToSeconds(frame, p.settings));
+/**
+ * A time of the film as it is said, with its tenths where it has any: of a start that is lost after a few
+ * frames nobody is to read that it follows from 0:00 on. `up` is for a beginning, which is not said too early.
+ */
+function clock(p: Project, frame: number, up = false): string {
+  const tenths = framesToSeconds(frame, p.settings) * 10;
+  const whole = up ? Math.ceil(tenths - 1e-6) : Math.floor(tenths + 1e-6);
+  return formatClock((whole + 0.5) / 10, whole % 10 !== 0);
+}
 
 const LOST: Record<Lost['why'], string> = {
   gone: 'There it can no longer be seen.',
@@ -121,22 +129,6 @@ const LOST: Record<Lost['why'], string> = {
   cut: 'There the video goes over to another scene.',
   damaged: 'From there on the file cannot be read.',
 };
-
-/** The stretches of the timeline whose frames show steps that were not sure. */
-function guessedIn(p: Project, clip: Clip, steps: readonly FollowStep[], over: Stretch): Stretch[] {
-  const out: Stretch[] = [];
-  let i = 0;
-  for (let f = over.from; f < over.to; f++) {
-    const t = sourceTimeAt(clip, f - clip.start, p) + 0.002;
-    while (i + 1 < steps.length && steps[i + 1].t <= t) i++;
-    while (i > 0 && steps[i].t > t) i--;
-    if (steps[i].sure) continue;
-    const last = out[out.length - 1];
-    if (last?.to === f) last.to++;
-    else out.push({ from: f, to: f + 1 });
-  }
-  return out;
-}
 
 /**
  * Have `goal` follow what lies in the box at `frame`, on to the end of the clip and back to its
@@ -219,9 +211,10 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
   const stopped = mayNot(s);
   if (stopped) return nothing(stopped);
   if (!made(s, edits)) return nothing(TOOK_NOTHING);
+  if (goal.kind !== 'clip') keepOn(s, ids);
 
   const follows = { from: plan.from, to: plan.to };
-  const guessed = guessedIn(now, still, found.steps, follows);
+  const { guessed } = plan;
   // In a clip that plays backwards what was lost on the way back in the file is lost later in the film.
   const lost = still.reverse ? { before: found.lost.after, after: found.lost.before } : found.lost;
   const on = now.clips[goal.id];
@@ -237,12 +230,19 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
     guessed,
     goOnAt: ends.after ? Math.max(plan.from, plan.to - 1) : null,
     said: sentences(
-      ends.after
-        ? `It follows until ${clock(now, plan.to)}. ${LOST[ends.after.why]}`
-        : ends.before
-          ? `It follows from ${clock(now, plan.from)} on.`
+      ends.before
+        ? `It follows from ${clock(now, plan.from, true)} ${ends.after ? `until ${clock(now, plan.to)}` : 'on'}.`
+        : ends.after
+          ? `It follows until ${clock(now, plan.to)}.`
           : 'It follows to the end of the clip.',
-      ends.after && ends.after.why !== 'damaged' && 'To go on, draw the box again after that.',
+      ends.after && LOST[ends.after.why],
+      ends.after &&
+        ends.after.why !== 'damaged' &&
+        (goal.kind === 'clip'
+          ? 'To go on, draw the box again after that.'
+          : 'To go on, put it onto the thing again after that.'),
+      // The beginning is the part nobody was watching when the box was drawn later in the film.
+      ends.before && `Before ${clock(now, plan.from, true)} it stays in one place.`,
       guessed.length > 0 && 'Where it was hidden, its way is guessed.',
       goal.kind === 'area' && 'Look the clip through before you export it.',
     ),

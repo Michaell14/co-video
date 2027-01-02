@@ -86,12 +86,13 @@ export function sitWith(s: Session, track: ID, voices: readonly ID[]): void {
   endSitting();
   const looking = s.store.looking();
   // Undo takes the track away with the captions that were made on it, and Redo brings it back: what is
-  // known of them is as true then as it was, and the line is there again if it was before.
+  // known of them is as true then as it was, and the line is there again if it was before. Somebody else may
+  // take the captions away and leave the track: then, too, there is nothing that the line could be about.
   let away = false;
   const look = (): void => {
     const p = s.store.get();
     if (s.store.looking() !== looking) endSitting();
-    else if (!Object.hasOwn(p.tracks, track)) {
+    else if (!Object.hasOwn(p.tracks, track) || !clipsOnTrack(p, track).some((c) => c.type === 'text')) {
       away ||= useCaptionBar.getState().mode !== null;
       closeCaptionBar();
     } else if (away && toCheck(p, useCaptionBar.getState()).length) {
@@ -150,6 +151,16 @@ export const captionsOn = (p: Project, track: ID): Clip[] =>
 /** Those of them that are to be looked at. */
 export const toCheck = (p: Project, { track, unsure }: Pick<CaptionBar, 'track' | 'unsure'>): Clip[] =>
   track ? captionsOn(p, track).filter((c) => unsure.has(c.id)) : [];
+
+const TAPPING = 'Captions are being tapped. Press Done or Cancel under the picture first.';
+
+/**
+ * Why no frame can be laid over the picture now. It would bring a line of its own under the picture, and
+ * Enter and Escape would be for both: what somebody has tapped for minutes would go with the frame.
+ */
+export const whyTapping = (): string | null => (useCaptionBar.getState().tapping ? TAPPING : null);
+/** The same for what is drawn. */
+export const useTapping = (): string | null => useCaptionBar((now) => (now.tapping ? TAPPING : null));
 
 const NONE: ReadonlySet<ID> = new Set();
 

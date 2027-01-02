@@ -2,6 +2,7 @@
 import {
   clipEnd,
   displayTracks,
+  doubtsOf,
   emptyProject,
   formatTimecode,
   MAIN,
@@ -20,7 +21,9 @@ import { faultSpoken, pictureLossSpoken, soundLossSpoken } from '../library/faul
 import { crossfadeOf, crossfadeSpoken, secondsSpoken } from '../../state/crossfades';
 import { ducks } from '../../state/ducking';
 import type { Gap } from '../../state/gaps';
+import { hides } from '../../state/hiding';
 import { driftOf, driftSpoken } from '../../state/inSync';
+import { some } from '../../state/works';
 import { compoundFacts, STATE_SPOKEN, type CompoundFacts } from './compoundChips';
 import type { PictureGap } from './pictureLoss';
 import type { SoundGap } from './soundLoss';
@@ -92,6 +95,8 @@ export interface ClipTrouble {
   overlapping?: boolean;
   /** By how many frames it is out of sync with its picture or its sound (see `driftOf`). */
   drift?: number;
+  /** It was pulled out beyond what was looked through to take its shaking out. */
+  partSteady?: boolean;
   /** The transition into it repeats frames (see `transitionRepeats`). */
   repeats?: boolean;
 }
@@ -125,6 +130,10 @@ export function describeClip(
   if (clip.ramp && !clip.freeze) parts.push(`speed ramp ${rampSpeeds(clip, settings)}`);
   if (sound.crossfade) parts.push(sound.crossfade);
   if (sound.ducked) parts.push('goes down while somebody speaks');
+  if (hides(clip)) parts.push('something is hidden in it');
+  const doubts = doubtsOf(clip).length;
+  if (doubts) parts.push(`its way is to be checked in ${some(doubts, 'place', 'places')}`);
+  if (trouble.partSteady) parts.push('a part of it is not steadied yet');
   if (!clip.enabled) parts.push('disabled');
   if (compound && compound.state !== 'ok') parts.push(STATE_SPOKEN[compound.state]);
   if (compound?.part) parts.push(`part of it is not ${clip.type === 'audio' ? 'heard' : 'shown'}`);

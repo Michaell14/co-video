@@ -27,11 +27,14 @@ import { ARRANGED_NAMES, picturesNow, waysFor, whyNotNow } from '../../state/arr
 import { partsInWords } from '../../state/attributes';
 import { isSong } from '../../state/beats';
 import { beatEntry, cutEntries, markEntry, mayCutToBeat, whyNoCutToBeat } from '../../state/beatCommands';
+import { whyTapping } from '../../state/captionBar';
 import { isCaption, whyNoCheck } from '../../state/captionCommands';
 import { clearVoiceAt } from '../../state/clearVoice';
 import { cmd, frame, LOCKED_TRACK } from '../../state/commands';
 import { crossfadeTargets } from '../../state/crossfades';
 import { duckEntry, soundTracksOf } from '../../state/ducking';
+import { startFollow, whyNoFollow } from '../../state/followCommands';
+import { hideHere } from '../../state/hideCommands';
 import { driftOf } from '../../state/inSync';
 import { mayLineUp, soundsOf, whyNoLineUp, whyNoPauses } from '../../state/hearCommands';
 import { canLineUp } from '../../state/lineUpSound';
@@ -203,14 +206,20 @@ function pictureIn(p: Project, c: Clip, selection: readonly ID[]): MenuEntry[] {
       onSelect: () => cmd.fitSelected(value),
     })),
     'separator',
-    { label: 'Zoom in…', wide: true, off: locked || elsewhere, onSelect: () => startZoom(c.id) },
+    {
+      label: 'Zoom in…',
+      wide: true,
+      off: locked || elsewhere || whyTapping(),
+      onSelect: () => startZoom(c.id),
+    },
     {
       label: 'Zoom back',
-      off: locked || elsewhere || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
+      off: locked || elsewhere || whyTapping() || (nextZoom(p, c.id, at) === 'in' && NOT_ZOOMED),
       onSelect: () => zoomBack(c.id),
     },
     { label: 'Slow move…', onSelect: () => cmd.showRow('slow') },
     { label: 'Mask…', onSelect: () => cmd.showRow('mask') },
+    { label: 'Hide an area', wide: true, off: locked, onSelect: () => hideHere(c.id) },
     'separator',
     { heading: 'Arrange' },
     ...waysFor(pictures.ids.length).map((how) => ({
@@ -360,6 +369,14 @@ export function clipMenu(p: Project, id: ID, why: string | null): MenuEntry[] {
     compound && { label: 'Open', keys: 'enter', onSelect: () => cmd.openCompound(compound.id) },
     c.type === 'text' && edit({ label: 'Edit text', keys: 'enter', onSelect: () => cmd.editText(c.id) }),
     c.type === 'text' && edit({ label: 'Words', items: () => wordEntries(p, c, selection) }),
+    // A caption belongs to what is said, and stays at the foot of the picture.
+    (c.type === 'text' || c.type === 'shape' || c.type === 'solid') &&
+      !isCaption(p, c) &&
+      edit({
+        label: 'Follow something…',
+        off: whyNoFollow(p, c.id, frame()),
+        onSelect: () => startFollow(c.id),
+      }),
     timed &&
       (!bound || c.speed !== 1 || !!c.ramp || c.reverse) &&
       edit({ label: 'Speed', items: () => speed(c) }),

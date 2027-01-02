@@ -269,3 +269,20 @@ button.exp__place:hover {
     transform: none;
   }
 }
+/* Something is hidden in the film, and it is to be looked through first (HiddenNotice.tsx). */
+.exp__hidden p {
+  margin: 2px 0 0;
+}
+.exp__hidden .exp__hiddenat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+.exp__hidden .exp__hiddenat + p {
+  margin-top: 8px;
+}
+.exp__hidden b {
+  color: var(--fg-1);
+}

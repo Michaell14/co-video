@@ -1,15 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import {
   animated,
   boxInPicture,
   clipsOnTrack,
   DEFAULT_MASK,
+  doubtsOf,
+  frameOfMedia,
   hideArea,
   poseAt,
+  ProjectStore,
   setRamp,
   setSpeed,
+  slipClips,
   sourceTimeAt,
   splitClips,
+  trimClips,
+  type Edit,
+  type Project,
 } from '@tandem/core';
 import { FilmLost, WatchingStopped, type Followed, type FollowJob, type WatchOptions } from '@tandem/engine';
 import { canFollow, FOLLOW_INSIDE, followIn, NOT_HERE } from '../src/state/following';
@@ -131,6 +139,28 @@ describe('having something follow', () => {
     expect(s.steps).toBe(2);
   });
 
+  it('says of the beginning too that nothing was followed there, be it ever so short', async () => {
+    const s = film();
+    const hid = hideArea(s.p, 'talk', 60, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+    s.store.commit(hid.edits);
+    const goal = { kind: 'area', id: 'talk', effectId: hid.effectId! } as const;
+    answer = (job) => seen(job, 10.3, job.to, { lost: { before: { at: 10.3, why: 'gone' }, after: null } });
+    const late = await followIn(s, { id: 'talk', goal, frame: 60 });
+    expect(late.follows).toEqual({ from: 9, to: 150 });
+    expect(late.said).toBe(
+      'It follows from 0:00.3 on. Before 0:00.3 it stays in one place. Look the clip through before you export it.',
+    );
+    s.store.undo();
+    const lost = { before: { at: 12, why: 'cut' }, after: { at: 13.25, why: 'gone' } } as const;
+    answer = (job) => seen(job, 12, 13.25, { lost });
+    const both = await followIn(s, { id: 'talk', goal, frame: 70 });
+    expect(both.said).toBe(
+      'It follows from 0:02 until 0:03.2. There it can no longer be seen. ' +
+        'To go on, put it onto the thing again after that. Before 0:02 it stays in one place. ' +
+        'Look the clip through before you export it.',
+    );
+  });
+
   it('says it in the order of the film for a clip that plays backwards', async () => {
     const s = film();
     // Lost on the way back in the file, which is on in the film.
@@ -241,6 +271,125 @@ describe('having something follow', () => {
         );
       }
     }
+  });
+
+  it('stays on the thing when somebody has changed the clip at the same moment, knowing nothing of it', async () => {
+    const ramp = [
+      { m: 10, v: 1, s: 'smooth' },
+      { m: 12, v: 0.4, s: 'smooth' },
+      { m: 15, v: 1.6, s: 'smooth' },
+    ] as const;
+    const changes: Record<string, (p: Project) => Edit[]> = {
+      'turned round': (p) => setSpeed(p, ['talk'], 1, true),
+      slower: (p) => setSpeed(p, ['talk'], 0.5),
+      'on a ramp': (p) => setRamp(p, ['talk'], { ramps: { talk: [...ramp] } }),
+      slipped: (p) => slipClips(p, ['talk'], 20),
+      'begins later': (p) => trimClips(p, ['talk'], 'start', 25),
+      'ends earlier': (p) => trimClips(p, ['talk'], 'end', -25),
+      moved: (p) => [{ op: 'updateClip', id: 'talk', patch: { start: 400 } }],
+      cut: (p) => splitClips(p, ['talk'], 50).edits,
+    };
+    for (const [how, change] of Object.entries(changes)) {
+      const s = film();
+      const hid = hideArea(s.p, 'talk', 20, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+      s.store.commit([{ op: 'removeClip', id: 'back' }, ...hid.edits]);
+      const other = new ProjectStore(new Y.Doc());
+      const meet = (): void => {
+        Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(s.store.doc));
+        Y.applyUpdate(s.store.doc, Y.encodeStateAsUpdate(other.doc));
+        Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(s.store.doc));
+      };
+      meet();
+      other.commit(change(other.get()));
+      const goal = { kind: 'area', id: 'talk', effectId: hid.effectId! } as const;
+      expect((await followIn(s, { id: 'talk', goal, frame: 20 })).done).toBe(true);
+      const { steps } = s;
+      meet();
+      expect(s.steps, `${how} is no step here`).toBe(steps);
+      expect(other.get()).toEqual(s.p);
+      const pieces = clipsOnTrack(s.p, 'v1');
+      expect(pieces).toHaveLength(how === 'cut' ? 2 : 1);
+      for (const c of pieces)
+        for (let n = 0; n < c.duration; n += 3) {
+          const picture = Math.floor((sourceTimeAt(c, n, s.p) + 0.002) * 30) / 30;
+          const x = animated(c, `fx:${hid.effectId}:x`, n, 0);
+          const off = Math.abs(x - (0.3 + (picture - 10 - 20 / 30) / 10));
+          // What it was not followed in says so.
+          if (!doubtsOf(c).some((d) => d.kind === 'lost' && n >= d.from && n < d.to))
+            expect(off, `${how}, frame ${n} of ${c.start}`).toBeLessThan(0.006);
+        }
+    }
+  });
+
+  it('is on it for both when the other one takes the change back and makes it again', async () => {
+    for (const change of [
+      (p: Project) => slipClips(p, ['talk'], 20),
+      (p: Project) => setSpeed(p, ['talk'], 1, true),
+    ]) {
+      const s = film();
+      const hid = hideArea(s.p, 'talk', 20, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+      s.store.commit([{ op: 'removeClip', id: 'back' }, ...hid.edits]);
+      const other = new ProjectStore(new Y.Doc());
+      Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(s.store.doc));
+      // Each message arrives by itself, and after whatever its sender was doing.
+      const onTheWay: [to: Y.Doc, update: Uint8Array][] = [];
+      for (const [from, to] of [
+        [s.store.doc, other.doc],
+        [other.doc, s.store.doc],
+      ])
+        from.on('update', (update: Uint8Array, origin: unknown) => {
+          if (origin !== 'came') onTheWay.push([to, update]);
+        });
+      const arrive = (): void => {
+        for (let one = onTheWay.shift(); one; one = onTheWay.shift()) Y.applyUpdate(...one, 'came');
+      };
+      other.commit(change(other.get()));
+      arrive();
+      const { talk } = s.p.clips;
+      const at = Math.round(frameOfMedia(talk, 10 + 20 / 30, s.p));
+      const frame = talk.reverse ? talk.duration - 1 - at : 20;
+      const there = sourceTimeAt(talk, frame, s.p);
+      const x = talk.effects[0].params.x as number;
+      const goal = { kind: 'area', id: 'talk', effectId: hid.effectId! } as const;
+      expect((await followIn(s, { id: 'talk', goal, frame })).done).toBe(true);
+      const on = (when: string): void => {
+        arrive();
+        expect(other.get(), when).toEqual(s.p);
+        const c = s.p.clips.talk;
+        const lost = doubtsOf(c).filter((d) => d.kind === 'lost');
+        for (let n = 0; n < c.duration; n += 3) {
+          if (lost.some((d) => n >= d.from && n < d.to)) continue;
+          const picture = Math.floor((sourceTimeAt(c, n, s.p) + 0.002) * 30) / 30;
+          const off = animated(c, `fx:${hid.effectId}:x`, n, 0) - (x + (picture - there) / 10);
+          expect(Math.abs(off), `${when}, frame ${n}`).toBeLessThan(0.006);
+        }
+      };
+      on('followed');
+      for (const round of [1, 2]) {
+        other.undo();
+        on(`taken back, ${round}`);
+        other.redo();
+        on(`made again, ${round}`);
+      }
+    }
+  });
+
+  it('leaves it to whoever knew of it to take it along', async () => {
+    const s = film();
+    const hid = hideArea(s.p, 'talk', 20, { area: { x: 0.3, y: 0.5, w: 0.1, h: 0.2 } });
+    s.store.commit(hid.edits);
+    const goal = { kind: 'area', id: 'talk', effectId: hid.effectId! } as const;
+    await followIn(s, { id: 'talk', goal, frame: 20 });
+    const other = new ProjectStore(new Y.Doc());
+    Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(s.store.doc));
+    other.commit(slipClips(other.get(), ['talk'], 20));
+    let writes = 0;
+    Y.applyUpdate(s.store.doc, Y.encodeStateAsUpdate(other.doc));
+    s.store.doc.on('update', () => writes++);
+    expect(s.p).toEqual(other.get());
+    // And what the same window does itself.
+    s.store.commit(slipClips(s.p, ['talk'], -7));
+    expect(writes).toBe(1);
   });
 
   it('works on with the project as it is by then', async () => {
