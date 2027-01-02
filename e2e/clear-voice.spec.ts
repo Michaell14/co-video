@@ -1,9 +1,12 @@
 /** Clear voice by hand, by keyboard, in the menus, on the phone and with others in the project. */
 import { expect, test, type Page } from '@playwright/test';
+import { voice } from '../packages/core/test/signals';
+import { add, noise } from '../packages/engine/test/recording';
 import { group, inPage, problems } from './compound-stage';
 import { dockTab, importFixtures, submenu, trackErrors } from './helpers';
 import { joins, owner } from './people';
-import { interview, intoClips, layInterview, onPhone } from './spoken-stage';
+import { wav } from './sound-stage';
+import { interview, intoClips, layInterview, onPhone, RATE } from './spoken-stage';
 
 const strengths = (page: Page): Promise<number[]> =>
   inPage(page, (t) => ['s1', 's2', 's3'].map((id) => t.session.store.get().clips[id].clearVoice));
@@ -114,6 +117,32 @@ test('the listening shows how far it is and can be stopped, and does not begin a
   await expect(inspector.getByRole('progressbar')).toBeVisible();
   await page.evaluate(() => (window as any).hear());
   await expect(line(page)).toHaveText('Takes out the 50 Hz hum and turns down the steady noise.');
+});
+
+test('an export says where some of the noise is still there, and does not call that a gap', async ({
+  page,
+}) => {
+  // Somebody who talks beside a fan for fourteen seconds and never stops.
+  const sound = add(voice(14, [[0, 14]], RATE), noise(14 * RATE, 3, 0.01));
+  await interview(page, wav(sound, RATE));
+  await inPage(page, (t) => {
+    const without = ['v2', 'v3', 's2', 's3'];
+    t.session.store.commit(without.map((id) => ({ op: 'removeClip', id })));
+    t.cmd.setClearVoice(50, ['s1']);
+  });
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Audio only').click();
+  await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Export complete' })).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toContainText('Everything is in the file, and some noise is still there.');
+  await expect(dialog).toContainText(
+    'Nobody pauses in “Interview.wav”, so Clear voice has taken out less of its noise.',
+  );
+  // It leads to the clip.
+  await dialog.locator('.exp__place').click();
+  await expect(dialog).toHaveCount(0);
+  expect(await inPage(page, (t) => t.ui.getState().selection)).toContain('s1');
 });
 
 test('is found and set with the keyboard alone', async ({ page }) => {

@@ -11,6 +11,7 @@ import {
   rootOf,
   FRAME_RATE_PRESETS,
   sequenceEnd,
+  speechFiles,
   type Fps,
   type ID,
   type Project,
@@ -25,6 +26,7 @@ import {
   GIF_SECONDS,
   hasAudibleAudio,
   isSoundFile,
+  leavesNoise,
   probeEncoders,
   suggestBitrate,
   VIDEO_CODEC_LABELS,
@@ -602,8 +604,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           if (progress.phase === 'saving') flushSync(show);
           else show();
         },
-        onWarning: (w) =>
-          setPhase((prev) => (prev.kind === 'running' ? { ...prev, warnings: [...prev.warnings, w] } : prev)),
+        onWarning: (w) => {
+          // Noise that is still there is no gap, and is only told of when all is done.
+          if (leavesNoise(w)) return;
+          setPhase((prev) => (prev.kind === 'running' ? { ...prev, warnings: [...prev.warnings, w] } : prev));
+        },
       });
       if (result.blob) downloadBlob(result.blob, name);
       console.info('[export] finished', {
@@ -733,8 +738,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   if (phase.kind === 'running') {
     const p = phase.progress;
-    // Music that goes down for a voice waits until it is known where somebody speaks.
+    // Music that goes down for a voice waits until it is known where somebody speaks, and Clear voice
+    // until it is known what the noise is like.
     const listening = p.phase === 'preparing' && p.listening !== undefined;
+    const forSpeech = listening && speechFiles(project).length > 0;
     // And a GIF until the colours it is made of are chosen.
     const colours = p.phase === 'preparing' && p.colours !== undefined;
     const part = listening
@@ -746,7 +753,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           : 0;
     const pct = Math.min(100, part * 100);
     const stage = listening
-      ? 'Listening for speech'
+      ? forSpeech
+        ? 'Listening for speech'
+        : 'Listening to the noise'
       : colours
         ? 'Choosing the colours'
         : p.phase === 'preparing'
@@ -838,13 +847,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <p className="form__hint">
             {saving
               ? 'The file is finished and is being saved to the location you chose. This last step cannot be cancelled.'
-              : listening
-                ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
-                : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}. ${
-                    awake === false
-                      ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
-                      : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
-                  }`}
+              : listening && !forSpeech
+                ? 'The voices in this video are heard without their noise. They are listened to once to find out what it is like, and then the export begins.'
+                : listening
+                  ? 'The music in this video goes down while somebody speaks. The voices are listened to once to find out where that is, and then the export begins.'
+                  : `Rendering happens on this machine, frame by frame${gif ? '' : ', at full quality'}. ${
+                      awake === false
+                        ? 'Keep this tab visible and the computer awake: the export stands still while it sleeps.'
+                        : 'The screen stays on until it is done. Keep this tab visible, and leave a laptop open.'
+                    }`}
           </p>
         </div>
       </Dialog>
@@ -852,12 +863,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   }
 
   if (phase.kind === 'done') {
+    // Noise that is still there is no gap.
+    const gappy = phase.warnings.some((w) => !leavesNoise(w));
     return (
       <Dialog
-        title={phase.warnings.length ? 'Exported with gaps' : 'Export complete'}
+        title={gappy ? 'Exported with gaps' : 'Export complete'}
         onClose={close}
         icon={
-          phase.warnings.length ? (
+          gappy ? (
             <TriangleAlert size={18} style={{ color: 'var(--amber)' }} />
           ) : (
             <CircleCheck size={18} style={{ color: 'var(--accent)' }} />
@@ -893,7 +906,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <div className="callout callout--warn">
               <TriangleAlert />
               <div>
-                <b>The file was written, but not everything is in it.</b>
+                <b>
+                  {gappy
+                    ? 'The file was written, but not everything is in it.'
+                    : 'Everything is in the file, and some noise is still there.'}
+                </b>
                 <ProblemList
                   warnings={phase.warnings}
                   project={project}

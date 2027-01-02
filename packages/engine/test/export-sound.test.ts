@@ -42,6 +42,7 @@ import {
   ExportCancelled,
   checkExportMedia,
   exportProject,
+  leavesNoise,
   type ExportSettings,
   type ExportWarning,
 } from '../src/export';
@@ -1221,5 +1222,75 @@ describe('an export with music that goes down while somebody speaks', () => {
       n.gain.events.some((e) => e[0] === 'ramp' && e[1] > 0 && e[1] < 0.26),
     );
     expect(down).toHaveLength(1);
+  });
+});
+
+describe('clips with Clear voice', () => {
+  const clear = { clearVoice: 50 };
+  /** What the noise of a file is like, by its id: `quiet` was listened to, `never` has no pause, `lost` is not known. */
+  const listened = (): void => {
+    vi.spyOn(SpeechFinder.prototype, 'ready').mockResolvedValue();
+    vi.spyOn(SpeechFinder.prototype, 'print').mockReturnValue(null);
+    vi.spyOn(SpeechFinder.prototype, 'knownPrint').mockImplementation((id) =>
+      id.startsWith('lost') || fault(id)
+        ? null
+        : {
+            rate: RATE,
+            channels: 1,
+            places: [{ at: 0, levels: [], holds: new Float32Array(), tones: [] }],
+            guessed: id === 'never',
+          },
+    );
+    vi.spyOn(SpeechFinder.prototype, 'whyNoiseUnheard').mockImplementation((id) =>
+      id.startsWith('lost') || fault(id) ? 'away' : null,
+    );
+  };
+  const noisy = (warnings: ExportWarning[]): string[] => warnings.map(line);
+
+  it('are told of where their noise is still there, and where less of it is gone', async () => {
+    listened();
+    const p = put(
+      withFiles(stage(), 'quiet', 'never', 'lost', 'mute'),
+      snd('a', 'a1', 'quiet', 0, 60, clear),
+      snd('b', 'a1', 'never', 60, 60, clear),
+      snd('c', 'a1', 'lost', 120, 60, clear),
+      snd('d', 'a1', 'lost', 180, 60),
+      snd('e', 'a2', 'lost', 210, 60, clear),
+    );
+    const warnings = await exported(p, { range: { in: 70, out: 300 } });
+    expect(noisy(warnings)).toEqual([
+      'b never audio:no-pause@70',
+      'c lost audio:noise@120',
+      'e lost audio:noise@210',
+    ]);
+    expect(warnings.map((w) => w.message).slice(0, 2)).toEqual([
+      'Nobody pauses in “never.wav”, so Clear voice has taken out less of its noise.',
+      'The noise in “lost.wav” could not be listened to, so Clear voice has not taken it out.',
+    ]);
+    expect(warnings.every(leavesNoise)).toBe(true);
+  });
+
+  it('are not told of for their noise where nothing of them is heard', async () => {
+    listened();
+    breaks = { file: 'lost2', where: 0, lost: 'all' };
+    const p = put(
+      withFiles(stage(), 'gone', 'lost1', 'lost2'),
+      snd('a', 'a1', 'gone', 0, 60, clear),
+      snd('b', 'a1', 'lost1', 60, 60, clear),
+      snd('c', 'a1', 'lost2', 120, 60, clear),
+      snd('d', 'a2', 'lost1', 0, 60, { ...clear, audioMuted: true }),
+    );
+    expect(noisy(await exported(p))).toEqual([
+      'a gone audio:missing@0',
+      'c lost2 audio:decode-error@120',
+      'b lost1 audio:noise@60',
+    ]);
+  });
+
+  it('are told of under the compound clip they are heard through', async () => {
+    listened();
+    const { q, C, seq } = scene('lost');
+    const p = patchClip(q, 'y', clear, seq);
+    expect(noisy(await exported(p))).toEqual([`${C} lost audio:noise@60`]);
   });
 });

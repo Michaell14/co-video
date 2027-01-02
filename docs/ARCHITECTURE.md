@@ -1267,7 +1267,9 @@ copy, and the frame or the piece of sound is made again (`letGo`). An export is 
 main timeline, whichever is open, so a file used inside a compound clip is told of under the clip of
 the main timeline that shows it. A compound clip that draws nothing is a problem of the same kind
 and is found beforehand as well. A frame with more in it than `FRAME_LIMIT` allows is met only while
-rendering.
+rendering. A clip with Clear voice that still has its noise, because nobody could listen to it or
+because nobody ever pauses, is told of at the end: nothing is missing for it, so the dialog does not
+speak of gaps (`leavesNoise`).
 
 What the export dialog says beforehand is three lists, made in `apps/editor/src/features/export`.
 `checkExportMedia` has the first. `knownLosses` (`plan.ts`) adds what `missingParts` knows of files
@@ -1565,7 +1567,8 @@ read: after a seek, in every chunk of an export, on both sides of a cut and in a
 (`e2e/engine-clear-voice.spec.ts`). Until the print is there a preview plays the file as it is, and
 `AudioGraph.listened` has the player start its sound again when it is. A file that was not there yet
 when it was to be listened to (`noiseUnheard`) plays as it is as well, and is asked for again while it
-plays. An export and `measureMix` wait for the print. The waveforms and the listening for speech go by the file as it was recorded. A
+plays. Where the listening for speech came to nothing there is no print either: the voice itself
+would be taken for the noise. An export and `measureMix` wait for the print. The waveforms and the listening for speech go by the file as it was recorded. A
 strength is part of the `structuralKey`, so while something plays a change of it starts the sound
 again. A project with a strength in it has layout 5. What a screen calls is `state/clearVoice.ts` of
 the editor: which sound clips a selection comes to, and what is done to them in words (`noiseFound`,
