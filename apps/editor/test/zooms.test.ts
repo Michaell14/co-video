@@ -67,6 +67,13 @@ describe('zooming', () => {
     expect(s.p.clips.one.keyframes).toEqual({});
   });
 
+  it('does not say of the picture that has gone back how large it was', () => {
+    const s = film();
+    const small = { x: 0.4, y: 0.4, size: 0.2 };
+    expect(zoomToIn(s, 'one', 10, small).said).toMatch(/^Zoomed in\. It is shown .* times its size/);
+    expect(zoomBackIn(s, 'one', 50).said).toBe('Zoomed back out.');
+  });
+
   it('goes on over the cuts of a recording and says over how many', () => {
     const s = film();
     s.store.commit(splitClips(s.p, ['one'], 30).edits);
