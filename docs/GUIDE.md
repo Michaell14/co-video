@@ -181,7 +181,8 @@ there, drag it to where it belongs.
 area in the picture onto what nobody is to see, and pull its corners. Blocks or a blur will do for a face.
 For passwords and numbers take **Solid colour**: of blocks something can be guessed. If you have cut the
 recording, press **Hide it there too**. If what you hide moves, press **Follow what it covers**, and the area
-goes along. Then look the film through once before you export it.
+goes along. Then look the film through once before you export it. **Export** names the places, also those
+where the same recording is shown with nothing hidden.
 
 It is hidden in the exported film. Whoever you share the project with has your videos whole, and can take the
 cover off.

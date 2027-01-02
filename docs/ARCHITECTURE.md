@@ -1010,6 +1010,10 @@ Somebody relies on it, so a few things are different from other effects:
 - Its keyframes stay on the picture, like those of a mask, and that holds for every single one. Where
   another speed, a ramp, the other direction or another frame rate would let what is hidden come out for a
   moment between two keyframes, the area is set anew picture by picture (`areasKept` in `ops.ts`).
+  Whatever gives a clip other pictures of its file goes through `onPicture` there. When somebody takes back
+  such a step after somebody else has had the area follow, the store takes the area along (`keepHidden`).
+- Its keyframes have no marks on the timeline and no curve (`isOfHidden` in `features/timeline/keyframes.ts`).
+  A mark and “Use for all” stand for everything in the clip, and would take the area off what it covers.
 - While a decoder is on its way and an older picture is shown, the area lies where it is in that one.
 - A clip onto which effects are pasted keeps the areas that are hidden in it.
 - `shownElsewhere` finds the other clips of the same file that still show what is hidden in this one.
@@ -1018,7 +1022,9 @@ It hides in what is drawn: the preview and the film. The file itself, its small 
 and on the timeline, and the source monitor show it as it was filmed, and so does a project that is
 given to somebody with its media. The editor says that where somebody would believe otherwise: in the section
 “Hidden areas” of the clip, on the clip in the timeline, in the source monitor and where a project is shared.
-Before an export it names the clips in which something is hidden (`hiddenPlaces`), to be looked through.
+Before an export it names the clips in which something is hidden (`hiddenPlaces`), to be looked through, and
+those that show the same recording with nothing hidden in them (`barePlaces`). When another file is put behind
+a clip it says that the area was placed on the one before.
 
 On the screen the areas are not among the effects of a clip: `otherEffects` leaves them out, and
 `features/inspector/HiddenSection.tsx` has them. `HiddenHandles.tsx` gives the open one the same handles as a
