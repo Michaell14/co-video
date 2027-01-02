@@ -185,7 +185,7 @@ test('what does not hide it says so: the file itself, and the export', async ({ 
   await expect(notice).toContainText('Look it through once before you export');
   // The clip before it shows the same recording.
   await expect(notice).toContainText('1 more clip shows the same recording with nothing hidden.');
-  await expect(notice.getByRole('button')).toHaveText(['00:00:00:00', '00:00:02:00']);
+  await expect(notice.getByRole('button')).toHaveText(['00:00:02:00', '00:00:00:00']);
   await notice.getByRole('button', { name: '00:00:02:00' }).click();
   await expect(notice).toHaveCount(0);
   expect((await where(page)).frame).toBe(60);

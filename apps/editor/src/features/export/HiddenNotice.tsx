@@ -62,15 +62,6 @@ export function HiddenNotice({
             <Places project={project} frames={[...new Set(unsure)]} onShow={onShow} />
           </>
         )}
-        {bare.length > 0 && (
-          <>
-            <p>
-              {some(bare.length, 'more clip shows', 'more clips show')} the same recording with nothing
-              hidden. Look whether it is to be seen there.
-            </p>
-            <Places project={project} frames={bare} onShow={onShow} />
-          </>
-        )}
         {places.length > 0 && (
           <>
             <p>
@@ -82,6 +73,15 @@ export function HiddenNotice({
               frames={places.map(({ from }) => Math.max(from, span.in))}
               onShow={onShow}
             />
+          </>
+        )}
+        {bare.length > 0 && (
+          <>
+            <p>
+              {some(bare.length, 'more clip shows', 'more clips show')} the same recording with nothing
+              hidden. Look whether it is to be seen there.
+            </p>
+            <Places project={project} frames={bare} onShow={onShow} />
           </>
         )}
       </div>

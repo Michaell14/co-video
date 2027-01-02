@@ -280,6 +280,9 @@ button.exp__place:hover {
   gap: 4px;
   margin-top: 6px;
 }
+.exp__hidden .exp__hiddenat + p {
+  margin-top: 8px;
+}
 .exp__hidden b {
   color: var(--fg-1);
 }
