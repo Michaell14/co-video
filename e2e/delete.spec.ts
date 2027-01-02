@@ -644,7 +644,7 @@ test.describe('deleting a project for everyone', () => {
 
     const attempts: [how: number | 'cut', said: RegExp][] = [
       ['cut', /The collaboration server could not be reached\. Nothing was changed on this device\./],
-      [500, /The server could not delete the project \(500\)\. Nothing was changed on this device\./],
+      [500, /The server could not delete the project just now\. Nothing was changed on this device\./],
       [403, /only the owner can delete a project for everyone\. Nothing was deleted\./],
       [429, /Nothing was deleted: try again later\./],
     ];
