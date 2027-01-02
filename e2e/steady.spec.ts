@@ -38,10 +38,24 @@ const shown = (id: string, start: number, duration: number): Piece => ({
 });
 const steadied = (page: Page, id: string) =>
   expect.poll(async () => (await clip(page, id)).steady?.enabled ?? null, { timeout: 60_000 });
-/** What is seen in the viewer. */
-const picture = async (page: Page): Promise<string> => {
-  const at = page.locator('.viewer__frame canvas').first();
-  return (await at.screenshot()).toString('base64');
+/** What is seen in the viewer, in a few hundred shades: the preview can be a coarser one after it has played. */
+const picture = async (page: Page): Promise<number[]> => {
+  const seen = (await page.locator('.viewer__frame canvas').first().screenshot()).toString('base64');
+  return page.evaluate(async (png) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const small = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+    const g = small.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, 64, 36);
+    return [...g.getImageData(0, 0, 64, 36).data].filter((_, i) => i % 4 !== 3);
+  }, seen);
+};
+/** By how much the picture that is seen now is another one than `then`, of 255. */
+const apart = async (page: Page, then: number[]): Promise<number> => {
+  const now = await picture(page);
+  return now.reduce((sum, v, i) => sum + Math.abs(v - then[i]), 0) / now.length;
 };
 
 test('the switch takes the shaking out, the slider says how much, and it is switched off and on at once', async ({
@@ -71,7 +85,7 @@ test('the switch takes the shaking out, the slider says how much, and it is swit
   await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
   await expect(larger(page)).toBeVisible();
   expect((await clip(page, 'a')).steady!.zoom).toBeGreaterThan(1.02);
-  await expect.poll(() => picture(page)).not.toBe(shaking);
+  await expect.poll(() => apart(page, shaking)).toBeGreaterThan(8);
 
   // It is seen while it plays, and that is one press away.
   await toast(page, /^The shaking is taken out/)
@@ -97,7 +111,7 @@ test('the switch takes the shaking out, the slider says how much, and it is swit
   await steadied(page, 'a').toBe(false);
   await expect(much(page)).toHaveCount(0);
   await seek(page, 20);
-  await expect.poll(() => picture(page)).toBe(shaking);
+  await expect.poll(() => apart(page, shaking)).toBeLessThan(3);
   await toggle(page).click();
   expect(await clip(page, 'a')).toMatchObject({ steady: { enabled: true, path } });
   await inPage(page, (t) => t.cmd.undo());

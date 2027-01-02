@@ -277,10 +277,14 @@ test('it is off with the reason where there is nothing to follow in, and given u
   await unfold(page, 'Transform');
   const ask = button(page, 'Transform', 'Follow something…');
   await expect(ask).toHaveAttribute('aria-disabled', 'true');
-  await ask.hover();
-  await expect(page.locator('.tooltip, [role="tooltip"]').first()).toContainText(
-    'no video under the playhead',
-  );
+  await expect(ask).toHaveAccessibleDescription(/no video under the playhead/);
+  // Being scrolled takes a tip away, so the pointer comes once the button lies still.
+  await ask.scrollIntoViewIfNeeded();
+  await expect(async () => {
+    await page.mouse.move(700, 300);
+    await ask.hover();
+    await expect(page.locator('.tooltip')).toContainText('no video under the playhead', { timeout: 2000 });
+  }).toPass();
   await seek(page, 5);
   await expect(ask).not.toHaveAttribute('aria-disabled', 'true');
   await ask.click();

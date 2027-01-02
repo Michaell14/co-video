@@ -134,7 +134,7 @@ test('with the keyboard alone, from the palette to an area that lies where it sh
   await page.keyboard.press('Enter');
   await expect(press(page, 'Solid colour')).toHaveAttribute('aria-pressed', 'true');
 
-  for (let i = 0; i < 40 && !(await box(page).evaluate((e) => e === document.activeElement)); i++)
+  for (let i = 0; i < 60 && !(await box(page).evaluate((e) => e === document.activeElement)); i++)
     await page.keyboard.press('Shift+Tab');
   await expect(box(page)).toBeFocused();
   const [x, y, w] = await lies(page, 'one');
