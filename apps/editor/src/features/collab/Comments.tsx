@@ -18,7 +18,15 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
-import { formatTimecode, initials, MAIN, type Comment, type ID, type ProjectSettings } from '@tandem/core';
+import {
+  closedOff,
+  formatTimecode,
+  initials,
+  MAIN,
+  type Comment,
+  type ID,
+  type ProjectSettings,
+} from '@tandem/core';
 import {
   useAuthorColor,
   useComments,
@@ -402,7 +410,9 @@ function ResolvedMeanwhile({ id }: { id: ID }) {
   // Whoever is to be told of it did not do it themselves.
   if (by === session.awareness.clientID) return null;
   const who = [...peers, ...departed].find((p) => p.clientId === by);
-  return <>{who ? `${who.user.name} resolved this.` : 'This was resolved.'} You can still reply.</>;
+  return (
+    <>{who ? `${closedOff(who.user.name)} resolved this.` : 'This was resolved.'} You can still reply.</>
+  );
 }
 
 /** Rendered again only when its comment, its timecode, its reply or its place under the playhead changes. */

@@ -6,6 +6,7 @@
 import {
   addTrack,
   applyEdits,
+  calledTrack,
   clipEnd,
   clipsOnTrack,
   DEFAULT_STILL_SECONDS,
@@ -16,7 +17,6 @@ import {
   secondsToFrame,
   sequenceEnd,
   timelineStart,
-  trackLabel,
   tracksOf,
   type Asset,
   type Edit,
@@ -238,9 +238,6 @@ export function placedNotice(p: Project, landing: Landing, points: Placing, src:
   return said.length ? said.join(' ') : null;
 }
 
-/** What a track is called in a sentence. */
-const calledTrack = (p: Project, id: ID): string => p.tracks[id].name || trackLabel(p, p.tracks[id]);
-
 // What the buttons do now, in a sentence each: where the piece goes, and what becomes of what is there.
 
 export const ADD_HINT = 'Add on a free track. Nothing is replaced.';
@@ -285,5 +282,5 @@ export function overwriteHint(
     : out
       ? 'up to the out point'
       : 'from the playhead';
-  return `Overwrite on ${calledTrack(p, track)} ${where}.`;
+  return `Overwrite on ${calledTrack(p, p.tracks[track])} ${where}.`;
 }

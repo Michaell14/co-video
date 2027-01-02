@@ -3,11 +3,12 @@
  */
 import {
   calledIn,
+  calledTrack,
   clipEnd,
+  closedOff,
   everySequence,
   findClip,
   MAIN,
-  trackLabel,
   viewOf,
   type Clip,
   type ID,
@@ -74,7 +75,7 @@ function movedNotice(p: Project, clips: readonly { clip: Clip; seq: ID }[]): str
   if (clips.length > 1) return `${clips.length} clips that landed on others were moved to free tracks.`;
   const there = viewOf(p, seq);
   const track = there.tracks[clip.trackId];
-  const to = track ? track.name || trackLabel(there, track) : 'a free track';
+  const to = track ? calledTrack(there, track) : 'a free track';
   return `“${calledIn(p, clip)}” landed on another clip and was moved to ${to}.`;
 }
 
@@ -97,9 +98,11 @@ export function noticeOf(host: SequenceHost, who: string | null, item: PresenceN
   }
   if (who === null) return null;
   if (item.kind === 'replaced')
-    return { text: `${who} replaced everything in this project with the project file “${item.name}”.` };
+    return {
+      text: `${closedOff(who)} replaced everything in this project with the project file “${item.name}”.`,
+    };
   return {
-    text: `${who} restored “${item.name}”. The project as it was before is kept as a version.`,
+    text: `${closedOff(who)} restored “${item.name}”. The project as it was before is kept as a version.`,
     action: { label: 'Versions', run: () => useUI.getState().set({ dialog: 'versions' }) },
   };
 }

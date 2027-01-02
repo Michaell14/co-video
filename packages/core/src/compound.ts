@@ -31,7 +31,7 @@ import {
   clipsOnTrack,
   isRegionFree,
   linkedIds,
-  trackLabel,
+  calledTrack,
   tracksOf,
   withLinked,
 } from './query';
@@ -96,8 +96,6 @@ export const NOT_A_COMPOUND = 'Select a compound clip first.';
 
 /** The most clips a sequence can hold and still be copied whole. */
 export const DUPLICATE_LIMIT = 5000;
-
-const trackName = (p: Project, t: Track): string => t.name || trackLabel(p, t);
 
 /**
  * What a clip is called wherever it is named. A compound clip has one name, that of the sequence it
@@ -233,7 +231,7 @@ export function makeCompound(p: Project, ids: ID[], o: MakeCompoundOptions): Mad
   const locked = [...video.slice().reverse(), ...audio].find((t) => used.has(t.id) && t.locked);
   if (locked)
     return refuse(
-      `Unlock ${trackName(p, locked)} first: a clip that has to go into the compound clip is on it.`,
+      `Unlock ${calledTrack(p, locked)} first: a clip that has to go into the compound clip is on it.`,
     );
 
   // How deep the new sequence goes: one below the deepest compound clip that moves into it.
@@ -644,7 +642,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
     .sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const h of halves) {
     const t = p.tracks[h.trackId];
-    if (t?.locked) return refuse(`Unlock ${trackName(p, t)} first.`);
+    if (t?.locked) return refuse(`Unlock ${calledTrack(p, t)} first.`);
   }
   const off = halves.find((h) => !onIdentityClock(h));
   if (off) return refuse(`Set “${clipLabel(p, off)}” to normal speed before taking it apart.`);
@@ -791,7 +789,7 @@ export function takeApart(p: Project, clipId: ID): TakenApart | Refused {
         sayHeard(entry, made);
         if (own?.kind === 'audio' && shapesSound(besides(entry.t)!))
           note(
-            `The settings of track ${trackName(p, own)} no longer shape the sound that moved to new tracks.`,
+            `The settings of track ${calledTrack(p, own)} no longer shape the sound that moved to new tracks.`,
           );
       }
       continue;
@@ -1248,7 +1246,7 @@ export function addCompoundSound(p: Project, clipId: ID): AddedSound | Refused {
       `The sound of “${name}” is ${where(loose)} ${playedIn(loose) === null ? 'Select both and link them.' : 'Delete it there first.'}`,
     );
   const under = p.tracks[c.trackId];
-  if (under?.locked) return refuse(`Unlock ${trackName(p, under)} first.`);
+  if (under?.locked) return refuse(`Unlock ${calledTrack(p, under)} first.`);
   if (!onIdentityClock(c))
     return refuse(`Set “${name}” to normal speed first. The sound of a compound clip plays at no other.`);
   if (!soundInside(p, c)) return refuse(`There is nothing to hear in this part of “${name}”.`);
@@ -1344,7 +1342,7 @@ export function makeIndependent(p: Project, clipId: ID, now: number): MadeSequen
     .filter((c) => c.seqId === named.seqId);
   for (const h of halves) {
     const t = p.tracks[h.trackId];
-    if (t?.locked) return refuse(`Unlock ${trackName(p, t)} first.`);
+    if (t?.locked) return refuse(`Unlock ${calledTrack(p, t)} first.`);
   }
   const copy = duplicateSequence(p, named.seqId, now);
   if (isRefused(copy)) return copy;

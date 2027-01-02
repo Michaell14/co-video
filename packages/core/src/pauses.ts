@@ -17,7 +17,7 @@
 import { VOICED, VOICE_HOP, type Spans, type VoiceNotes, recordedHere, speechIn } from './ducking';
 import { type AudioPlan, type AudioVoice, audioPlan, piecesOf } from './mixdown';
 import { type Span, takeOutTime } from './ops';
-import { clipEnd, clipsOnTrack, frameOfMedia, linkedIds, mediaAt, trackLabel } from './query';
+import { calledTrack, clipEnd, clipsOnTrack, frameOfMedia, linkedIds, mediaAt } from './query';
 import { fpsOf } from './time';
 import type { Clip, Edit, ID, Project } from './types';
 
@@ -488,9 +488,6 @@ function isSame({ on, heard, own, both }: Alike): boolean {
 const within = (x: number, [least, most]: readonly [number, number]): number =>
   Math.min(most, Math.max(least, x));
 
-const nameOf = (p: Project, trackId: ID): string =>
-  p.tracks[trackId].name || trackLabel(p, p.tracks[trackId]);
-
 /**
  * The pauses in some clips, by what `hearing` knows of the `pauseFiles`: null while one of them is still
  * being listened to. Quick enough to be asked for again whenever the project or a setting changes, so
@@ -516,7 +513,8 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
   if (!chosen.length) return refuse('There is no clip here to remove pauses from.');
   if (!asked.length) {
     const locked = chosen.find((id) => p.tracks[p.clips[id].trackId]?.locked);
-    if (locked) return refuse(`Unlock ${nameOf(p, p.clips[locked].trackId)} to remove its pauses.`);
+    if (locked)
+      return refuse(`Unlock ${calledTrack(p, p.tracks[p.clips[locked].trackId])} to remove its pauses.`);
     return refuse('No sound is heard in these clips.');
   }
   for (const id of pauseFiles(p, request)) if (!hearing.talk(id)) return null;
@@ -662,7 +660,9 @@ export function planPauses(p: Project, request: PauseRequest, hearing: TalkHeari
   const locked = Object.values(p.clips).filter((c) => p.tracks[c.trackId]?.locked && clipEnd(c) > first);
   for (const c of locked) {
     if (cut.has(c.id) || linkedIds(p, c.id).some((id) => !p.tracks[p.clips[id].trackId]?.locked))
-      return refuse(`Unlock ${nameOf(p, c.trackId)} to remove the pauses: a clip on it has to move too.`);
+      return refuse(
+        `Unlock ${calledTrack(p, p.tracks[c.trackId])} to remove the pauses: a clip on it has to move too.`,
+      );
   }
   plan.stay = [...new Set(locked.map((c) => c.trackId))];
   plan.whole = Object.values(p.clips)

@@ -1,4 +1,5 @@
 /** How the other people in a project are named in a sentence. */
+import { closedOff } from '@tandem/core';
 import type { RemotePeer } from '../../session/presence';
 import { listed } from '../../ui/listed';
 
@@ -7,8 +8,9 @@ const NAMED = 3;
 
 /** "Bo", "Bo and Cleo", "Bo, Cleo and Dan", "Bo, Cleo and 3 others". */
 export function namesIn(names: readonly string[]): string {
+  const closed = names.map(closedOff);
   return listed(
-    names.length > NAMED ? [...names.slice(0, NAMED - 1), `${names.length - NAMED + 1} others`] : names,
+    closed.length > NAMED ? [...closed.slice(0, NAMED - 1), `${closed.length - NAMED + 1} others`] : closed,
   );
 }
 

@@ -8,6 +8,7 @@ import {
   adjacentPrev,
   applyEdits,
   areasKept,
+  calledTrack,
   clamp,
   clipAt,
   clipAtFps,
@@ -47,7 +48,6 @@ import {
   sourcePerFrame,
   sourceTimeAt,
   timelineStart,
-  trackLabel,
   tracksOf,
   trimClips,
   trimRange,
@@ -486,7 +486,7 @@ export function rippleDeleteRange(p: Project, start: number, end: number): Rippl
   for (const c of Object.values(p.clips)) {
     const track = p.tracks[c.trackId];
     if (c.linkId && track?.locked && moving.has(c.linkId)) {
-      const name = track.name || trackLabel(p, track);
+      const name = calledTrack(p, track);
       return {
         edits: [],
         refused: `Unlock ${name} to ripple: a linked clip on it has to move too.`,
@@ -545,7 +545,7 @@ export function roomAt(p: Project, frame: number, length: number, onto: Iterable
 /** Why nothing can be inserted while a track is locked. */
 export function lockedInsert(p: Project, trackId: ID): string {
   const track = p.tracks[trackId];
-  return `Unlock ${track.name || trackLabel(p, track)} to insert here: its clips have to move too.`;
+  return `Unlock ${calledTrack(p, track)} to insert here: its clips have to move too.`;
 }
 
 /**
@@ -695,7 +695,7 @@ export function trackNudge(p: Project, ids: ID[], dir: 1 | -1): { edits: Edit[];
       return { edits: placeClips(p, placements), refused: null };
     }
     refused ??= locked
-      ? `${locked.name || trackLabel(p, locked)} is locked. Unlock it to move clips onto it.`
+      ? `${calledTrack(p, locked)} is locked. Unlock it to move clips onto it.`
       : `No track ${where} has room there.`;
   }
 }

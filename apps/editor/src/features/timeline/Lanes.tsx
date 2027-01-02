@@ -2818,7 +2818,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                 ['--c' as string]: peer.user.color,
               }}
             >
-              <span>{peer.user.name}</span>
+              <span dir="auto">{peer.user.name}</span>
             </div>
           );
         }),
@@ -2846,7 +2846,7 @@ export function Lanes({ lanes, heights, height, width, live }: Props) {
                 strokeLinejoin="round"
               />
             </svg>
-            <span>{peer.user.name}</span>
+            <span dir="auto">{peer.user.name}</span>
           </div>
         );
       })}

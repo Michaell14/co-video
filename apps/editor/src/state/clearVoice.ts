@@ -10,9 +10,9 @@
  * `audio/clear-voice.ts`).
  */
 import {
+  calledTrack,
   isCompound,
   sourceSpan,
-  trackLabel,
   withLinked,
   type Clip,
   type Edit,
@@ -56,9 +56,6 @@ export interface ClearVoice {
   refused: string | null;
 }
 
-const nameOf = (p: Project, trackId: ID): string =>
-  p.tracks[trackId].name || trackLabel(p, p.tracks[trackId]);
-
 /** Whether the clip plays the sound of a file, which is what has a noise. */
 const hasVoice = (c: Clip): boolean => c.type === 'audio' && !isCompound(c) && !!c.assetId;
 
@@ -70,7 +67,7 @@ function voicesOf(p: Project, ids: readonly ID[]): { open: Clip[]; locked: strin
   const isLocked = (c: Clip): boolean => p.tracks[c.trackId].locked;
   return {
     open: sounds.filter((c) => !isLocked(c)),
-    locked: [...new Set(sounds.filter(isLocked).map((c) => nameOf(p, c.trackId)))],
+    locked: [...new Set(sounds.filter(isLocked).map((c) => calledTrack(p, p.tracks[c.trackId])))],
   };
 }
 

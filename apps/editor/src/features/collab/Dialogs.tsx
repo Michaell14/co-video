@@ -1,6 +1,6 @@
 import { History, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { canEdit, initials, isAlike, USER_COLORS, type VersionInfo } from '@tandem/core';
+import { canEdit, closedOff, initials, isAlike, USER_COLORS, type VersionInfo } from '@tandem/core';
 
 import { usePeers, useServerName, useSession, useSessionMeta } from '../../session/hooks';
 import { typedName } from '../../session/registry';
@@ -230,7 +230,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
                   <div className="grow">
                     <b dir="auto">{v.name}</b>
                     <span>
-                      {savedAt(v.createdAt)} {v.author && `· ${v.author}`}
+                      {savedAt(v.createdAt)} {v.author && `· ${closedOff(v.author)}`}
                     </span>
                   </div>
                   {session.canEdit && (
@@ -316,7 +316,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
         <div className="swatches" role="group" aria-label="Your colour">
           {USER_COLORS.map((c, i) => {
             const who = c === color ? undefined : takenBy(c);
-            const taken = who && `${who} has this colour`;
+            const taken = who && `${closedOff(who)} has this colour`;
             return (
               <button
                 key={c}

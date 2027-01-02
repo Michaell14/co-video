@@ -504,7 +504,7 @@ describe('replacing a file', () => {
     expect(atStake()).toEqual([]);
     expect((session as unknown as { importing: Set<unknown> }).importing.size).toBe(0);
     expect(pool()).toEqual(['new.png']);
-    expect(said()).toEqual(['Replaced "old.png" with "new.png".']);
+    expect(said()).toEqual(['Replaced “old.png” with “new.png”.']);
   });
 
   it('comes to nothing where the project, the access or the file went meanwhile, and says so', async () => {

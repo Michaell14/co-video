@@ -159,8 +159,8 @@ describe('the media pool, with a compound clip open', () => {
 
   it('says which timelines out of sight lost something with a file', () => {
     const { store, seq } = staged();
-    expect(removalNotice(store.get(), ['inner'])).toBe('Removed inner.mp4 and its clips in Scene.');
-    expect(removalNotice(store.get(), ['lut'])).toBe('Removed lut.cube from the grades in Scene.');
+    expect(removalNotice(store.get(), ['inner'])).toBe('Removed “inner.mp4” and its clips in Scene.');
+    expect(removalNotice(store.get(), ['lut'])).toBe('Removed “lut.cube” from the grades in Scene.');
     expect(removalNotice(store.get(), ['inner', 'lut', 'spare', 'gone'])).toBe(
       'Removed 3 files and their clips in Scene.',
     );
@@ -171,14 +171,14 @@ describe('the media pool, with a compound clip open', () => {
     store.look(seq);
     expect(removalNotice(store.get(), ['inner'])).toBeNull();
     expect(removalNotice(store.get(), ['outer'])).toBe(
-      'Removed outer.mp4 and its clips in the main timeline.',
+      'Removed “outer.mp4” and its clips in the main timeline.',
     );
     store.look(MAIN);
 
     // With a clip of the file on the open timeline as well, and one, two and more others.
     const own = { ...store.root().clips.a, start: 600, assetId: 'inner' };
     store.commit([{ op: 'addClip', clip: { ...own, id: 'a2' } }]);
-    expect(removalNotice(store.get(), ['inner'])).toBe('Removed inner.mp4 and its clips, also in Scene.');
+    expect(removalNotice(store.get(), ['inner'])).toBe('Removed “inner.mp4” and its clips, also in Scene.');
     const more = (name: string, createdAt: number): Edit[] => [
       { op: 'addSequence', sequence: { id: name, name, createdAt } },
       { op: 'addTrack', track: { ...store.root().tracks.v1, id: `${name}-v`, seq: name } },
@@ -186,20 +186,20 @@ describe('the media pool, with a compound clip open', () => {
     ];
     store.commit(more('Beta', NOW + 1));
     expect(removalNotice(store.get(), ['inner'])).toBe(
-      'Removed inner.mp4 and its clips, also in Scene and Beta.',
+      'Removed “inner.mp4” and its clips, also in Scene and Beta.',
     );
     store.commit(more('Gamma', NOW + 2));
     expect(removalNotice(store.get(), ['inner'])).toBe(
-      'Removed inner.mp4 and its clips, also in Scene and 2 other timelines.',
+      'Removed “inner.mp4” and its clips, also in Scene and 2 other timelines.',
     );
     // In the order they were made, whatever order they stand in, after the main timeline.
     store.commit(more('Alpha', NOW - 1));
     expect(removalNotice(store.get(), ['inner'])).toBe(
-      'Removed inner.mp4 and its clips, also in Alpha and 3 other timelines.',
+      'Removed “inner.mp4” and its clips, also in Alpha and 3 other timelines.',
     );
     store.look('Beta');
     expect(removalNotice(store.get(), ['inner'])).toBe(
-      'Removed inner.mp4 and its clips, also in the main timeline and 3 other timelines.',
+      'Removed “inner.mp4” and its clips, also in the main timeline and 3 other timelines.',
     );
   });
 
@@ -348,7 +348,7 @@ describe('a version that is restored', () => {
     expect(store.looking()).toBe(MAIN);
     expect(ui().seqPath).toEqual([]);
     expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual([
-      'Scene was removed. You are back on the main timeline.',
+      '“Scene” was removed. You are back on the main timeline.',
     ]);
     expect(Object.keys(store.get().sequences)).toEqual([MAIN]);
     expect(clipsOf(store.get(), MAIN)).toEqual(['a', 'b', 'c', 'cap', 's', 't']);

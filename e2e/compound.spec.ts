@@ -888,7 +888,7 @@ test.describe('compound clips: the commands', () => {
     // The pool, from inside: red.webm is used, though only here; tone.ogg is used nowhere.
     const files = Object.fromEntries(Object.values((await root(page)).assets).map((a) => [a.name, a.id]));
     await page.locator('.pool').getByRole('button', { name: 'Remove unused media…' }).click();
-    const sure = page.getByRole('dialog', { name: 'Remove tone.ogg from the project?' });
+    const sure = page.getByRole('dialog', { name: 'Remove “tone.ogg” from the project?' });
     await sure.getByRole('button', { name: 'Remove file' }).click();
     await expect(page.locator('.pool .asset')).toHaveCount(1);
     expect(Object.keys((await root(page)).assets)).toEqual([files['red.webm']]);

@@ -3135,7 +3135,7 @@ test.describe('sound that decodes in part', () => {
       page.evaluate((id) => void (window as any).tandem.cmd.replaceMedia(id), assetId),
     ]);
     await chooser.setFiles(join(FIXTURES, 'stereo-441.mp4'));
-    await expect(toast(page, 'Replaced "stereo-441.mp4"')).toBeVisible();
+    await expect(toast(page, 'Replaced “stereo-441.mp4”')).toBeVisible();
     await expect(mark).toHaveCount(0);
     await expect(said).toHaveCount(0);
   });

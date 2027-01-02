@@ -10,6 +10,7 @@ import {
   addCompoundToTimeline,
   addGenerator,
   addTrack,
+  calledTrack,
   clipAt,
   clipEnd,
   clipLabel,
@@ -70,7 +71,6 @@ import {
   timelineStart,
   toSrt,
   toEdl,
-  trackLabel,
   tracksOf,
   unlinkClips,
   whyNotRead,
@@ -79,6 +79,15 @@ import {
   framesToSeconds,
   decodeSubtitles,
   DEFAULT_TEXT,
+  LoudnessMeter,
+  normalizationGain,
+  sourcePerFrame,
+  sourceSpan,
+  clamp,
+  deepEqual,
+  RAMP_MAX,
+  RAMP_MIN,
+  RAMP_POINTS,
   type AddAssetOptions,
   type Asset,
   type Clip,
@@ -96,16 +105,7 @@ import {
   type StepOutcome,
   type Stretches,
   type TextProps,
-  LoudnessMeter,
-  normalizationGain,
   type LoudnessResult,
-  sourcePerFrame,
-  sourceSpan,
-  clamp,
-  deepEqual,
-  RAMP_MAX,
-  RAMP_MIN,
-  RAMP_POINTS,
 } from '@tandem/core';
 import {
   captionEdge,
@@ -3440,8 +3440,7 @@ export const cmd = {
     }
     const leftOut = srtNotice(p);
     const { clips, from, tracks } = captionClips(p, ui().selection, trackId);
-    const where =
-      tracks.length === 1 ? tracks[0].name || trackLabel(p, tracks[0]) : `${tracks.length} caption tracks`;
+    const where = tracks.length === 1 ? calledTrack(p, tracks[0]) : `${tracks.length} caption tracks`;
     if (!clips.length) {
       toast(
         said(

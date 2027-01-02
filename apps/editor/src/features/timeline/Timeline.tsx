@@ -1469,7 +1469,7 @@ const RemotePlayheads = memo(function RemotePlayheads({
             data-following={following === p.clientId}
             style={{ transform: `translate3d(${left + x}px, 0, 0)`, ['--c' as string]: p.user.color }}
           >
-            <span>{p.user.name}</span>
+            <span dir="auto">{p.user.name}</span>
           </div>
         );
       })}

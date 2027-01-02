@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyEdits,
+  calledTrack,
+  closedOff,
   frameOfMedia,
   handles,
   hasSourceTime,
@@ -28,6 +30,29 @@ import {
 } from '../src';
 import type { Asset, Clip, Edit, Project } from '../src';
 import { FRAME_RATES, addClip, atRate, fileExtent, fixture, random, randomRamp } from './helpers';
+
+describe('the name of a track in a sentence', () => {
+  const named = (name: string) => {
+    const { p, v1 } = fixture();
+    const to = applyEdits(p, [{ op: 'updateTrack', id: v1.id, patch: { name } }]);
+    return calledTrack(to, to.tracks[v1.id]);
+  };
+
+  it('is its own, or its place while it has none', () => {
+    expect(named('Interview')).toBe('Interview');
+    expect(named('')).toBe('V1');
+  });
+
+  it('is closed off when it is read from the right, also with something in it that is not', () => {
+    // What nobody sees of them is where such a name begins and ends. Without it, its full stop goes to the
+    // wrong end, and the two names of `listed` change places.
+    for (const name of ['شمس.', 'שלום!', 'مقابلة Take 2.']) {
+      expect(named(name)).toBe(`\u2068${name}\u2069`);
+      expect(closedOff(name)).toBe(named(name));
+    }
+    expect(closedOff('Søster & Bror 2')).toBe('Søster & Bror 2');
+  });
+});
 
 describe('linked clips', () => {
   it('finds the partners of a clip', () => {

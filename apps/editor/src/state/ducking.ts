@@ -6,12 +6,12 @@
 import {
   applyEdits,
   DEFAULT_DUCK,
+  calledTrack,
   duckingOnTrack,
   duckPress,
   soundTracks,
   speechFiles,
   speechGuess,
-  trackLabel,
   tracksOf,
   type Clip,
   type DuckPress,
@@ -36,7 +36,7 @@ const setSpeech = (id: ID, speech: boolean): Edit => ({ op: 'updateTrack', id, p
 
 /** Tracks in a sentence, each by its name or its place: `Music`, `A1 and A3`, `A1, A2 and Music`. */
 function tracksSaid(p: Project, ids: readonly ID[]): string {
-  return listed(ids.map((id) => p.tracks[id].name || trackLabel(p, p.tracks[id])));
+  return listed(ids.map((id) => calledTrack(p, p.tracks[id])));
 }
 
 /** The other tracks that are ticked as those somebody speaks on. */

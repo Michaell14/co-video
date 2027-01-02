@@ -15,6 +15,7 @@
 import {
   animated,
   audioPlan,
+  calledTrack,
   clipEnd,
   clipLabel,
   clipsOnTrack,
@@ -25,7 +26,6 @@ import {
   isCompound,
   secondsToFrames,
   sequenceEnd,
-  trackLabel,
   tracksOf,
   viewOf,
   type Clip,
@@ -354,7 +354,7 @@ export function describeBlack(p: Project, black: Black, heard: number): string {
   }
   if (cause.kind === 'hidden') {
     const track = p.tracks[cause.trackId];
-    return `${length}${last}, where track ${track.name || trackLabel(p, track)} is hidden`;
+    return `${length}${last}, where track ${calledTrack(p, track)} is hidden`;
   }
   const at = {
     start: ' at the start',

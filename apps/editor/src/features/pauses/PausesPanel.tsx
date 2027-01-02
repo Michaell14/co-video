@@ -6,6 +6,7 @@
 import { Check, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
+  calledTrack,
   clipsOnTrack,
   DEFAULT_PAUSES,
   fpsOf,
@@ -39,8 +40,6 @@ import './pauses.css';
 const FINDS = 'It finds silence, not “um” or repeats.';
 const FEW = 'With music or loud noise in the recording it finds little.';
 
-const nameOf = (p: Project, id: ID): string => p.tracks[id].name || trackLabel(p, p.tracks[id]);
-
 /** Why the tick of such a track cannot be taken away. */
 const ANYWAY = 'The sound of a picture always counts, and so does what was recorded here.';
 
@@ -50,7 +49,7 @@ const TAB = '.dock [role="tab"][aria-selected="true"]';
 function asked(p: Project, { clips, tracks }: { clips?: readonly ID[]; tracks?: readonly ID[] }): string {
   if (clips) return some(clips.filter((id) => p.clips[id]).length, 'clip', 'clips');
   const here = (tracks ?? []).filter((id) => p.tracks[id]);
-  return here.length === 1 ? nameOf(p, here[0]) : some(here.length, 'track', 'tracks');
+  return here.length === 1 ? calledTrack(p, p.tracks[here[0]]) : some(here.length, 'track', 'tracks');
 }
 
 /** The pauses there are, and how much shorter the film gets; or why there are none to be had (`refused`). */
@@ -222,7 +221,8 @@ function Stays({ p, plan }: { p: Project; plan: PausePlan }) {
   if (stay.length)
     lines.push(
       <p key="stay">
-        {listed(stay.map((id) => nameOf(p, id)))} {stay.length === 1 ? 'is' : 'are'} locked and will not move.
+        {listed(stay.map((id) => calledTrack(p, p.tracks[id])))} {stay.length === 1 ? 'is' : 'are'} locked and
+        will not move.
       </p>,
     );
   if (whole.length)

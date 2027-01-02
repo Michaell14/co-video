@@ -11,12 +11,12 @@
  * clips. What stands on the timeline without being such a clip goes along here.
  */
 import {
+  calledTrack,
   clipsOnTrack,
   fpsOf,
   pauseFiles,
   planPauses,
   removePauses,
-  trackLabel,
   type Edit,
   type ID,
   type PausePlace,
@@ -195,9 +195,7 @@ function removedNotice(before: Project, after: Project, plan: PausePlan, removed
   const gone = removed.gone.length;
   if (gone) said.push(`${some(gone, 'clip that lay in a pause is', 'clips that lay in pauses are')} gone.`);
   if (plan.stay.length) {
-    const names = listed(
-      plan.stay.map((id) => before.tracks[id].name || trackLabel(before, before.tracks[id])),
-    );
+    const names = listed(plan.stay.map((id) => calledTrack(before, before.tracks[id])));
     said.push(
       plan.stay.length === 1
         ? `${names} is locked and has not moved.`

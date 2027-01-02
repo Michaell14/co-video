@@ -6,7 +6,7 @@
 import { countedBeats } from './beats';
 import { retime } from './ops';
 import { separateClips } from './overlaps';
-import { audibleTracks, clipEnd, clipsOnTrack, frameOfMedia, handles, linkedIds, trackLabel } from './query';
+import { audibleTracks, calledTrack, clipEnd, clipsOnTrack, frameOfMedia, handles, linkedIds } from './query';
 import { mediaExtent } from './sequences';
 import { applyEdits } from './store';
 import type { Beats, Clip, Edit, ID, Project } from './types';
@@ -113,8 +113,7 @@ export function planToBeat(p: Project, request: BeatRequest, leave: ReadonlySet<
   if (many.size > 1) return none('These clips lie on several tracks. Select those of one track.');
   const track = p.tracks[trackId];
   if (!track) return none('Select the clips that are to be cut to the beat, without the music.');
-  const name = (id: ID): string => p.tracks[id].name || trackLabel(p, p.tracks[id]);
-  if (track.locked) return none(`${name(trackId)} is locked. Unlock it to cut to the beat.`);
+  if (track.locked) return none(`${calledTrack(p, track)} is locked. Unlock it to cut to the beat.`);
 
   const chosen = new Set(asked.map((c) => c.id));
   const row = clipsOnTrack(p, trackId);
@@ -135,7 +134,7 @@ export function planToBeat(p: Project, request: BeatRequest, leave: ReadonlySet<
   for (const id of moving) {
     const on = p.tracks[p.clips[id].trackId];
     if (on?.locked)
-      return none(`${name(on.id)} is locked, and clips on it are linked to these. Unlock it first.`);
+      return none(`${calledTrack(p, on)} is locked, and clips on it are linked to these. Unlock it first.`);
   }
 
   // Beats some way after the clips as well: they can become longer.

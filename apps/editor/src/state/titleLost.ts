@@ -1,5 +1,5 @@
 /** Why the text field of a title went away from under someone who was typing into it. */
-import { findClip, MAIN, type ID } from '@tandem/core';
+import { closedOff, findClip, MAIN, type ID } from '@tandem/core';
 import { currentSession } from '../session/hooks';
 import { takenBy } from '../session/news';
 import { refusalNotice } from './access';
@@ -19,7 +19,8 @@ export function whyTitleWent(clip: ID, seq: ID): string | null {
   const p = s.store.get();
   if (seq !== MAIN && !Object.hasOwn(p.sequences, seq)) return null;
   const found = findClip(p, clip);
-  const who = takenBy(s.peers.get(), clip)?.user.name;
+  const by = takenBy(s.peers.get(), clip)?.user.name;
+  const who = by && closedOff(by);
   if (!found) {
     const track = s.store.hiddenClips().some((c) => c.id === clip);
     if (who) return track ? `${who} removed the track of this title.` : `${who} removed this title.`;
@@ -32,7 +33,7 @@ export function whyTitleWent(clip: ID, seq: ID): string | null {
   if (p.seq !== seq) {
     const { following } = useUI.getState();
     const peer = s.peers.get().find(({ clientId }) => clientId === following);
-    return peer ? `You followed ${peer.user.name} to another timeline.` : null;
+    return peer ? `You followed ${closedOff(peer.user.name)} to another timeline.` : null;
   }
   return p.tracks[found.clip.trackId]?.locked ? LOCKED_TRACK : null;
 }

@@ -15,6 +15,7 @@
  */
 import {
   clipEnd,
+  closedOff,
   everySequence,
   findClip,
   innerFrameAt,
@@ -268,7 +269,9 @@ export const timelineName = (p: Project, seq: ID): string =>
 
 /** Some timelines in a sentence, by their names: two are named, of more the first is and the rest counted. */
 export const namesTold = (names: readonly string[]): string =>
-  names.length < 3 ? names.join(' and ') : `${names[0]} and ${names.length - 1} other timelines`;
+  names.length < 3
+    ? names.map(closedOff).join(' and ')
+    : `${closedOff(names[0])} and ${names.length - 1} other timelines`;
 
 /**
  * The compound clips that someone is working in, by their sequences: those on `path`, which this
@@ -339,8 +342,8 @@ export function goToPeer(host: SequenceHost, peer: Followed): boolean {
  */
 export const removedNotice = (name: string | undefined, following = false, who?: string): string => {
   const gone = who
-    ? `${who} removed ${name ? `“${name}”` : 'the compound clip'}.`
-    : `${name ?? 'The compound clip'} was removed.`;
+    ? `${closedOff(who)} removed ${name ? `“${name}”` : 'the compound clip'}.`
+    : `${name ? `“${name}”` : 'The compound clip'} was removed.`;
   return following ? gone : `${gone} You are back on the main timeline.`;
 };
 

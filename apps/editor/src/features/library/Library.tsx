@@ -255,7 +255,7 @@ async function mayRemove(ids: ID[]): Promise<boolean> {
   return confirm({
     title: several
       ? `Remove ${files.length} files from the project?`
-      : `Remove ${files[0].name} from the project?`,
+      : `Remove “${files[0].name}” from the project?`,
     message: !used.length
       ? 'Nothing on the timeline uses them. Undo brings them back.'
       : used.every((a) => a.kind === 'lut')
@@ -284,7 +284,7 @@ async function removeUnusedMedia(pressed: HTMLElement): Promise<void> {
   const one = found.length === 1;
   const size = formatBytes(found.reduce((sum, asset) => sum + asset.size, 0));
   const sure = await confirm({
-    title: one ? `Remove ${found[0].name} from the project?` : `Remove ${found.length} unused files?`,
+    title: one ? `Remove “${found[0].name}” from the project?` : `Remove ${found.length} unused files?`,
     message: one
       ? `Nothing on the timeline uses it: 1 file, ${size}. Undo brings it back.`
       : `Nothing on the timeline uses them: ${found.length} files, ${size} in all. Undo brings them back.`,
@@ -824,7 +824,7 @@ const AssetCard = memo(function AssetCard({
                 label:
                   files.length > 1
                     ? `Add ${files.length} files to timeline`
-                    : `Add ${files[0].name} to timeline`,
+                    : `Add “${files[0].name}” to timeline`,
                 onSelect: add,
               }),
             files.length > 0 && 'separator',

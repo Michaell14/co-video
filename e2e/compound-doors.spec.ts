@@ -360,7 +360,7 @@ test.describe('compound clips: going in and out', () => {
     await expect(card('testsrc.mp4').locator('.asset__used')).toHaveCount(1);
     await expect(card('tone.ogg').locator('.asset__used')).toHaveCount(0);
     await page.locator('.pool').getByRole('button', { name: 'Remove unused media…' }).click();
-    const sure = page.getByRole('dialog', { name: 'Remove tone.ogg from the project?' });
+    const sure = page.getByRole('dialog', { name: 'Remove “tone.ogg” from the project?' });
     await expect(sure).toContainText('Nothing on the timeline uses it: 1 file');
     await sure.getByRole('button', { name: 'Remove file' }).click();
     await expect(page.locator('.pool .asset')).toHaveCount(2);

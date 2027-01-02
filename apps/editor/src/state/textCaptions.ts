@@ -14,9 +14,11 @@ import {
   DEFAULT_TEXT,
   addTrack,
   applyEdits,
+  calledTrack,
   captionsInSteps,
   clipEnd,
   clipsOnTrack,
+  closedOff,
   fpsOf,
   makeClip,
   moveWords,
@@ -29,7 +31,6 @@ import {
   talkFiles,
   talkOn,
   tappedAt,
-  trackLabel,
   type CaptionLine,
   type CaptionShape,
   type CaptionsMade,
@@ -89,7 +90,7 @@ export function voiceTracks(s: TextCaptionHost): { id: ID; name: string; likely:
   const guess = speechGuess(p, '');
   return soundTracks(p).map((t) => ({
     id: t.id,
-    name: t.name || trackLabel(p, t),
+    name: calledTrack(p, t),
     likely: guess.includes(t.id),
   }));
 }
@@ -242,7 +243,9 @@ function madeNotice(
     : [`Added ${some(count, 'caption', 'captions')}, lined up roughly with the voice.`];
   if (names.length)
     said.push(
-      names.length > 1 ? `The names ${listed(names)} are left out.` : `The name ${names[0]} is left out.`,
+      names.length > 1
+        ? `The names ${listed(names.map(closedOff))} are left out.`
+        : `The name ${closedOff(names[0])} is left out.`,
     );
   if (doubt === 'long')
     said.push(
@@ -381,7 +384,7 @@ function worded(c: Clip, line: CaptionLine): Pick<Clip, 'text'> | null {
 /** Why the captions of a track cannot be moved, or null. */
 export const lockedNotice = (p: Project, trackId: ID): string | null => {
   const t = p.tracks[trackId];
-  return t?.locked ? `${t.name || trackLabel(p, t)} is locked. Unlock it to move its captions.` : null;
+  return t?.locked ? `${calledTrack(p, t)} is locked. Unlock it to move its captions.` : null;
 };
 
 /**
