@@ -15,8 +15,17 @@ export const GIF_SECONDS = 30;
 /** Pictures in a second. More are not told from these, and take their room. */
 export const GIF_RATE = 15;
 
-/** Pictures the colours are chosen from, spread over the film. */
-const LOOKS = 24;
+/** Pictures the colours are chosen from in any case, spread over the film. */
+const LOOKS = 60;
+/**
+ * How far two of those may be from each other, as the mean of their blocks in 0 to 255, before all pictures
+ * between them are looked at too. A fade to black lies in there, or a flash: its dark reds and blues are in
+ * none of the others, and it would be drawn in whatever is nearest, which is blue or purple.
+ */
+const APART = 32;
+/** Blocks a picture is told from another by, across and down, and every how many pixels it is looked at. */
+const BLOCKS = [8, 6] as const;
+const EVERY = 4;
 /** For the size that is told beforehand: places in the film, and pictures drawn one after the other at each. */
 const PLACES = 6;
 const RUN = 3;
@@ -97,10 +106,48 @@ export class GifMaker {
 /** When picture `i` of a film with `fps` pictures a second begins, in the hundredths a GIF counts in. */
 export const gifClock = (i: number, fps: number): number => Math.round((i * 100) / fps);
 
-/** Which of the `total` pictures the colours are chosen from: evenly spread, each once. */
-export function gifLooks(total: number, most = LOOKS): number[] {
-  const many = Math.min(total, most);
-  return Array.from({ length: many }, (_, k) => Math.floor(((k + 0.5) * total) / many));
+/** `many` of the `total` pictures, evenly spread, each once. */
+function spread(total: number, many: number): number[] {
+  const all = Math.min(total, many);
+  return Array.from({ length: all }, (_, k) => Math.floor(((k + 0.5) * total) / all));
+}
+
+/** Which of the `total` pictures the colours are chosen from: the first, the last and some from everywhere between. */
+export const gifLooks = (total: number, most = LOOKS): number[] => [
+  ...new Set([0, ...spread(total, most), total - 1]),
+];
+
+/** What a picture is told from another by: the mean red, green and blue of its blocks. */
+export function gifSign(pixels: Uint8Array, width: number, height: number): Float32Array {
+  const [across, down] = BLOCKS;
+  const sum = new Float32Array(across * down * 3);
+  const count = new Float32Array(across * down);
+  for (let y = 0; y < height; y += EVERY)
+    for (let x = 0; x < width; x += EVERY) {
+      const block = Math.floor((y * down) / height) * across + Math.floor((x * across) / width);
+      const at = (y * width + x) * 4;
+      count[block]++;
+      for (let c = 0; c < 3; c++) sum[block * 3 + c] += pixels[at + c];
+    }
+  return sum.map((v, i) => v / Math.max(1, count[Math.floor(i / 3)]));
+}
+
+/**
+ * The pictures that have to be looked at besides `looks`, whose `signs` these are: all between two that are far
+ * apart. In a film that stands or moves slowly there are none, and where much happens they are the half of it.
+ */
+export function gifLooksBetween(looks: readonly number[], signs: readonly Float32Array[]): number[] {
+  const far = (a: Float32Array, b: Float32Array): boolean => {
+    let sum = 0;
+    for (let i = 0; i < a.length; i += 3)
+      sum += Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]);
+    return sum / (a.length / 3) > APART;
+  };
+  return looks.flatMap((from, k) => {
+    const to = looks[k + 1];
+    if (to === undefined || !far(signs[k], signs[k + 1])) return [];
+    return Array.from({ length: to - from - 1 }, (_, i) => from + 1 + i);
+  });
 }
 
 /** The stretch of the film a GIF is made of. */
@@ -153,7 +200,7 @@ export async function measureGif(
   const { width, height, from, to, fps } = film;
   const rate = project.settings.fpsNum / project.settings.fpsDen;
   const total = Math.max(1, Math.round(((to - from) / rate) * fps));
-  const places = gifLooks(Math.max(1, total - RUN + 1), PLACES);
+  const places = spread(Math.max(1, total - RUN + 1), PLACES);
   const canvas = new OffscreenCanvas(width, height);
   const compositor = new Compositor(canvas);
   compositor.setSize(width, height);

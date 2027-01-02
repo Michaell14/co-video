@@ -3,7 +3,7 @@ import { Bytes } from '../src/gif/bytes';
 import { Drawer, pattern, SAME } from '../src/gif/dither';
 import { GifHands, type Weight } from '../src/gif/hands';
 import { pack } from '../src/gif/lzw';
-import { gifClock, gifLooks } from '../src/gif/maker';
+import { gifClock, gifLooks, gifLooksBetween, gifSign } from '../src/gif/maker';
 import { Colours, MOST, nearest } from '../src/gif/palette';
 import { GifWriter } from '../src/gif/writer';
 
@@ -330,10 +330,46 @@ describe('the clock of a GIF', () => {
 
   it('chooses the pictures for the colours from all of the film, each once', () => {
     expect(gifLooks(3)).toEqual([0, 1, 2]);
-    const looks = gifLooks(450, 24);
-    expect(new Set(looks).size).toBe(24);
-    expect(looks[0]).toBeLessThan(19);
-    expect(looks.at(-1)).toBeGreaterThan(430);
-    expect(looks.at(-1)).toBeLessThan(450);
+    expect(gifLooks(1)).toEqual([0]);
+    const looks = gifLooks(450);
+    expect(new Set(looks).size).toBe(62);
+    expect([...looks].sort((a, b) => a - b)).toEqual(looks);
+    // A film fades in and out, and those are the two darkest pictures there are.
+    expect([looks[0], looks.at(-1)]).toEqual([0, 449]);
+  });
+
+  it('looks at a fade picture by picture, and at a shot that stands a few times only', () => {
+    const [W, H] = [48, 32];
+    /** Half a minute of a red wall with a thing that moves past it, and two fades to black a third of a second long. */
+    const film = Array.from({ length: 450 }, (_, i) => {
+      const light = Math.min(1, ...[103, 301].map((at) => Math.abs(i - at) / 5));
+      const pixels = new Uint8Array(W * H * 4);
+      for (let p = 0; p < W * H; p++) {
+        const thing = Math.abs((p % W) - (i % W)) < 4 && p > W * H * 0.8;
+        pixels.set(thing ? [40, 90, 200, 255] : [180, 60 + (p % W), 50, 255], p * 4);
+      }
+      return pixels.map((v, k) => (k % 4 === 3 ? v : Math.round(v * light)));
+    });
+    const looks = gifLooks(film.length);
+    const more = gifLooksBetween(
+      looks,
+      looks.map((i) => gifSign(film[i], W, H)),
+    );
+    expect(more.length).toBeGreaterThan(10);
+    expect(more.length).toBeLessThan(40);
+    const seen = new Set([...looks, ...more]);
+    for (const at of [103, 301])
+      for (let i = at - 4; i <= at + 4; i++) expect(seen.has(i), `picture ${i}`).toBe(true);
+    // And so it is dark red in the file where it is dark red in the film, and not blue.
+    const shade = (most: number[]) => {
+      const colours = new Colours();
+      for (const i of most) colours.look(film[i]);
+      const palette = colours.palette();
+      const [r, g, b] = [0, 1, 2].map((c) => film[102][c]);
+      const near = nearest(palette, r, g, b);
+      return Math.hypot(palette[near * 3] - r, palette[near * 3 + 1] - g, palette[near * 3 + 2] - b);
+    };
+    expect(shade([...seen])).toBeLessThan(shade(looks));
+    expect(shade([...seen])).toBeLessThan(6);
   });
 });

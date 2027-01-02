@@ -57,7 +57,7 @@ import {
 import { AudioRuns, hasAudibleAudio, renderAudioChunk, type AudioProblem } from './audio/graph';
 import { Mastering } from './audio/mastered';
 import { SpeechFinder } from './audio/speech';
-import { GIF_SECONDS, GifMaker, gifClock, gifLooks } from './gif/maker';
+import { GIF_SECONDS, GifMaker, gifClock, gifLooks, gifLooksBetween, gifSign } from './gif/maker';
 import { Compositor } from './gl/compositor';
 import { MediaLibrary, type MediaResolver } from './media/library';
 import { Patience } from './media/patience';
@@ -1227,29 +1227,38 @@ export async function exportProject(
     startFrame + Math.min(endFrame - startFrame - 1, Math.floor(t * projFps + 1e-6));
 
   /**
-   * The colours of a GIF are chosen for all of it, from pictures out of the whole film. What a file
-   * is without is not told of here: the export comes to the same places again.
+   * The colours of a GIF are chosen for all of it, from pictures out of the whole film: some from everywhere
+   * first, and then all of those between two that are far apart. What a file is without is not told of here:
+   * the export comes to the same places again.
    */
   const lookAtColours = async (gifs: GifMaker, on: Compositor) => {
     const looking = new SourceManager(on.glx, library);
     looking.sequential = true;
-    try {
-      const looks = gifLooks(totalFrames);
+    const { width, height } = settings;
+    /** Look at some of them, from the part `from` of all the looking on, and hand each to `seen`. */
+    const look = async (looks: number[], from: number, to: number, seen?: (pixels: Uint8Array) => void) => {
       for (const [k, i] of looks.entries()) {
-        report('preparing', 0, { colours: k / looks.length });
+        report('preparing', 0, { colours: from + ((to - from) * k) / looks.length });
         const desc = resolveFrame(project, frameAt(i / outFps));
-        await looking.prepare(project, desc, true, settings.width, settings.height);
+        await looking.prepare(project, desc, true, width, height);
         check();
         on.render(project, desc, looking, { skipPresent: true });
         const pixels = on.readPixels();
         assertContext(on);
+        seen?.(pixels);
         await gifs.look(pixels);
         looking.releaseUnused();
         looking.collect();
         await pageTurn();
         check();
       }
-      await gifs.begin(settings.width, settings.height);
+    };
+    try {
+      const looks = gifLooks(totalFrames);
+      const signs: Float32Array[] = [];
+      await look(looks, 0, 0.5, (pixels) => signs.push(gifSign(pixels, width, height)));
+      await look(gifLooksBetween(looks, signs), 0.5, 1);
+      await gifs.begin(width, height);
     } finally {
       looking.dispose();
     }

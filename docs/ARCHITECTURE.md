@@ -1311,7 +1311,8 @@ finalised; only the closing of a picked file, reported as the phase `saving`, is
 **A GIF is written by our own hands** (`packages/engine/src/gif`), for no browser writes one. The film
 is drawn as for any export, at 15 pictures a second and without sound, and the pictures go to a worker
 one at a time, so that no more than two are held. One set of 255 colours serves the whole film
-(`palette.ts`): 24 pictures spread over it are drawn first, to choose them from. What lies between two
+(`palette.ts`): 60 pictures spread over it are drawn first, to choose them from, and all those between
+two that are far apart, for a fade to black has colours that are nowhere else. What lies between two
 of the colours is made of both by a pattern that stands still (`dither.ts`), and a pixel that hardly
 changed stays as it was, so that a wall that stands still takes no room. The size the export dialog
 tells beforehand comes from a few short stretches that are made for it (`measureGif`). The limit of 30
