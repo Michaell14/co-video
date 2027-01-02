@@ -1012,6 +1012,9 @@ Somebody relies on it, so a few things are different from other effects:
   moment between two keyframes, the area is set anew picture by picture (`areasKept` in `ops.ts`).
   Whatever gives a clip other pictures of its file goes through `onPicture` there. When somebody takes back
   such a step after somebody else has had the area follow, the store takes the area along (`keepHidden`).
+  When two people do the one and the other at the same moment, or without a connection, the window that had the
+  area follow takes it along as soon as the other change comes in (`state/staysOn.ts`). What is not covered:
+  that window is closed before the two have met.
 - Its keyframes have no marks on the timeline and no curve (`isOfHidden` in `features/timeline/keyframes.ts`).
   A mark and “Use for all” stand for everything in the clip, and would take the area off what it covers.
 - While a decoder is on its way and an older picture is shown, the area lies where it is in that one.

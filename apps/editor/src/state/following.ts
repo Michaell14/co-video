@@ -35,6 +35,7 @@ import {
   type Lost,
   type MediaLibrary,
 } from '@tandem/engine';
+import { keepOn } from './staysOn';
 import { LOCKED, made, mayNot, not, sentences, TOOK_NOTHING, type Worked, type WorkHost } from './works';
 
 /** What is needed of the open project to look into its files. A `Session` is one. */
@@ -210,6 +211,7 @@ export async function followIn(s: WatchHost, ask: FollowAsk): Promise<FollowedIn
   const stopped = mayNot(s);
   if (stopped) return nothing(stopped);
   if (!made(s, edits)) return nothing(TOOK_NOTHING);
+  if (goal.kind !== 'clip') keepOn(s, ids);
 
   const follows = { from: plan.from, to: plan.to };
   const { guessed } = plan;

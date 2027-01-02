@@ -3027,7 +3027,11 @@ export class ProjectStore {
         ))
           if (kfs !== c.keyframes[path] && goes(path)) keyframes[path] = kfs;
       };
-      along(findClip(found, id)?.clip, (path) => !wrote(path) && isNew(path));
+      const then = findClip(found, id)?.clip;
+      along(
+        then,
+        (path) => !wrote(path) && isNew(path) && deepEqual(then?.keyframes[path], c.keyframes[path]),
+      );
       along(drawn.get(id), wrote);
       if (!deepEqual(keyframes, c.keyframes)) patches.set(id, { keyframes });
     }
